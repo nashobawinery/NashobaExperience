@@ -4,7 +4,8 @@ import multer from "multer";
 import * as XLSX from "xlsx";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
-import { postQuickBooks, queryQuickBooks } from "./quickbooks-routes";
+import { postQuickBooks, queryQuickBooks, uploadQuickBooksAttachment } from "./quickbooks-routes";
+import { addMissingAmazonItems } from "./card-spend";
 import { requirePlatformRole } from "./platformAuth";
 
 type AccountRow = { id: string; name: string; full: string; number: string; type: string };
@@ -18,7 +19,8 @@ type StatementLine = {
   checkNumber: string;
   balance: number | null;
 };
-type BookHit = { id: string; kind: string; doc: string; date: string; name: string; amount: number; detail: string };
+type BookHit = { id: string; kind: string; doc: string; date: string; name: string; amount: number; detail: string; expenses?: { accountId: string; amount: number }[] };
+type Allocation = { key: string; title: string; amount: number; accountId: string; accountName: string };
 type MemoryRule = { pattern: string; kind: string; accountId: string; accountName: string; uses: number };
 type AmazonItem = { orderId: string; orderDate: string; title: string; amount: number };
 
@@ -281,6 +283,85 @@ function learnScore(pattern: string, text: string) {
   return words.length && hits === words.length ? hits : 0;
 }
 
+function bestRule(rules: MemoryRule[], kind: string, text: string) {
+  return rules
+    .filter((rule) => rule.kind === kind)
+    .map((rule) => ({ rule, score: learnScore(rule.pattern, text) }))
+    .filter((item) => item.score > 0)
+    .sort((left, right) => right.score - left.score || right.rule.uses - left.rule.uses)[0]?.rule;
+}
+
+function orderAllocations(items: { title: string; amount: number }[], rules: MemoryRule[], accounts: AccountRow[], target: number) {
+  const rows: Allocation[] = items.map((item, index) => {
+    const rule = bestRule(rules, "product", productPattern(item.title));
+    const account = rule ? accounts.find((row) => row.id === rule.accountId) : undefined;
+    return { key: String(index), title: item.title, amount: money(Math.abs(item.amount)), accountId: account?.id || "", accountName: account?.full || "" };
+  }).filter((row) => row.amount > 0);
+  const goal = money(Math.abs(target));
+  const gap = money(goal - rows.reduce((sum, row) => sum + row.amount, 0));
+  if (!rows.length || Math.abs(gap) < 0.01) return rows;
+  if (gap > 0 && gap <= 1) {
+    const largest = rows.slice().sort((left, right) => right.amount - left.amount)[0];
+    largest.amount = money(largest.amount + gap);
+    return rows;
+  }
+  if (gap > 1) {
+    rows.push({ key: "remainder", title: "Tax, shipping, and other order charges", amount: gap, accountId: "", accountName: "" });
+    return rows;
+  }
+  const sum = rows.reduce((total, row) => total + row.amount, 0);
+  let running = 0;
+  rows.forEach((row, index) => {
+    if (index === rows.length - 1) row.amount = money(goal - running);
+    else {
+      row.amount = money((row.amount * goal) / sum);
+      running = money(running + row.amount);
+    }
+  });
+  return rows.filter((row) => row.amount > 0);
+}
+
+function spendMatches(expenses: { accountId: string; amount: number }[], allocations: Allocation[]) {
+  if (!allocations.length || allocations.some((row) => !row.accountId)) return false;
+  const left = new Map<string, number>();
+  const right = new Map<string, number>();
+  for (const row of expenses) left.set(row.accountId, money((left.get(row.accountId) || 0) + Math.abs(row.amount)));
+  for (const row of allocations) right.set(row.accountId, money((right.get(row.accountId) || 0) + row.amount));
+  if (left.size !== right.size) return false;
+  for (const [id, amount] of Array.from(right.entries())) {
+    if (Math.abs((left.get(id) || 0) - amount) > 0.5) return false;
+  }
+  return true;
+}
+
+function groupSplits(rows: { title: string; amount: number; accountId: string }[]) {
+  const grouped = new Map<string, { accountId: string; amount: number; titles: string[] }>();
+  for (const row of rows) {
+    const current = grouped.get(row.accountId) || { accountId: row.accountId, amount: 0, titles: [] };
+    current.amount = money(current.amount + Math.abs(row.amount));
+    current.titles.push(row.title);
+    grouped.set(row.accountId, current);
+  }
+  return Array.from(grouped.values()).map((row) => ({
+    accountId: row.accountId,
+    amount: row.amount,
+    description: row.titles.join("; ").slice(0, 400),
+  }));
+}
+
+function amazonOrder(items: { order_id: string; order_date: string; title: string; amount: string }[], amount: number, date: string) {
+  const orders = new Map<string, { date: string; total: number; items: { title: string; amount: number }[] }>();
+  for (const item of items) {
+    const order = orders.get(item.order_id) || { date: item.order_date, total: 0, items: [] };
+    order.total = money(order.total + Number(item.amount));
+    order.items.push({ title: item.title, amount: Number(item.amount) });
+    orders.set(item.order_id, order);
+  }
+  const limit = Math.max(1, Math.abs(amount) * 0.08);
+  const found = Array.from(orders.values()).filter((order) => Math.abs(order.total - Math.abs(amount)) <= limit && daysApart(order.date, date) <= 8);
+  return found.length === 1 ? found[0] : null;
+}
+
 async function memoryRules() {
   await ensureTables();
   const result = await db.execute(sql`SELECT pattern, kind, account_id, account_name, uses FROM accounting_classify_rules ORDER BY uses DESC, updated_at DESC LIMIT 200`);
@@ -319,7 +400,7 @@ async function bookHits(accountId: string, month: string) {
   const where = `TxnDate >= '${start}' AND TxnDate <= '${end}'`;
   const [journals, purchases, bills, deposits, transfers, payments] = await Promise.all([
     queryRows<{ Id: string; DocNumber?: string; TxnDate?: string; PrivateNote?: string; Line?: { Amount?: number; Description?: string; JournalEntryLineDetail?: { PostingType?: string; AccountRef?: { value?: string } } }[] }>("JournalEntry", where),
-    queryRows<{ Id: string; DocNumber?: string; TxnDate?: string; TotalAmt?: number; PrivateNote?: string; AccountRef?: { value?: string }; EntityRef?: { name?: string } }>("Purchase", where),
+    queryRows<{ Id: string; DocNumber?: string; TxnDate?: string; TotalAmt?: number; PrivateNote?: string; AccountRef?: { value?: string }; EntityRef?: { name?: string }; Line?: { Amount?: number; AccountBasedExpenseLineDetail?: { AccountRef?: { value?: string } } }[] }>("Purchase", where),
     queryRows<{ Id: string; DocNumber?: string; TxnDate?: string; TotalAmt?: number; PrivateNote?: string; VendorRef?: { name?: string }; CheckPayment?: { BankAccountRef?: { value?: string } }; CreditCardPayment?: { CCAccountRef?: { value?: string } } }>("BillPayment", where),
     queryRows<{ Id: string; TxnDate?: string; TotalAmt?: number; PrivateNote?: string; DepositToAccountRef?: { value?: string } }>("Deposit", where),
     queryRows<{ Id: string; TxnDate?: string; Amount?: number; PrivateNote?: string; FromAccountRef?: { value?: string }; ToAccountRef?: { value?: string } }>("Transfer", where),
@@ -345,7 +426,10 @@ async function bookHits(accountId: string, month: string) {
   }
   for (const purchase of purchases) {
     if (purchase.AccountRef?.value !== accountId) continue;
-    hits.push({ id: `purchase:${purchase.Id}`, kind: "purchase", doc: purchase.DocNumber || purchase.Id, date: purchase.TxnDate || "", name: purchase.EntityRef?.name || purchase.PrivateNote || "Purchase", amount: money(-Number(purchase.TotalAmt || 0)), detail: purchase.Id });
+    const expenses = (purchase.Line || [])
+      .filter((item) => item.AccountBasedExpenseLineDetail?.AccountRef?.value)
+      .map((item) => ({ accountId: item.AccountBasedExpenseLineDetail?.AccountRef?.value || "", amount: money(Number(item.Amount || 0)) }));
+    hits.push({ id: `purchase:${purchase.Id}`, kind: "purchase", doc: purchase.DocNumber || purchase.Id, date: purchase.TxnDate || "", name: purchase.EntityRef?.name || purchase.PrivateNote || "Purchase", amount: money(-Number(purchase.TotalAmt || 0)), detail: purchase.Id, expenses });
   }
   for (const bill of bills) {
     const bank = bill.CheckPayment?.BankAccountRef?.value || bill.CreditCardPayment?.CCAccountRef?.value;
@@ -384,7 +468,7 @@ type Proposal = {
   memo: string;
   amount: number;
   checkNumber: string;
-  action: "match" | "correct-fee" | "correct-cash" | "classify" | "review";
+  action: "match" | "correct-fee" | "correct-cash" | "classify" | "allocate" | "review";
   suggestion: string;
   accountId: string;
   accountName: string;
@@ -393,6 +477,8 @@ type Proposal = {
   bookAmount: number | null;
   correction: number;
   items: { title: string; amount: number }[];
+  allocations: Allocation[];
+  known: boolean;
 };
 
 function closestHit(hits: BookHit[], amount: number, date: string, window: number, used: Set<string>) {
@@ -472,6 +558,34 @@ export async function reviewStatement(statementId: string, month: string) {
     }
     if (hit) {
       used.add(hit.id);
+      const order = /amazon|amzn/.test(text) && hit.kind === "purchase" ? amazonOrder(amazon, line.amount, line.txnDate) : null;
+      const allocations = order ? orderAllocations(order.items, rules, accounts, line.amount) : [];
+      if (allocations.length && !spendMatches(hit.expenses || [], allocations)) {
+        const known = allocations.every((item) => item.accountId);
+        const openItems = allocations.filter((item) => !item.accountId).map((item) => item.title);
+        proposals.push({
+          lineId: line.id,
+          date: line.txnDate,
+          description: line.description,
+          memo: line.memo,
+          amount: line.amount,
+          checkNumber: line.checkNumber,
+          action: "allocate",
+          suggestion: known
+            ? `This Amazon charge is already on the card as ${hit.doc}. Each item has an account from an earlier order. Record the split.`
+            : `This Amazon charge is on the card as ${hit.doc}. Choose an account for ${openItems.slice(0, 2).join("; ")}${openItems.length > 2 ? ` and ${openItems.length - 2} more` : ""}.`,
+          accountId: "",
+          accountName: "",
+          bookId: hit.detail,
+          bookDoc: hit.doc,
+          bookAmount: hit.amount,
+          correction: 0,
+          items: allocations.map((item) => ({ title: item.title, amount: item.amount })),
+          allocations,
+          known,
+        });
+        continue;
+      }
       proposals.push({
         lineId: line.id,
         date: line.txnDate,
@@ -488,6 +602,8 @@ export async function reviewStatement(statementId: string, month: string) {
         bookAmount: hit.amount,
         correction: 0,
         items: [],
+        allocations: [],
+        known: false,
       });
       continue;
     }
@@ -521,6 +637,8 @@ export async function reviewStatement(statementId: string, month: string) {
           bookAmount: near.amount,
           correction: gap,
           items: [],
+          allocations: [],
+          known: false,
         });
         continue;
       }
@@ -545,40 +663,26 @@ export async function reviewStatement(statementId: string, month: string) {
           bookAmount: near?.amount || null,
           correction: 0,
           items: [],
+          allocations: [],
+          known: false,
         });
         continue;
       }
     }
 
     const pattern = payeePattern(line.description, line.memo);
-    const learned = rules
-      .map((rule) => ({ rule, score: learnScore(rule.pattern, `${pattern} ${text}`) }))
-      .filter((item) => item.score > 0)
-      .sort((left, right) => right.score - left.score || right.rule.uses - left.rule.uses)[0]?.rule;
-    let account = learned ? accounts.find((item) => item.id === learned.accountId) || null : null;
-    let items: { title: string; amount: number }[] = [];
-    if (/amazon|amzn/.test(text)) {
-      const orders = new Map<string, { date: string; total: number; items: { title: string; amount: number }[] }>();
-      for (const item of amazon) {
-        const order = orders.get(item.order_id) || { date: item.order_date, total: 0, items: [] };
-        order.total = money(order.total + Number(item.amount));
-        order.items.push({ title: item.title, amount: Number(item.amount) });
-        orders.set(item.order_id, order);
-      }
-      const found = Array.from(orders.values()).filter((order) => Math.abs(order.total - Math.abs(line.amount)) <= 0.5 && daysApart(order.date, line.txnDate) <= 8);
-      if (found.length === 1) {
-        items = found[0].items;
-        const productRule = items
-          .map((item) => rules.find((rule) => rule.kind === "product" && learnScore(rule.pattern, productPattern(item.title)) > 0))
-          .find(Boolean);
-        if (!account && productRule) account = accounts.find((item) => item.id === productRule.accountId) || null;
-      }
-    }
-    if (!account) {
+    const vendorRule = bestRule(rules, "vendor", `${pattern} ${text}`);
+    const order = /amazon|amzn/.test(text) ? amazonOrder(amazon, line.amount, line.txnDate) : null;
+    const allocations = order ? orderAllocations(order.items, rules, accounts, line.amount) : [];
+    let account = !allocations.length && vendorRule ? accounts.find((item) => item.id === vendorRule.accountId) || null : null;
+    const fromMemory = Boolean(account);
+    if (!account && !allocations.length) {
       const hint = hints.find((item) => item.test.test(text));
       if (hint) account = preferAccount(accounts, hint.account);
     }
-    const names = items.map((item) => item.title).slice(0, 3).join("; ");
+    const known = allocations.length ? allocations.every((item) => item.accountId) : fromMemory;
+    const openItems = allocations.filter((item) => !item.accountId).map((item) => item.title);
+    const names = allocations.map((item) => item.title).slice(0, 3).join("; ");
     proposals.push({
       lineId: line.id,
       date: line.txnDate,
@@ -587,10 +691,12 @@ export async function reviewStatement(statementId: string, month: string) {
       amount: line.amount,
       checkNumber: line.checkNumber,
       action: "classify",
-      suggestion: items.length
-        ? `Amazon order for ${Math.abs(line.amount).toFixed(2)}: ${names}. ${account ? `Use ${account.full}.` : "Choose the account for these items."}`
-        : learned
-          ? `This payee was classified to ${learned.accountName} before. Use that account again.`
+      suggestion: allocations.length
+        ? known
+          ? `Amazon order for ${Math.abs(line.amount).toFixed(2)}: ${names}. Each item already has an account.`
+          : `Amazon order for ${Math.abs(line.amount).toFixed(2)}. Choose an account for ${openItems.slice(0, 2).join("; ")}${openItems.length > 2 ? ` and ${openItems.length - 2} more` : ""}.`
+        : fromMemory && account
+          ? `This payee was classified to ${account.full} before. Use that account again.`
           : account
             ? `Classify this ${line.amount < 0 ? "withdrawal" : "deposit"} to ${account.full}.`
             : "Choose the account for this line. The choice is remembered for the next time this payee or product appears.",
@@ -600,7 +706,9 @@ export async function reviewStatement(statementId: string, month: string) {
       bookDoc: "",
       bookAmount: null,
       correction: 0,
-      items,
+      items: allocations.map((item) => ({ title: item.title, amount: item.amount })),
+      allocations,
+      known,
     });
   }
 
@@ -626,6 +734,7 @@ export async function reviewStatement(statementId: string, month: string) {
     cleared: decided.size,
     open: proposals.length,
     exact: proposals.filter((item) => item.action === "match").length,
+    known: proposals.filter((item) => item.known).length,
     corrections: proposals.filter((item) => item.action === "correct-fee" || item.action === "correct-cash").length,
     proposals,
     memory: rules.slice(0, 12),
@@ -691,11 +800,13 @@ async function moveJournalDifference(journalId: string, accountId: string, offse
   return journal.DocNumber || journal.Id;
 }
 
-async function postClassifyJournal(accountId: string, offsetAccountId: string, txnDate: string, amount: number, description: string) {
+async function postClassifyJournal(accountId: string, txnDate: string, amount: number, description: string, splits: { accountId: string; amount: number; description: string }[]) {
   const doc = `RCN-${txnDate.replace(/-/g, "")}-${randomUUID().slice(0, 4)}`.slice(0, 21);
   const abs = money(Math.abs(amount));
+  const splitTotal = money(splits.reduce((sum, split) => sum + split.amount, 0));
+  if (Math.abs(splitTotal - abs) > 0.05) throw new Error(`The accounts add up to ${splitTotal.toFixed(2)} and the statement line is ${abs.toFixed(2)}.`);
   const bankDebit = amount > 0;
-  await postQuickBooks("/journalentry", {
+  const created = await postQuickBooks("/journalentry", {
     TxnDate: txnDate,
     DocNumber: doc,
     PrivateNote: description.slice(0, 4000),
@@ -706,16 +817,60 @@ async function postClassifyJournal(accountId: string, offsetAccountId: string, t
         DetailType: "JournalEntryLineDetail",
         JournalEntryLineDetail: { PostingType: bankDebit ? "Debit" : "Credit", AccountRef: { value: accountId } },
       },
-      {
-        Amount: abs,
-        Description: description.slice(0, 400),
+      ...splits.map((split) => ({
+        Amount: split.amount,
+        Description: split.description.slice(0, 400),
         DetailType: "JournalEntryLineDetail",
-        JournalEntryLineDetail: { PostingType: bankDebit ? "Credit" : "Debit", AccountRef: { value: offsetAccountId } },
-      },
+        JournalEntryLineDetail: { PostingType: bankDebit ? "Credit" : "Debit", AccountRef: { value: split.accountId } },
+      })),
     ],
   });
+  const journal = created?.JournalEntry as { Id?: string; DocNumber?: string } | undefined;
   bookCache.clear();
-  return doc;
+  return { id: journal?.Id || "", doc: journal?.DocNumber || doc };
+}
+
+async function reallocatePurchase(purchaseId: string, splits: { accountId: string; amount: number; description: string }[], note: string) {
+  const page = await queryQuickBooks(`SELECT * FROM Purchase WHERE Id = '${purchaseId.replace(/'/g, "")}'`);
+  const purchase = page.data?.QueryResponse?.Purchase?.[0] as {
+    Id?: string;
+    SyncToken?: string;
+    TxnDate?: string;
+    PaymentType?: string;
+    AccountRef?: { value?: string };
+    EntityRef?: { value?: string; name?: string };
+    Credit?: boolean;
+    TotalAmt?: number;
+    PrivateNote?: string;
+    DocNumber?: string;
+  } | undefined;
+  if (!purchase?.Id) throw new Error("The card charge could not be read.");
+  const total = money(Number(purchase.TotalAmt || 0));
+  const adjusted = splits.map((split) => ({ ...split }));
+  const gap = money(total - adjusted.reduce((sum, split) => sum + split.amount, 0));
+  if (Math.abs(gap) > 0.05) throw new Error(`The accounts add up to ${money(total - gap).toFixed(2)} and the card charge is ${total.toFixed(2)}.`);
+  if (Math.abs(gap) >= 0.01 && adjusted.length) {
+    const largest = adjusted.slice().sort((left, right) => right.amount - left.amount)[0];
+    largest.amount = money(largest.amount + gap);
+  }
+  await postQuickBooks("/purchase", {
+    Id: purchase.Id,
+    SyncToken: purchase.SyncToken,
+    TxnDate: purchase.TxnDate,
+    PaymentType: purchase.PaymentType,
+    AccountRef: purchase.AccountRef,
+    EntityRef: purchase.EntityRef,
+    Credit: purchase.Credit,
+    PrivateNote: `${purchase.PrivateNote || ""} ${note}`.trim().slice(0, 4000),
+    Line: adjusted.map((split) => ({
+      Amount: split.amount,
+      Description: split.description.slice(0, 400),
+      DetailType: "AccountBasedExpenseLineDetail",
+      AccountBasedExpenseLineDetail: { AccountRef: { value: split.accountId } },
+    })),
+  });
+  bookCache.clear();
+  return purchase.DocNumber || purchase.Id;
 }
 
 async function saveDecision(lineId: string, action: string, accountId: string, accountName: string, amount: number, bookId: string, bookDoc: string, note: string) {
@@ -725,7 +880,7 @@ async function saveDecision(lineId: string, action: string, accountId: string, a
   `);
 }
 
-export async function acceptLine(body: { lineId?: string; action?: string; accountId?: string; amount?: number; bookId?: string; bookDoc?: string }) {
+export async function acceptLine(body: { lineId?: string; action?: string; accountId?: string; amount?: number; bookId?: string; bookDoc?: string; allocations?: { title?: string; amount?: number; accountId?: string }[] }) {
   await ensureTables();
   const lineId = String(body.lineId || "");
   const action = String(body.action || "");
@@ -769,28 +924,55 @@ export async function acceptLine(body: { lineId?: string; action?: string; accou
     return { note: `${doc} now shows ${target.toFixed(2)} on this account.` };
   }
 
-  if (action === "classify") {
-    if (!account) throw new Error("Choose an account.");
-    if (Math.abs(cents(Number(body.amount)) - cents(statementAmount)) > 5) throw new Error("The amount has to stay the statement amount.");
-    const description = `${line.description} ${line.memo}`.trim();
-    const doc = await postClassifyJournal(line.account_id, account.id, line.txn_date, statementAmount, description);
-    await remember("vendor", payeePattern(line.description, line.memo), account.id, account.full);
-    if (/amazon|amzn/i.test(description)) {
-      const from = shiftIso(line.txn_date, -8);
-      const to = shiftIso(line.txn_date, 8);
-      const amazonResult = await db.execute(sql`SELECT order_id, title, amount FROM accounting_amazon_items WHERE order_date >= ${from} AND order_date <= ${to}`);
-      const grouped = new Map<string, { total: number; titles: string[] }>();
-      for (const item of amazonResult.rows as { order_id: string; title: string; amount: string }[]) {
-        const order = grouped.get(item.order_id) || { total: 0, titles: [] };
-        order.total = money(order.total + Number(item.amount));
-        order.titles.push(item.title);
-        grouped.set(item.order_id, order);
-      }
-      const found = Array.from(grouped.values()).find((order) => Math.abs(order.total - Math.abs(statementAmount)) <= 0.5);
-      for (const title of found?.titles || []) await remember("product", productPattern(title), account.id, account.full);
+  if (action === "classify" || action === "allocate") {
+    const submitted = Array.isArray(body.allocations) ? body.allocations : [];
+    const rows = submitted.length
+      ? submitted.map((item) => ({
+        title: String(item.title || "Item").slice(0, 240),
+        amount: money(Math.abs(Number(item.amount))),
+        accountId: String(item.accountId || ""),
+      })).filter((item) => item.amount > 0)
+      : account
+        ? [{ title: `${line.description} ${line.memo}`.trim() || "Charge", amount: money(Math.abs(statementAmount)), accountId: account.id }]
+        : [];
+    if (!rows.length) throw new Error("Choose an account.");
+    for (const row of rows) {
+      const chosen = accounts.find((item) => item.id === row.accountId);
+      if (!chosen) throw new Error(`Choose an account for ${row.title}.`);
+      if (chosen.id === line.account_id) throw new Error("Choose the expense account, not the card or bank account.");
     }
-    await saveDecision(lineId, action, account.id, account.full, statementAmount, "", doc, `Classified to ${account.full}.`);
-    return { note: `Posted ${doc} to ${account.full}.` };
+    const total = money(rows.reduce((sum, row) => sum + row.amount, 0));
+    if (Math.abs(total - Math.abs(statementAmount)) > 0.05) throw new Error("The accounts have to add up to the statement amount.");
+    const splits = groupSplits(rows);
+    const description = `${line.description} ${line.memo}`.trim();
+    let doc = "";
+    let entityId = "";
+    let entityType: "JournalEntry" | "Purchase" = "JournalEntry";
+    if (action === "allocate") {
+      const purchaseId = String(body.bookId || "");
+      if (!purchaseId) throw new Error("The card charge was not found.");
+      doc = await reallocatePurchase(purchaseId, splits, description);
+      entityId = purchaseId;
+      entityType = "Purchase";
+    } else {
+      const posted = await postClassifyJournal(line.account_id, line.txn_date, statementAmount, description, splits);
+      doc = posted.doc;
+      entityId = posted.id;
+    }
+    if (!submitted.length && rows.length === 1) {
+      const chosen = accounts.find((item) => item.id === rows[0].accountId);
+      if (chosen) await remember("vendor", payeePattern(line.description, line.memo), chosen.id, chosen.full);
+    }
+    for (const row of submitted.length ? rows : []) {
+      const chosen = accounts.find((item) => item.id === row.accountId);
+      if (chosen) await remember("product", productPattern(row.title), chosen.id, chosen.full);
+    }
+    const names = Array.from(new Set(rows.map((row) => accounts.find((item) => item.id === row.accountId)?.full || ""))).filter(Boolean);
+    const note = action === "allocate"
+      ? `${doc} is split to ${names.join(", ")}.`
+      : `Posted ${doc} to ${names.join(", ")}.`;
+    await saveDecision(lineId, action, rows[0]?.accountId || "", names.join(", ").slice(0, 500), statementAmount, entityId, doc, note);
+    return { note, entityType, entityId };
   }
 
   throw new Error("Choose a match, a daily sales correction, or an account.");
@@ -805,6 +987,31 @@ export async function acceptExact(statementId: string, month: string) {
     notes.push(result.note);
   }
   return { accepted: notes.length, notes };
+}
+
+export async function acceptKnown(statementId: string, month: string) {
+  const review = await reviewStatement(statementId, month);
+  const ready = review.proposals.filter((item) => item.known && (item.action === "classify" || item.action === "allocate"));
+  const notes: string[] = [];
+  const errors: string[] = [];
+  for (const item of ready) {
+    try {
+      const result = await acceptLine({
+        lineId: item.lineId,
+        action: item.action,
+        accountId: item.accountId,
+        amount: item.amount,
+        bookId: item.bookId,
+        bookDoc: item.bookDoc,
+        allocations: item.allocations,
+      });
+      notes.push(result.note);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "A known line was not recorded.");
+    }
+  }
+  if (!notes.length && errors.length) throw new Error(errors[0]);
+  return { accepted: notes.length, skipped: errors.length };
 }
 
 export function registerReconcileRoutes(router: Router) {
@@ -874,19 +1081,7 @@ export function registerReconcileRoutes(router: Router) {
       const file = (req as { file?: { buffer: Buffer } }).file;
       if (!file?.buffer) return res.status(400).json({ message: "Upload the Amazon order history." });
       const items = parseAmazon(file.buffer);
-      await ensureTables();
-      for (const orderId of Array.from(new Set(items.map((item) => item.orderId)))) {
-        await db.execute(sql`DELETE FROM accounting_amazon_items WHERE order_id = ${orderId}`);
-      }
-      for (let index = 0; index < items.length; index += 40) {
-        const values = sql.join(items.slice(index, index + 40).map((item) => sql`(${randomUUID()}, ${item.orderId}, ${item.orderDate}, ${item.title}, ${item.amount})`), sql`, `);
-        await db.execute(sql`
-          INSERT INTO accounting_amazon_items (id, order_id, order_date, title, amount)
-          VALUES ${values}
-        `);
-      }
-      const count = await db.execute(sql`SELECT COUNT(*)::int AS items, COUNT(DISTINCT order_id)::int AS orders FROM accounting_amazon_items`);
-      res.json({ added: items.length, ...(count.rows[0] as { items: number; orders: number }) });
+      res.json(await addMissingAmazonItems(items));
     } catch (error) {
       res.status(400).json({ message: qbFault(error) });
     }
@@ -922,6 +1117,36 @@ export function registerReconcileRoutes(router: Router) {
   router.post("/reconcile/accept-matches", isAdmin, async (req, res) => {
     try {
       res.json(await acceptExact(String(req.body?.statementId || ""), String(req.body?.month || "")));
+    } catch (error) {
+      res.status(400).json({ message: qbFault(error) });
+    }
+  });
+
+  router.post("/reconcile/accept-known", isAdmin, async (req, res) => {
+    try {
+      res.json(await acceptKnown(String(req.body?.statementId || ""), String(req.body?.month || "")));
+    } catch (error) {
+      res.status(400).json({ message: qbFault(error) });
+    }
+  });
+
+  router.post("/reconcile/invoice", isAdmin, csvUpload.single("file"), async (req, res) => {
+    try {
+      const file = (req as { file?: { buffer: Buffer; originalname?: string; mimetype?: string } }).file;
+      const entityType = req.body?.entityType === "Purchase" ? "Purchase" : "JournalEntry";
+      const entityId = String(req.body?.entityId || "");
+      if (!file?.buffer) return res.status(400).json({ message: "Choose the invoice file." });
+      if (!/^\d+$/.test(entityId)) return res.status(400).json({ message: "The QuickBooks entry was not found." });
+      const name = file.originalname || "invoice";
+      if (!/pdf|png|jpeg|jpg|webp/i.test(`${file.mimetype || ""} ${name}`)) return res.status(400).json({ message: "Upload a PDF or a photo of the invoice." });
+      await uploadQuickBooksAttachment({
+        entityType,
+        entityId,
+        filename: name,
+        mimeType: file.mimetype || "application/pdf",
+        content: file.buffer,
+      });
+      res.json({ note: "The invoice is attached in QuickBooks." });
     } catch (error) {
       res.status(400).json({ message: qbFault(error) });
     }

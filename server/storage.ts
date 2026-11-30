@@ -6160,7 +6160,7 @@ export class DatabaseStorage implements IStorage {
       : await db.select().from(socialReviews).orderBy(desc(socialReviews.reviewCreatedAt));
 
     // Get channels for reviews
-    const channelIds = [...new Set(reviews.map(r => r.channelId))];
+    const channelIds = [...new Set(reviews.map(r => r.channelId).filter((id): id is string => !!id))];
     const channels = channelIds.length > 0 
       ? await db.select().from(socialChannels).where(inArray(socialChannels.id, channelIds))
       : [];
@@ -6190,7 +6190,9 @@ export class DatabaseStorage implements IStorage {
     const [review] = await db.select().from(socialReviews).where(eq(socialReviews.id, id));
     if (!review) return undefined;
 
-    const [channel] = await db.select().from(socialChannels).where(eq(socialChannels.id, review.channelId));
+    const [channel] = review.channelId
+      ? await db.select().from(socialChannels).where(eq(socialChannels.id, review.channelId))
+      : [];
     const responses = await db.select().from(socialReviewResponses).where(eq(socialReviewResponses.reviewId, id));
 
     return { ...review, channel: channel || null, responses };
@@ -6242,6 +6244,8 @@ export class DatabaseStorage implements IStorage {
     totalReviews: number;
     newReviews: number;
     respondedReviews: number;
+    needsResponse: number;
+    respondedThisWeek: number;
     averageRating: number;
     byPlatform: { platform: string; count: number; avgRating: number }[];
   }> {
@@ -6270,10 +6274,18 @@ export class DatabaseStorage implements IStorage {
       avgRating: stat.ratingCount > 0 ? stat.totalRating / stat.ratingCount : 0
     }));
 
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const sentThisWeek = await db.select({ id: socialReviewResponses.id }).from(socialReviewResponses).where(and(
+      eq(socialReviewResponses.status, "sent"),
+      gte(socialReviewResponses.createdAt, weekAgo),
+    ));
+
     return {
       totalReviews: allReviews.length,
       newReviews: allReviews.filter(r => r.status === 'new').length,
       respondedReviews: allReviews.filter(r => r.status === 'responded').length,
+      needsResponse: allReviews.filter(r => r.requiresResponse && r.status !== 'archived' && r.status !== 'responded').length,
+      respondedThisWeek: sentThisWeek.length,
       averageRating: Math.round(averageRating * 10) / 10,
       byPlatform
     };

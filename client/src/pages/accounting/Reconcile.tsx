@@ -17,7 +17,7 @@ type Proposal = {
   memo: string;
   amount: number;
   checkNumber: string;
-  action: "match" | "correct-fee" | "correct-cash" | "classify" | "review";
+  action: "match" | "correct-fee" | "correct-cash" | "classify" | "allocate" | "review";
   suggestion: string;
   accountId: string;
   accountName: string;
@@ -26,6 +26,8 @@ type Proposal = {
   bookAmount: number | null;
   correction: number;
   items: { title: string; amount: number }[];
+  allocations: { key: string; title: string; amount: number; accountId: string; accountName: string }[];
+  known: boolean;
 };
 type Review = {
   statement: { id: string; accountName: string; accountType: string; filename: string; from: string; through: string };
@@ -37,6 +39,7 @@ type Review = {
   cleared: number;
   open: number;
   exact: number;
+  known: number;
   corrections: number;
   proposals: Proposal[];
   memory: { pattern: string; kind: string; accountName: string; uses: number }[];
@@ -62,7 +65,8 @@ export default function Reconcile() {
   const [accountId, setAccountId] = useState("");
   const [statementId, setStatementId] = useState("");
   const [month, setMonth] = useState("");
-  const [edits, setEdits] = useState<Record<string, { accountId: string; correction: string }>>({});
+  const [edits, setEdits] = useState<Record<string, { accountId: string; correction: string; accounts: Record<string, string> }>>({});
+  const [invoices, setInvoices] = useState<Record<string, File | undefined>>({});
 
   const accountsQuery = useQuery<{ accounts: Account[] }>({
     queryKey: ["/api/accounting/reconcile/accounts"],
@@ -155,17 +159,34 @@ export default function Reconcile() {
   });
 
   const accept = useMutation({
-    mutationFn: async (proposal: Proposal) => {
+    mutationFn: async ({ proposal, file }: { proposal: Proposal; file?: File }) => {
       const edit = edits[proposal.lineId];
+      const allocations = (proposal.allocations || []).map((item) => ({
+        title: item.title,
+        amount: item.amount,
+        accountId: edit?.accounts?.[item.key] || item.accountId,
+      }));
       const response = await apiRequest("POST", "/api/accounting/reconcile/accept", {
         lineId: proposal.lineId,
         action: proposal.action,
         accountId: edit?.accountId || proposal.accountId,
-        amount: proposal.action === "classify" ? proposal.amount : Number(edit?.correction ?? proposal.correction),
+        amount: proposal.action === "classify" || proposal.action === "allocate" ? proposal.amount : Number(edit?.correction ?? proposal.correction),
         bookId: proposal.bookId,
         bookDoc: proposal.bookDoc,
+        allocations,
       });
-      return response.json() as Promise<{ note: string }>;
+      const result = await response.json() as { note: string; entityType?: "JournalEntry" | "Purchase"; entityId?: string };
+      if (file && result.entityId) {
+        const form = new FormData();
+        form.set("file", file);
+        form.set("entityType", result.entityType || "JournalEntry");
+        form.set("entityId", result.entityId);
+        const attached = await fetch("/api/accounting/reconcile/invoice", { method: "POST", body: form, credentials: "include" });
+        if (!attached.ok) await readError(attached);
+        return { note: `${result.note} The invoice is attached.` };
+      }
+      if (file) return { note: `${result.note} The invoice was not attached.` };
+      return result;
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/accounting/reconcile", activeStatementId, activeMonth] });
@@ -187,6 +208,24 @@ export default function Reconcile() {
     onError: (error: Error) => toast({ title: "Matches were not cleared", description: error.message, variant: "destructive" }),
   });
 
+  const acceptKnown = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/accounting/reconcile/accept-known", { statementId: activeStatementId, month: activeMonth });
+      return response.json() as Promise<{ accepted: number; skipped: number }>;
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/accounting/reconcile", activeStatementId, activeMonth] });
+      queryClient.invalidateQueries({ queryKey: ["/api/accounting/reconcile/amazon"] });
+      toast({
+        title: "Known classifications recorded",
+        description: result.skipped
+          ? `${result.accepted} posted. ${result.skipped} still need a look.`
+          : `${result.accepted} posted to QuickBooks.`,
+      });
+    },
+    onError: (error: Error) => toast({ title: "Known classifications were not recorded", description: error.message, variant: "destructive" }),
+  });
+
   const memory = review?.memory?.length ? review.memory : amazonQuery.data?.memory ?? [];
 
   return (
@@ -194,7 +233,7 @@ export default function Reconcile() {
       <div>
         <h2 className="text-2xl font-semibold">Reconciliation</h2>
         <p className="mt-1 max-w-3xl text-muted-foreground">
-          Choose the bank or card account, upload its statement, and work one month at a time. The agent matches lines that are already in the books, corrects a close Toast or cash deposit on the daily sales journal, and classifies the rest. An accepted classification is remembered for that payee or Amazon product.
+          There is no American Express or Amazon connection to pull charges automatically. Upload the card activity and the Amazon Business order history. Lines that already have an account are recorded together. A line with no remembered account is the question, and the answer is kept for the next time that payee or product appears. A PDF or photo of an invoice can be attached to the QuickBooks entry.
         </p>
       </div>
 
@@ -245,7 +284,7 @@ export default function Reconcile() {
         <CardHeader>
           <CardTitle>Amazon orders</CardTitle>
           <CardDescription>
-            American Express charges from Amazon can be classified from the items on the order. Upload the order history from Amazon Business. {amazonQuery.data ? `${amazonQuery.data.orders} orders and ${amazonQuery.data.items} items are stored.` : "No Amazon orders are stored yet."} A product you classify is suggested the next time it is ordered.
+            Download the order history from Amazon Business and upload it here. Each item on a matching charge is given the account it used last time. Items with no account are the questions. {amazonQuery.data ? `${amazonQuery.data.orders} orders and ${amazonQuery.data.items} items are stored.` : "No Amazon orders are stored yet."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -268,7 +307,7 @@ export default function Reconcile() {
             <CardTitle>{activeMonth ? monthName(activeMonth) : "Month"}</CardTitle>
             <CardDescription>
               {review
-                ? `${review.cleared} lines are cleared and ${review.open} are still open. ${review.exact} match a book entry. ${review.corrections} daily sales deposits can be corrected here.`
+                ? `${review.cleared} lines are cleared and ${review.open} are still open. ${review.exact} match a book entry. ${review.known} already have an account. ${review.corrections} daily sales deposits can be corrected here.`
                 : "Choose a month. Reading the books can take a minute."}
             </CardDescription>
           </CardHeader>
@@ -288,9 +327,14 @@ export default function Reconcile() {
                 <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Closing</p><p className="text-lg font-medium">{review.closing == null ? "—" : dollars(review.closing)}</p></div>
               </div>
             )}
-            <Button type="button" disabled={!review?.exact || acceptMatches.isPending} onClick={() => acceptMatches.mutate()}>
-              Accept {review?.exact || 0} exact matches
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" disabled={!review?.exact || acceptMatches.isPending} onClick={() => acceptMatches.mutate()}>
+                Accept {review?.exact || 0} exact matches
+              </Button>
+              <Button type="button" variant="secondary" disabled={!review?.known || acceptKnown.isPending} onClick={() => acceptKnown.mutate()}>
+                Record {review?.known || 0} known classifications
+              </Button>
+            </div>
             {reviewQuery.isFetching && <p className="text-sm text-muted-foreground">The agent is reading this month.</p>}
             {reviewQuery.isError && <p className="text-sm text-destructive">{(reviewQuery.error as Error).message}</p>}
             <Table>
@@ -306,7 +350,9 @@ export default function Reconcile() {
               </TableHeader>
               <TableBody>
                 {(review?.proposals ?? []).map((proposal) => {
-                  const edit = edits[proposal.lineId] || { accountId: proposal.accountId, correction: proposal.correction.toFixed(2) };
+                  const edit = edits[proposal.lineId] || { accountId: proposal.accountId, correction: proposal.correction.toFixed(2), accounts: {} };
+                  const allocations = (proposal.allocations || []).map((item) => ({ ...item, accountId: edit.accounts[item.key] || item.accountId }));
+                  const ready = allocations.length ? allocations.every((item) => item.accountId) : Boolean(edit.accountId);
                   return (
                     <TableRow key={proposal.lineId}>
                       <TableCell className="whitespace-nowrap">{proposal.date}</TableCell>
@@ -314,11 +360,41 @@ export default function Reconcile() {
                         <p>{proposal.description}</p>
                         {proposal.memo && <p className="text-xs text-muted-foreground">{proposal.memo.slice(0, 140)}</p>}
                         {proposal.checkNumber && <p className="text-xs text-muted-foreground">Check {proposal.checkNumber}</p>}
+                        {allocations.map((item) => (
+                          <p key={item.key} className="text-xs text-muted-foreground">{item.title} · {dollars(item.amount)}</p>
+                        ))}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">{dollars(proposal.amount)}</TableCell>
                       <TableCell className="max-w-md text-sm">{proposal.suggestion}</TableCell>
                       <TableCell className="min-w-56">
-                        {proposal.action === "classify" || proposal.action === "correct-fee" || proposal.action === "correct-cash" ? (
+                        {allocations.length > 0 ? (
+                          <div className="space-y-2">
+                            {allocations.map((item) => (
+                              <SearchableChoice
+                                key={item.key}
+                                value={item.accountId}
+                                fallback={item.accountName}
+                                placeholder={`Account for ${item.title.slice(0, 32)}`}
+                                searchPlaceholder="Search accounts"
+                                emptyText="No account matches."
+                                options={accountOptions}
+                                onChange={(id) => setEdits((current) => {
+                                  const previous = current[proposal.lineId] || { accountId: proposal.accountId, correction: proposal.correction.toFixed(2), accounts: {} };
+                                  return { ...current, [proposal.lineId]: { ...previous, accounts: { ...previous.accounts, [item.key]: id } } };
+                                })}
+                              />
+                            ))}
+                            <Input
+                              type="file"
+                              accept="application/pdf,image/png,image/jpeg,image/webp"
+                              aria-label="Invoice"
+                              onChange={(event) => {
+                                const file = event.target.files?.[0];
+                                setInvoices((current) => ({ ...current, [proposal.lineId]: file }));
+                              }}
+                            />
+                          </div>
+                        ) : proposal.action === "classify" || proposal.action === "correct-fee" || proposal.action === "correct-cash" ? (
                           <div className="space-y-2">
                             <SearchableChoice
                               value={edit.accountId}
@@ -329,7 +405,17 @@ export default function Reconcile() {
                               options={accountOptions}
                               onChange={(id) => setEdits((current) => ({ ...current, [proposal.lineId]: { ...edit, accountId: id } }))}
                             />
-                            {proposal.action !== "classify" && (
+                            {proposal.action === "classify" ? (
+                              <Input
+                                type="file"
+                                accept="application/pdf,image/png,image/jpeg,image/webp"
+                                aria-label="Invoice"
+                                onChange={(event) => {
+                                  const file = event.target.files?.[0];
+                                  setInvoices((current) => ({ ...current, [proposal.lineId]: file }));
+                                }}
+                              />
+                            ) : (
                               <Input
                                 value={edit.correction}
                                 onChange={(event) => setEdits((current) => ({ ...current, [proposal.lineId]: { ...edit, correction: event.target.value } }))}
@@ -342,8 +428,13 @@ export default function Reconcile() {
                       </TableCell>
                       <TableCell>
                         {proposal.action !== "review" && (
-                          <Button type="button" size="sm" disabled={accept.isPending} onClick={() => accept.mutate(proposal)}>
-                            {proposal.action === "match" ? "Match" : proposal.action === "classify" ? "Record" : "Correct"}
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={accept.isPending || ((proposal.action === "classify" || proposal.action === "allocate") && !ready)}
+                            onClick={() => accept.mutate({ proposal, file: invoices[proposal.lineId] })}
+                          >
+                            {proposal.action === "match" ? "Match" : proposal.action === "allocate" ? "Split" : proposal.action === "classify" ? "Record" : "Correct"}
                           </Button>
                         )}
                       </TableCell>

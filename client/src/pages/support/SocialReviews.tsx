@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { format, formatDistanceToNow } from "date-fns";
@@ -169,10 +169,12 @@ function ReviewCard({
 
 function ReviewDetailView({ 
   review, 
-  onClose 
+  onClose,
+  onUpdated,
 }: { 
   review: SocialReview; 
   onClose: () => void;
+  onUpdated?: (review: SocialReview) => void;
 }) {
   const [draftResponse, setDraftResponse] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -194,6 +196,39 @@ function ReviewDetailView({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/social/reviews"] });
       toast({ title: "Review updated" });
+    },
+  });
+
+  const postToGoogleMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", `/api/admin/social/google/reviews/${review.id}/reply`, {
+        content: draftResponse,
+      });
+      return response.json() as Promise<{ posted?: boolean; message?: string; review?: SocialReview }>;
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/reviews"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/reviews", review.id, "responses"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/stats"] });
+      if (data.review) onUpdated?.(data.review);
+      toast({
+        title: data.posted ? "Posted on Google" : "Saved in the app",
+        description: data.message,
+        variant: data.posted ? "default" : "destructive",
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Google did not accept the reply", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const emailReviewMutation = useMutation({
+    mutationFn: async () => apiRequest("POST", `/api/admin/social/google/reviews/${review.id}/notify`),
+    onSuccess: () => {
+      toast({ title: "Review emailed", description: "JP can edit the suggested reply and send it back to post on Google." });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Could not email the review", description: error.message, variant: "destructive" });
     },
   });
 
@@ -430,6 +465,31 @@ function ReviewDetailView({
                     <Copy className="h-4 w-4 mr-2" />
                     Copy
                   </Button>
+                  {review.platform === "google" && (
+                    <>
+                      <Button
+                        variant="outline"
+                        onClick={() => emailReviewMutation.mutate()}
+                        disabled={emailReviewMutation.isPending}
+                        data-testid="button-email-review"
+                      >
+                        <Mail className="h-4 w-4 mr-2" />
+                        Email JP
+                      </Button>
+                      <Button
+                        onClick={() => postToGoogleMutation.mutate()}
+                        disabled={!draftResponse.trim() || postToGoogleMutation.isPending}
+                        data-testid="button-post-google"
+                      >
+                        {postToGoogleMutation.isPending ? (
+                          <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                        ) : (
+                          <Send className="h-4 w-4 mr-2" />
+                        )}
+                        Post to Google
+                      </Button>
+                    </>
+                  )}
                   <Button
                     variant="outline"
                     onClick={() => setSaveToKbOpen(true)}
@@ -448,7 +508,9 @@ function ReviewDetailView({
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground text-right">
-                  Copy your response and paste it directly on {platformConfig[review.platform]?.name || "the platform"}
+                  {review.platform === "google"
+                    ? "Post to Google publishes this reply and saves it here. Email JP sends the review with this kind of suggested reply."
+                    : `Copy your response and paste it directly on ${platformConfig[review.platform]?.name || "the platform"}`}
                 </p>
               </div>
             </CardContent>
@@ -738,6 +800,135 @@ function ManualImportDialog({
   );
 }
 
+function GoogleConnectionCard() {
+  const { toast } = useToast();
+  const { data: status, isLoading } = useQuery<{
+    configured: boolean;
+    redirectUri: string;
+    notifyEmail: string[];
+    connected: boolean;
+    channels: Array<{ id: string; accountName: string; authStatus: string; lastSyncAt?: string | null; syncError?: string | null; connected: boolean }>;
+  }>({
+    queryKey: ["/api/admin/social/google/status"],
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/admin/social/google/sync");
+      return response.json() as Promise<{ results?: Array<{ imported?: number; updated?: number; notified?: number; error?: string; accountName?: string }> }>;
+    },
+    onSuccess: (data) => {
+      const results = data.results || [];
+      const imported = results.reduce((sum, result) => sum + (result.imported || 0), 0);
+      const notified = results.reduce((sum, result) => sum + (result.notified || 0), 0);
+      const error = results.find((result) => result.error)?.error;
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/reviews"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/google/status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/channels"] });
+      toast({
+        title: error ? "Google sync finished with an error" : "Google reviews synced",
+        description: error || `${imported} new, ${notified} emailed to JP.`,
+        variant: error ? "destructive" : "default",
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Google sync failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const disconnectMutation = useMutation({
+    mutationFn: async () => apiRequest("POST", "/api/admin/social/google/disconnect"),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/google/status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/social/channels"] });
+      toast({ title: "Google disconnected" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Could not disconnect Google", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const connect = async () => {
+    try {
+      const response = await apiRequest("GET", "/api/admin/social/google/connect");
+      const data = await response.json() as { authUrl?: string };
+      if (data.authUrl) window.location.href = data.authUrl;
+    } catch (error) {
+      toast({
+        title: "Google is not ready to connect",
+        description: error instanceof Error ? error.message : "Add the Google client id and secret first.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">Google reviews</CardTitle>
+        <CardDescription>
+          New Google reviews are emailed to {status?.notifyEmail?.join(", ") || "jp@nashobawinery.com"} with a suggested reply.
+          Edit the text between the lines and send that email. The reply is posted on Google and saved here.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {isLoading ? (
+          <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
+        ) : (
+          <>
+            {!status?.configured && (
+              <p className="text-sm text-muted-foreground">
+                Add GOOGLE_BUSINESS_CLIENT_ID and GOOGLE_BUSINESS_CLIENT_SECRET, then connect the Google account that manages the Business Profile.
+              </p>
+            )}
+            {status?.redirectUri && (
+              <p className="text-xs text-muted-foreground break-all">
+                Redirect URI: <span className="font-mono">{status.redirectUri}</span>
+              </p>
+            )}
+            <div className="flex gap-2 flex-wrap">
+              <Button onClick={connect} data-testid="button-connect-google">
+                <SiGoogle className="h-4 w-4 mr-2" />
+                {status?.connected ? "Reconnect Google" : "Connect Google"}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => syncMutation.mutate()}
+                disabled={!status?.connected || syncMutation.isPending}
+                data-testid="button-sync-google"
+              >
+                <RefreshCw className={`h-4 w-4 mr-2 ${syncMutation.isPending ? "animate-spin" : ""}`} />
+                Sync Google
+              </Button>
+              {status?.connected && (
+                <Button
+                  variant="outline"
+                  onClick={() => disconnectMutation.mutate()}
+                  disabled={disconnectMutation.isPending}
+                  data-testid="button-disconnect-google"
+                >
+                  Disconnect
+                </Button>
+              )}
+            </div>
+            {status?.channels?.filter((channel) => channel.connected || channel.syncError).map((channel) => (
+              <div key={channel.id} className="text-sm">
+                <span className="font-medium">{channel.accountName}</span>
+                <span className="text-muted-foreground"> · {channel.authStatus}</span>
+                {channel.lastSyncAt && (
+                  <span className="text-muted-foreground"> · synced {formatDistanceToNow(new Date(channel.lastSyncAt), { addSuffix: true })}</span>
+                )}
+                {channel.syncError && <p className="text-red-600 text-xs mt-1">{channel.syncError}</p>}
+              </div>
+            ))}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function SocialReviews() {
   const [, setLocation] = useLocation();
   const [selectedReview, setSelectedReview] = useState<SocialReview | null>(null);
@@ -746,6 +937,23 @@ export default function SocialReviews() {
   const [searchTerm, setSearchTerm] = useState("");
   const [showImportDialog, setShowImportDialog] = useState(false);
   const { toast } = useToast();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const google = params.get("google");
+    if (!google) return;
+    if (google === "connected") {
+      toast({ title: "Google connected", description: "Sync reviews to email new ones to JP." });
+    } else {
+      toast({
+        title: "Google connection failed",
+        description: params.get("reason") || "Google did not finish connecting.",
+        variant: "destructive",
+      });
+    }
+    window.history.replaceState({}, "", window.location.pathname);
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/social/google/status"] });
+  }, [toast]);
 
   const { data: channels = [], isLoading: channelsLoading } = useQuery<SocialChannel[]>({
     queryKey: ["/api/admin/social/channels"],
@@ -771,7 +979,11 @@ export default function SocialReviews() {
   if (selectedReview) {
     return (
       <div className="h-screen flex flex-col">
-        <ReviewDetailView review={selectedReview} onClose={() => setSelectedReview(null)} />
+        <ReviewDetailView
+          review={selectedReview}
+          onClose={() => setSelectedReview(null)}
+          onUpdated={(updated) => setSelectedReview(updated)}
+        />
       </div>
     );
   }
@@ -810,6 +1022,7 @@ export default function SocialReviews() {
 
       <div className="flex-1 overflow-auto p-4 space-y-6">
         <StatsOverview />
+        <GoogleConnectionCard />
 
         <Tabs defaultValue="reviews">
           <TabsList>

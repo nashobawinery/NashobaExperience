@@ -14,6 +14,7 @@ import { markPayableIfAlreadyPosted } from "./payable-posted";
 import { sendAccountingAttention } from "./accounting-notice";
 import { statementNotices } from "./accounting-notice-text";
 import { registerReconcileRoutes } from "./bank-reconcile";
+import { registerCardSpendRoutes } from "./card-spend";
 import { registerFarmCreditRoutes } from "./farm-credit";
 import { registerBusinessTaxRoutes } from "./business-tax";
 import { registerToastSalesRoutes } from "./toast-books";
@@ -3896,6 +3897,7 @@ registerUsFoodsRoutes(router);
 registerToastSalesRoutes(router);
 registerFallIncentiveRoutes(router);
 registerReconcileRoutes(router);
+registerCardSpendRoutes(router);
 registerFarmCreditRoutes(router);
 registerBusinessTaxRoutes(router);
 

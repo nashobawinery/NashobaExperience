@@ -2487,18 +2487,28 @@ Nashoba Valley Winery
 }
 
 // Email sending function using SendGrid
-export async function sendEmail(to: string, subject: string, html: string, text: string): Promise<void> {
+export async function sendEmail(
+  to: string,
+  subject: string,
+  html: string,
+  text: string,
+  options?: { replyTo?: string },
+): Promise<void> {
   const from = process.env.SENDGRID_FROM_EMAIL || 'email@nashobawinery.com';
   
   console.log(`Attempting to send email to ${to} via SendGrid`);
   
   try {
+    if (process.env.SENDGRID_API_KEY) {
+      sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+    }
     const msg = {
       to,
       from,
       subject,
       text,
       html,
+      ...(options?.replyTo ? { replyTo: options.replyTo } : {}),
     };
 
     await sgMail.send(msg);

@@ -8,7 +8,10 @@ import { postQuickBooks, queryQuickBooks } from "./quickbooks-routes";
 
 type TaxKind = "ma" | "local" | "meals" | "bottle" | "combined";
 
-type TaxLine = { name: string; amount: number; kind: TaxKind };
+type TaxLine = { name: string; amount: number; kind: TaxKind; base: number; count: number };
+
+const SALES_RATE = 0.0625;
+const LOCAL_RATE = 0.0075;
 
 type MonthRow = {
   month: string;
@@ -29,6 +32,11 @@ type MonthRow = {
   paySales: number;
   payMeals: number;
   payBottle: number;
+  salesSubject: number;
+  tastingSubject: number;
+  mealsSubject: number;
+  localSubject: number;
+  bottles: number;
 };
 
 const SETTING_ID = "tax";
@@ -39,9 +47,13 @@ const SALES_VENDOR = "1764";
 const MEALS_VENDOR = "1599";
 const BOTTLE_VENDOR = "1432";
 
-export function taxKind(name: string): TaxKind {
+export function taxKind(name: string, hint?: { type?: string; rate?: number }): TaxKind {
   const label = name.toLowerCase();
+  const rate = Number(hint?.rate || 0);
+  const type = String(hint?.type || "").toUpperCase();
   if (label === "all taxes" || label === "tax") return "combined";
+  if (type === "PERCENT" && rate > 0 && rate < 0.02) return "local";
+  if (type === "FIXED" && label.includes("bottle")) return "bottle";
   const bottle = label.includes("bottle");
   const meals = label.includes("meal");
   const local = label.includes("local");
@@ -182,14 +194,37 @@ async function ensureTables() {
 function asLines(value: unknown): TaxLine[] {
   if (!Array.isArray(value)) return [];
   return value.map((line) => {
-    const row = line as { name?: string; amount?: number; kind?: string };
+    const row = line as { name?: string; amount?: number; kind?: string; base?: number; count?: number };
     const kind = row.kind === "local" || row.kind === "meals" || row.kind === "bottle" || row.kind === "combined" ? row.kind : "ma";
-    return { name: String(row.name || ""), amount: Number(row.amount || 0), kind };
+    return { name: String(row.name || ""), amount: Number(row.amount || 0), kind, base: Number(row.base || 0), count: Number(row.count || 0) };
   });
 }
 
 function round2(amount: number) {
   return Math.round(amount * 100) / 100;
+}
+
+export function filingSubjects(lines: TaxLine[]) {
+  let sales = 0;
+  let tasting = 0;
+  let meals = 0;
+  let local = 0;
+  let bottles = 0;
+  for (const line of lines) {
+    if (line.kind === "ma") {
+      sales += line.base;
+      if (/tasting/i.test(line.name)) tasting += line.base;
+    } else if (line.kind === "meals") meals += line.base;
+    else if (line.kind === "local") local += line.base;
+    else if (line.kind === "bottle") bottles += line.count;
+  }
+  return {
+    salesSubject: round2(sales),
+    tastingSubject: round2(tasting),
+    mealsSubject: round2(meals),
+    localSubject: round2(local),
+    bottles: Math.round(bottles),
+  };
 }
 
 export function filingPayments(lines: TaxLine[]) {
@@ -207,6 +242,7 @@ export function filingPayments(lines: TaxLine[]) {
 function toMonth(row: Record<string, unknown>): MonthRow {
   const lines = asLines(row.lines);
   const pay = filingPayments(lines);
+  const subjects = filingSubjects(lines);
   return {
     month: String(row.month),
     sales: Number(row.sales || 0),
@@ -226,6 +262,11 @@ function toMonth(row: Record<string, unknown>): MonthRow {
     paySales: pay.sales,
     payMeals: pay.meals,
     payBottle: pay.bottle,
+    salesSubject: subjects.salesSubject,
+    tastingSubject: subjects.tastingSubject,
+    mealsSubject: subjects.mealsSubject,
+    localSubject: subjects.localSubject,
+    bottles: subjects.bottles,
   };
 }
 
@@ -258,6 +299,46 @@ export async function saveTaxEmail(email: string) {
   return trimmed;
 }
 
+function addTax(target: Map<string, { cents: number; baseCents: number; rate: number; type: string }>, name: string, cents: number, baseCents: number, rate: number, type: string) {
+  const current = target.get(name) || { cents: 0, baseCents: 0, rate: 0, type: "" };
+  current.cents += cents;
+  current.baseCents += baseCents;
+  if (rate) current.rate = rate;
+  if (type) current.type = type;
+  target.set(name, current);
+}
+
+export function summarizeFiling(days: { taxes: { name: string; cents: number }[]; filing: { name: string; taxCents: number; baseCents: number; rate: number; type: string }[] }[]) {
+  const byName = new Map<string, { cents: number; baseCents: number; rate: number; type: string }>();
+  for (const day of days) {
+    const seen = new Set(day.taxes.map((tax) => tax.name));
+    for (const tax of day.taxes) addTax(byName, tax.name, tax.cents, 0, 0, "");
+    for (const tax of day.filing) addTax(byName, tax.name, seen.has(tax.name) ? 0 : tax.taxCents, tax.baseCents, tax.rate, tax.type);
+  }
+  const lines = [...byName.entries()]
+    .map(([name, line]) => taxLine(name, line))
+    .filter((line) => line.amount !== 0 || line.base !== 0 || line.count !== 0)
+    .sort((left, right) => Math.abs(right.amount) - Math.abs(left.amount));
+  return { lines, ...filingSubjects(lines), ...filingPayments(lines) };
+}
+
+function taxLine(name: string, line: { cents: number; baseCents: number; rate: number; type: string }): TaxLine {
+  const kind = taxKind(name, { type: line.type, rate: line.rate });
+  const amount = money(line.cents);
+  let base = 0;
+  let count = 0;
+  if (kind === "bottle") {
+    const unit = Math.round((line.rate || 0.05) * 100) || 5;
+    count = line.cents ? Math.round(line.cents / unit) : 0;
+  } else if (/tasting/i.test(name)) {
+    base = round2(amount / SALES_RATE);
+  } else if (kind === "ma" || kind === "meals" || kind === "local") {
+    const rate = kind === "local" ? (line.rate || LOCAL_RATE) : (line.rate || SALES_RATE);
+    base = line.baseCents ? money(line.baseCents) : (amount ? round2(amount / rate) : 0);
+  }
+  return { name, amount, kind, base, count };
+}
+
 const buildingMonths = new Map<string, Promise<{ month: string; orders: number; sales: number; maSalesTax: number; localSalesTax: number; mealsTax: number; bottleTax: number; combined: number; dueDate: string }>>();
 
 export async function generateBusinessTaxMonth(month: string) {
@@ -274,27 +355,22 @@ async function buildBusinessTaxMonth(month: string) {
   if (month >= today.slice(0, 7)) throw new Error("A month is built from Toast after it has ended.");
   await ensureTables();
   const totals = { sales: 0, ma: 0, local: 0, meals: 0, bottle: 0, combined: 0, orders: 0 };
-  const byName = new Map<string, { cents: number; kind: TaxKind }>();
+  const days: { taxes: { name: string; cents: number }[]; filing: { name: string; taxCents: number; baseCents: number; rate: number; type: string }[] }[] = [];
   for (const day of monthDays(month)) {
     const toast = await toastBusinessTotals(day);
     totals.orders += toast.orders;
     totals.sales += toast.salesCents;
-    for (const tax of toast.taxes) {
-      const kind = taxKind(tax.name);
-      const current = byName.get(tax.name) || { cents: 0, kind };
-      current.cents += tax.cents;
-      byName.set(tax.name, current);
-      if (kind === "local") totals.local += tax.cents;
-      else if (kind === "meals") totals.meals += tax.cents;
-      else if (kind === "bottle") totals.bottle += tax.cents;
-      else if (kind === "combined") totals.combined += tax.cents;
-      else totals.ma += tax.cents;
-    }
+    days.push(toast);
   }
-  const lines = [...byName.entries()]
-    .map(([name, line]) => ({ name, amount: money(line.cents), kind: line.kind }))
-    .filter((line) => line.amount !== 0)
-    .sort((left, right) => Math.abs(right.amount) - Math.abs(left.amount));
+  const lines = summarizeFiling(days).lines;
+  for (const line of lines) {
+    const cents = Math.round(line.amount * 100);
+    if (line.kind === "local") totals.local += cents;
+    else if (line.kind === "meals") totals.meals += cents;
+    else if (line.kind === "bottle") totals.bottle += cents;
+    else if (line.kind === "combined") totals.combined += cents;
+    else totals.ma += cents;
+  }
   const dueDate = filingDue(month);
   const sales = money(totals.sales);
   const maSalesTax = money(totals.ma);
@@ -340,10 +416,9 @@ async function remindMonth(row: MonthRow, email: string) {
     : "";
   const text = [
     `${label} is ready from Toast.`,
-    `Total sales ${dollars(row.sales)}.`,
-    `MA sales tax to pay ${dollars(row.paySales)}.`,
-    `Meals tax to pay, including local town tax, ${dollars(row.payMeals)}.`,
-    `Bottle tax to pay ${dollars(row.payBottle)}.`,
+    `Sales subject to sales tax ${dollars(row.salesSubject)}. ${dollars(row.tastingSubject)} of that is tasting and tour glasses, the glass tax divided by 6.25%. MA sales tax to pay ${dollars(row.paySales)}.`,
+    `Sales subject to meals tax ${dollars(row.mealsSubject)}. Meals tax to pay ${dollars(row.mealsTax)}. Local meals tax to pay ${dollars(row.localSalesTax)}.`,
+    `Bottle deposits were taken on ${row.bottles.toLocaleString("en-US")} bottles. Bottle deposit to pay ${dollars(row.payBottle)}.`,
     combined,
     `File by ${row.dueDate}. This note is the day before that return is due.`,
   ].filter(Boolean).join("\n");

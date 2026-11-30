@@ -32,6 +32,7 @@ import resyRouter, { ensureResyMasterPageFlags } from "./resy-routes";
 import proceduresRouter from "./procedures-routes";
 import staffReportingRouter, { getApprovedStaffPrintMenus, getSharedStaffPortalAccess, syncStaffReportingAssignmentOptions } from "./staff-reporting-routes";
 import accountingRouter, { ensureAccountingTables, initHealthcareBillUploadReminders, receivePayableEmail } from "./accounting-routes";
+import { initCardStatementReminder } from "./card-spend";
 import spotInventoryRouter from "./spot-inventory-routes";
 import reactivationRouter from "./reactivation/routes";
 import loyaltyRouter from "./reactivation/loyalty-routes";
@@ -51,6 +52,7 @@ import mediaMusicRouter from "./media-music-routes";
 import mediaFoodTruckRouter from "./media-food-truck-routes";
 import mediaEventsRouter from "./media-events-routes";
 import quickbooksRouter, { initQuickBooksTokenRenewal } from "./quickbooks-routes";
+import googleReviewsRouter, { generateReviewDraft, handleInboundReviewReply, notifyNewReview, syncConnectedGoogleReviews } from "./google-reviews";
 import { initUsFoodsDailyCheck } from "./us-foods-sync";
 import { initPayablePostedReview } from "./payable-posted";
 import { initToastDepositCheck } from "./toast-books";
@@ -69,6 +71,7 @@ import emailDeliveryRouter from "./email-delivery-routes";
 import retellRouter, { ensureSupportPhoneColumns } from "./retell-webhook";
 import jsCallsRouter, { JS_CALLS_CODE_SETTING, currentAccessCode, listRestaurantCalls } from "./js-calls";
 import { ensureSupportCategoryRouting, routeSupportTicket } from "./support-category-routing";
+import { ensureRetailTaproomInventory } from "./ensure-retail-taproom-inventory";
 import { ensureMediaDayBannerTables } from "./ensure-media-day-banner-tables";
 import { z } from "zod";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
@@ -165,6 +168,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     console.error("[Support] category email routing setup failed:", err);
   }
 
+  try {
+    await ensureRetailTaproomInventory();
+  } catch (err) {
+    console.error("[Retail/Taproom Inventory] schema setup failed:", err);
+  }
+
   const isAdmin = requirePlatformRole(['super_admin']);
 
   // Health check endpoint for deployment verification (responds immediately)
@@ -250,6 +259,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(mediaEventsRouter);
   app.use(mediaFlyerRouter);
   app.use(quickbooksRouter);
+  app.use(googleReviewsRouter);
   app.use(emailDeliveryRouter);
   app.use(retellRouter);
   app.use(jsCallsRouter);
@@ -294,8 +304,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "Contracts Management", path: "/contracts/admin", description: "Contract lifecycle management with document upload, AI extraction, and renewal tracking", keywords: "contracts agreements documents renewal expiration vendor" },
       { name: "Maintenance Admin", path: "/maintenance/admin", description: "CMMS with work orders, preventive maintenance, asset and technician management", keywords: "maintenance work orders preventive pm assets equipment technicians cmms" },
       { name: "Technician Work Orders", path: "/maintenance/work-orders", description: "Technician view for assigned maintenance work orders", keywords: "technician work orders maintenance assigned tasks" },
-      { name: "Spot Inventory Admin", path: "/spot-inventory/admin", description: "Inventory counting management with location hierarchy and reporting", keywords: "inventory counting stock audit products location barcode" },
-      { name: "Spot Inventory Staff", path: "/spot-inventory/staff", description: "Mobile inventory counting interface for staff", keywords: "inventory counting staff mobile barcode" },
+      { name: "Retail/Taproom Inventory Admin", path: "/spot-inventory/admin", description: "Taproom physical counts by area; Toast alcohol posts to CellarTraks, retail stays in Nashoba Experience", keywords: "inventory counting stock audit products location barcode upc taproom retail" },
+      { name: "Retail/Taproom Inventory Staff", path: "/spot-inventory/staff", description: "Staff QR and PIN count: scan UPC, enter quantity by taproom area", keywords: "inventory counting staff mobile barcode pin qr" },
       { name: "Daily Reports Admin", path: "/daily-reports/admin", description: "Manager daily report templates, incidents, and review workflow", keywords: "daily reports incidents managers review logs" },
       { name: "Daily Procedures Admin", path: "/procedures/admin", description: "Create and manage opening/closing procedure templates and checklists", keywords: "procedures checklists opening closing templates daily" },
       { name: "Procedure Submissions", path: "/procedures/submissions", description: "Review submitted daily procedure completions", keywords: "procedures submissions review completed checklists" },
@@ -338,7 +348,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "Module Management", path: "/module-management", description: "Admin UI for managing platform module metadata and configuration", keywords: "modules management admin configure platform" },
       { name: "Module Directory", path: "/modules", description: "Browse all platform modules and their status", keywords: "modules directory browse list all" },
       { name: "Database Sync", path: "/admin/database-sync", description: "Environment data sync tool for selective export/import between databases", keywords: "database sync export import data migration environment" },
-      { name: "Enhancement Requests", path: "/enhancement-requests", description: "Submit and vote on feature requests with status tracking", keywords: "enhancement requests features voting ideas improvements suggestions" },
+      { name: "Enhancement Requests", path: "/enhancement-requests", description: "Log of enhancement requests and the answer page for each one", keywords: "enhancement requests features log answer improvements suggestions" },
       { name: "Future Concepts", path: "/future-concepts", description: "Explore planned future features and concepts", keywords: "future concepts ideas planned features roadmap" },
       { name: "Company Info", path: "/company-info", description: "Company information and settings", keywords: "company info settings about information" },
       { name: "Reservation Flow Settings", path: "/reservations/admin/flow-settings", description: "Configure the reservation booking flow and customer experience", keywords: "reservation flow settings booking experience configuration" },
@@ -15992,7 +16002,10 @@ ${webSourcesContext}`
   app.get('/api/admin/social/channels', isAdmin, async (req, res) => {
     try {
       const channels = await storage.getSocialChannels();
-      res.json(channels);
+      res.json(channels.map(({ accessToken, refreshToken, ...channel }) => ({
+        ...channel,
+        connected: !!refreshToken,
+      })));
     } catch (error) {
       console.error('Error fetching social channels:', error);
       res.status(500).json({ message: 'Failed to fetch channels' });
@@ -16005,7 +16018,8 @@ ${webSourcesContext}`
       if (!channel) {
         return res.status(404).json({ message: 'Channel not found' });
       }
-      res.json(channel);
+      const { accessToken, refreshToken, ...safeChannel } = channel;
+      res.json({ ...safeChannel, connected: !!refreshToken });
     } catch (error) {
       console.error('Error fetching channel:', error);
       res.status(500).json({ message: 'Failed to fetch channel' });
@@ -16015,7 +16029,8 @@ ${webSourcesContext}`
   app.post('/api/admin/social/channels', isAdmin, async (req, res) => {
     try {
       const channel = await storage.createSocialChannel(req.body);
-      res.json(channel);
+      const { accessToken, refreshToken, ...safeChannel } = channel;
+      res.json({ ...safeChannel, connected: !!refreshToken });
     } catch (error) {
       console.error('Error creating channel:', error);
       res.status(500).json({ message: 'Failed to create channel' });
@@ -16028,7 +16043,8 @@ ${webSourcesContext}`
       if (!channel) {
         return res.status(404).json({ message: 'Channel not found' });
       }
-      res.json(channel);
+      const { accessToken, refreshToken, ...safeChannel } = channel;
+      res.json({ ...safeChannel, connected: !!refreshToken });
     } catch (error) {
       console.error('Error updating channel:', error);
       res.status(500).json({ message: 'Failed to update channel' });
@@ -16177,70 +16193,12 @@ ${webSourcesContext}`
   app.post('/api/admin/social/reviews/:id/ai-draft', isAdmin, async (req, res) => {
     try {
       const { guidance } = req.body || {};
-      
       const review = await storage.getSocialReview(req.params.id);
       if (!review) {
         return res.status(404).json({ message: 'Review not found' });
       }
-
-      // Get knowledge base for context
-      const cannedResponses = await storage.getSupportCannedResponses();
-      const webSources = await storage.getSupportWebSources();
-      const articles = await storage.getSupportArticles({ status: 'published' });
-
-      // Build context for AI
-      const knowledgeContext = [
-        ...cannedResponses.filter(r => r.isActive).map(r => `Q: ${r.questionPatterns?.join(' / ')}\nA: ${r.answer}`),
-        ...webSources.filter(s => s.isActive).map(s => `Source: ${s.title}\n${s.content || s.summary || ''}`),
-        ...articles.slice(0, 10).map(a => `Article: ${a.title}\n${a.content}`)
-      ].join('\n\n');
-
-      const sentiment = review.rating && review.rating >= 4 ? 'positive' : 
-                       review.rating && review.rating <= 2 ? 'negative' : 'neutral';
-
-      const systemPrompt = `You are a friendly customer service representative for Nashoba Valley Winery. 
-Generate a professional, warm response to a ${sentiment} customer review.
-
-Guidelines:
-- Start with "Thank you for reaching out!" or similar warm greeting
-- Be genuine and personable
-- Address specific points mentioned in the review
-- For positive reviews: express gratitude and invite them back
-- For negative reviews: apologize sincerely, offer to make it right, provide contact info
-- Keep response concise (2-4 sentences)
-- Sign off as "The Nashoba Team"
-
-Knowledge base for reference:
-${knowledgeContext.slice(0, 4000)}`;
-
-      const userMessage = `
-Platform: ${review.platform}
-Rating: ${review.rating ? `${review.rating}/5 stars` : 'N/A'}
-Reviewer: ${review.authorName || 'Anonymous'}
-Review: ${review.content || 'No content'}
-${guidance ? `\nAGENT GUIDANCE: ${guidance}\nPlease craft the response according to this guidance from the support agent.\n` : ''}
-Generate a professional response:`;
-
-      const openai = (await import('openai')).default;
-      const client = new openai();
-      
-      const completion = await client.chat.completions.create({
-        model: 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userMessage }
-        ],
-        temperature: 0.7,
-        max_tokens: 300
-      });
-
-      const draftResponse = completion.choices[0]?.message?.content || 'Thank you for your feedback!';
-
-      console.log(`[Social Review AI] Generated with guidance: "${guidance || 'none'}"`);
-      res.json({ 
-        draft: draftResponse,
-        review: review
-      });
+      const draft = await generateReviewDraft(review, guidance);
+      res.json({ draft, review });
     } catch (error) {
       console.error('Error generating AI draft:', error);
       res.status(500).json({ message: 'Failed to generate response' });
@@ -16592,6 +16550,23 @@ Generate a professional response:`;
         return res.status(200).json({ message: 'Auto-generated email skipped' });
       }
 
+      try {
+        const reviewReply = await handleInboundReviewReply({
+          fromEmail: fromEmailLower,
+          subject,
+          textBody,
+          htmlBody,
+          messageId,
+        });
+        if (reviewReply.handled) {
+          console.log('[Email Inbound] Review reply:', reviewReply.message);
+          return res.status(200).json({ message: reviewReply.message, reviewId: reviewReply.reviewId });
+        }
+      } catch (reviewReplyError) {
+        console.error('[Email Inbound] Review reply failed:', reviewReplyError);
+        return res.status(500).json({ message: 'Failed to post the review reply' });
+      }
+
       // ============================================
       // REVIEW NOTIFICATION DETECTION
       // Check if this email is a review notification from Google, Facebook, Yelp, or TripAdvisor
@@ -16685,6 +16660,18 @@ Generate a professional response:`;
         });
 
         console.log('[Email Inbound] Created social review:', review.id, 'Platform:', detectedPlatform);
+        if (detectedPlatform === 'google') {
+          void (async () => {
+            try {
+              await syncConnectedGoogleReviews();
+            } catch (syncError) {
+              console.error('[Google Reviews] Sync after notification failed:', syncError);
+            }
+            await notifyNewReview(review.id);
+          })().catch((notifyError) => {
+            console.error('[Google Reviews] Could not email the new review:', notifyError);
+          });
+        }
 
         return res.status(200).json({
           message: 'Review notification imported',
@@ -20623,6 +20610,7 @@ Return ONLY valid JSON in this exact format (no markdown, no explanation):
 
   initContractReminders();
   initHealthcareBillUploadReminders();
+  initCardStatementReminder();
   initQuickBooksTokenRenewal();
   initUsFoodsDailyCheck();
   initPayablePostedReview();

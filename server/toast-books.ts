@@ -43,6 +43,38 @@ function centsOf(value: unknown) {
   return Math.round(Number(value || 0) * 100);
 }
 
+export type ToastFilingTax = { name: string; taxCents: number; baseCents: number; rate: number; type: string };
+
+function lineSalesCents(selection: { quantity?: number; price?: number; preDiscountPrice?: number | null }) {
+  const quantity = Number(selection.quantity || 0) || 1;
+  const price = Number(selection.price);
+  const extended = selection.preDiscountPrice == null ? Number.NaN : Number(selection.preDiscountPrice);
+  if (Number.isFinite(price)) {
+    if (Number.isFinite(extended) && quantity > 1 && Math.abs(extended - price) <= 0.02) return centsOf(price);
+    return centsOf(price * quantity);
+  }
+  return Number.isFinite(extended) ? centsOf(extended) : 0;
+}
+
+function collectFilingTax(filing: Map<string, ToastFilingTax>, selection: { voided?: boolean; quantity?: number; price?: number; preDiscountPrice?: number | null; appliedTaxes?: { name?: string; taxAmount?: number; amount?: number; rate?: number; type?: string }[]; modifiers?: unknown[] }) {
+  if (!selection || selection.voided) return;
+  const taxes = selection.appliedTaxes || [];
+  if (!taxes.length) {
+    for (const modifier of selection.modifiers || []) collectFilingTax(filing, modifier as typeof selection);
+    return;
+  }
+  const sales = lineSalesCents(selection);
+  for (const tax of taxes) {
+    const name = tax.name || "Sales Tax";
+    const current = filing.get(name) || { name, taxCents: 0, baseCents: 0, rate: Number(tax.rate || 0), type: String(tax.type || "") };
+    current.taxCents += centsOf(tax.taxAmount ?? tax.amount);
+    if (tax.rate != null) current.rate = Number(tax.rate);
+    if (tax.type) current.type = String(tax.type);
+    if (String(tax.type || current.type).toUpperCase() === "PERCENT") current.baseCents += sales;
+    filing.set(name, current);
+  }
+}
+
 function money(cents: number) {
   return cents / 100;
 }
@@ -462,6 +494,7 @@ function unbalancedCheck(
 
 async function toastBuckets(businessDate: string, options?: { ledger?: boolean }) {
   const buckets = new Map<string, Bucket>();
+  const filing = new Map<string, ToastFilingTax>();
   const movements: DepositMovement[] = [];
   const breaks: CheckBreak[] = [];
   const restaurants = await getRestaurants();
@@ -510,6 +543,7 @@ async function toastBuckets(businessDate: string, options?: { ledger?: boolean }
               add(buckets, "DISCOUNT", discount.name || "Discount", centsOf(discount.nonTaxableDiscountAmount || discount.discountAmount));
             }
             for (const tax of selection.appliedTaxes || []) itemTaxes.push(tax);
+            collectFilingTax(filing, selection);
           }
           for (const discount of check.appliedDiscounts || []) {
             if (discount.processingState === "VOID" || discount.processingState === "PENDING_VOID") continue;
@@ -604,7 +638,7 @@ async function toastBuckets(businessDate: string, options?: { ledger?: boolean }
     }
   }
   breaks.sort((left, right) => Math.abs(right.amount) - Math.abs(left.amount));
-  return { orders, buckets: list, cashEntries, openChecks, cashDrawerWarning, movements, ledgerSaved, breaks };
+  return { orders, buckets: list, cashEntries, openChecks, cashDrawerWarning, movements, ledgerSaved, breaks, filing: [...filing.values()] };
 }
 
 export async function toastBusinessTotals(businessDate: string) {
@@ -617,7 +651,7 @@ export async function toastBusinessTotals(businessDate: string) {
     else if (bucket.kind === "DISCOUNT" || bucket.kind === "ALLDISCOUNTS") discounts += bucket.cents;
     else if (bucket.kind === "TAX" || bucket.kind === "ALLTAX") taxes.push({ name: bucket.name, cents: bucket.cents });
   }
-  return { orders: toast.orders, salesCents: sales - discounts, taxes };
+  return { orders: toast.orders, salesCents: sales - discounts, taxes, filing: toast.filing };
 }
 
 function fallbackKind(kind: string) {

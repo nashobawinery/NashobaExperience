@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2, RefreshCw, AlertTriangle } from "lucide-react";
 import { ReservationCartProvider } from "@/contexts/reservation-cart-context";
+import { EnhancementLauncher } from "@/components/EnhancementLauncher";
 
 class ModuleErrorBoundary extends Component<
   { children: ReactNode; moduleName?: string },
@@ -63,6 +64,7 @@ const AppleGameComingSoon = lazy(() => import("@/pages/ComingSoon").then(m => ({
 const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
 const FutureConcepts = lazy(() => import("@/pages/FutureConcepts"));
 const EnhancementRequests = lazy(() => import("@/pages/EnhancementRequests"));
+const EnhancementAnswer = lazy(() => import("@/pages/EnhancementAnswer"));
 const CompanyInfo = lazy(() => import("@/pages/CompanyInfo"));
 const MeetingNotes = lazy(() => import("@/pages/MeetingNotes"));
 const UnsubscribePage = lazy(() => import("@/pages/UnsubscribePage"));
@@ -124,6 +126,7 @@ const FAQPage = lazy(() => import("@/pages/support/FAQPage"));
 const FAQWidgetPage = lazy(() => import("@/pages/support/FAQWidgetPage"));
 const SupportAgentsPage = lazy(() => import("@/pages/support/SupportAgentsPage"));
 const SupportAgentTicketPage = lazy(() => import("@/pages/support/SupportAgentTicketPage"));
+const ReviewEmailReplyPage = lazy(() => import("@/pages/support/ReviewEmailReply"));
 const SupportCategoriesPage = lazy(() => import("@/pages/support/SupportCategoriesPage"));
 const RestaurantCallsPage = lazy(() => import("@/pages/support/RestaurantCallsPage"));
 const RestaurantCallsAdminPage = lazy(() => import("@/pages/support/RestaurantCallsAdminPage"));
@@ -654,6 +657,14 @@ function SupportAgentTicketRoute() {
   );
 }
 
+function ReviewEmailReplyRoute() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <ReviewEmailReplyPage />
+    </Suspense>
+  );
+}
+
 function CommandCenterRoute() {
   const { isLoading, isAdmin } = useAuth();
   if (isLoading) return <PageLoader />;
@@ -1064,19 +1075,39 @@ function FutureConceptsRoute() {
 }
 
 function EnhancementRequestsRoute() {
-  const { isLoading, isAdmin } = useAuth();
+  const { isLoading, isAuthenticated } = useAuth();
 
   if (isLoading) {
     return <PageLoader />;
   }
 
-  if (!isAdmin) {
-    return <Redirect to="/" />;
+  if (!isAuthenticated) {
+    window.location.href = "/api/login";
+    return <PageLoader />;
   }
 
   return (
     <Suspense fallback={<PageLoader />}>
       <EnhancementRequests />
+    </Suspense>
+  );
+}
+
+function EnhancementAnswerRoute() {
+  const { isLoading, isAuthenticated } = useAuth();
+
+  if (isLoading) {
+    return <PageLoader />;
+  }
+
+  if (!isAuthenticated) {
+    window.location.href = "/api/login";
+    return <PageLoader />;
+  }
+
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <EnhancementAnswer />
     </Suspense>
   );
 }
@@ -1497,6 +1528,7 @@ function Router() {
         <Route path="/admin/support/agents" component={SupportAgentsRoute} />
         <Route path="/admin/support/categories" component={SupportCategoriesRoute} />
         <Route path="/support/agent/ticket/:ticketId" component={SupportAgentTicketRoute} />
+        <Route path="/reviews/reply/:id" component={ReviewEmailReplyRoute} />
         <Route path="/rcc" component={RccDashboardRoute} />
         <Route path="/rcc/admin" component={RccDashboardRoute} />
         <Route path="/boomerang" component={BoomerangDashboardRoute} />
@@ -1516,6 +1548,7 @@ function Router() {
         <Route path="/reset-password" component={ResetPasswordRoute} />
         <Route path="/unsubscribe" component={UnsubscribeRoute} />
         <Route path="/future-concepts" component={FutureConceptsRoute} />
+        <Route path="/enhancement-requests/:id" component={EnhancementAnswerRoute} />
         <Route path="/enhancement-requests" component={EnhancementRequestsRoute} />
         <Route path="/operations/:rest*" component={OperationsDashboardRoute} />
         <Route path="/operations" component={OperationsDashboardRoute} />
@@ -1594,6 +1627,7 @@ export default function App() {
       <TooltipProvider>
         <ReservationCartProvider>
           <Toaster />
+          <EnhancementLauncher />
           <Router />
         </ReservationCartProvider>
       </TooltipProvider>

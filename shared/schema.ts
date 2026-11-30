@@ -4140,9 +4140,14 @@ export type SpotInventorySession = typeof spotInventorySessions.$inferSelect;
 export const spotInventoryCounts = pgTable("spot_inventory_counts", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   sessionId: varchar("session_id").notNull().references(() => spotInventorySessions.id, { onDelete: 'cascade' }),
-  productId: varchar("product_id").notNull().references(() => products.id),
+  productId: varchar("product_id").references(() => products.id),
   productName: varchar("product_name").notNull(), // Denormalized for reporting
   sku: varchar("sku"), // Denormalized for reporting
+  toastItemGuid: varchar("toast_item_guid"),
+  upc: varchar("upc"),
+  /// cellartraks = alcohol that may post to CellarTraks; retail = non-alcohol, NE only
+  ledger: varchar("ledger").notNull().default("cellartraks"),
+  staffId: varchar("staff_id"),
   quantity: integer("quantity").notNull(),
   scannedAt: timestamp("scanned_at").notNull().defaultNow(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -5715,12 +5720,17 @@ export const enhancementRequests = pgTable("enhancement_requests", {
   module: varchar("module", { length: 100 }),
   submittedBy: varchar("submitted_by", { length: 255 }).notNull(),
   submitterEmail: varchar("submitter_email", { length: 255 }),
+  submitterUserId: varchar("submitter_user_id", { length: 255 }),
+  pagePath: varchar("page_path", { length: 500 }),
+  pageTitle: varchar("page_title", { length: 200 }),
   status: varchar("status", { length: 50 }).default("new").notNull(),
   priority: integer("priority").default(0).notNull(),
   votes: integer("votes").default(0).notNull(),
   adminNotes: text("admin_notes"),
   changesDescription: text("changes_description"),
   responseMessage: text("response_message"),
+  cursorApprovedAt: timestamp("cursor_approved_at"),
+  cursorApprovedBy: varchar("cursor_approved_by", { length: 255 }),
   completedAt: timestamp("completed_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),

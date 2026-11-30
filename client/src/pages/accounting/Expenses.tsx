@@ -9,10 +9,11 @@ import { Input } from "@/components/ui/input";
 import BillPay from "./BillPay";
 import { BillPayments, ExpenseTransactions, OpenBills } from "./PayablesLedger";
 import UsFoods from "./UsFoods";
+import CardSpend from "./CardSpend";
 import VendorAnalysis from "./VendorAnalysis";
 
 type Company = { id: string; name: string };
-type Screen = "overview" | "transactions" | "vendors" | "analysis" | "bills" | "bill-pay" | "payments" | "job-costing" | "us-foods" | "healthcare" | "mileage" | "contractors" | "forms";
+type Screen = "overview" | "transactions" | "vendors" | "analysis" | "bills" | "bill-pay" | "payments" | "job-costing" | "us-foods" | "cards" | "healthcare" | "mileage" | "contractors" | "forms";
 
 const screens: { id: Screen; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -24,6 +25,7 @@ const screens: { id: Screen; label: string }[] = [
   { id: "payments", label: "Bill payments" },
   { id: "job-costing", label: "Job costing" },
   { id: "us-foods", label: "US Foods" },
+  { id: "cards", label: "Cards" },
   { id: "healthcare", label: "Health Care" },
   { id: "mileage", label: "Mileage" },
   { id: "contractors", label: "Contractors" },
@@ -102,6 +104,7 @@ export default function Expenses({ companies, healthcare }: { companies: Company
       {screen === "payments" && <BillPayments />}
       {screen === "job-costing" && <ScreenNote title="Job costing" body="Costs assigned to a job will be listed here." />}
       {screen === "us-foods" && <UsFoods />}
+      {screen === "cards" && <CardSpend />}
       {screen === "healthcare" && healthcare}
       {screen === "mileage" && <ScreenNote title="Mileage" body="Mileage records will be listed here." />}
       {screen === "contractors" && <ScreenNote title="Contractors" body="Contractors paid outside payroll will be listed here." />}

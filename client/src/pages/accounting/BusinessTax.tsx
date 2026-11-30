@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-type TaxLine = { name: string; amount: number; kind: "ma" | "local" | "meals" | "bottle" | "combined" };
+type TaxLine = { name: string; amount: number; kind: "ma" | "local" | "meals" | "bottle" | "combined"; base: number; count: number };
 
 type TaxMonth = {
   month: string;
@@ -22,6 +22,11 @@ type TaxMonth = {
   paySales: number;
   payMeals: number;
   payBottle: number;
+  salesSubject: number;
+  tastingSubject: number;
+  mealsSubject: number;
+  localSubject: number;
+  bottles: number;
   combined: number;
   lines: TaxLine[];
   generatedAt: string;
@@ -33,6 +38,25 @@ type Report = { email: string; year: number; months: TaxMonth[] };
 
 function dollars(value: number) {
   return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+function count(value: number) {
+  return value.toLocaleString("en-US");
+}
+
+function needsFilingBase(month: TaxMonth) {
+  const tax = month.maSalesTax + month.mealsTax + month.localSalesTax + month.bottleTax;
+  const base = month.salesSubject + month.mealsSubject + month.localSubject + month.bottles;
+  return tax > 0.009 && base === 0;
+}
+
+function localMeals(month: TaxMonth) {
+  const lines = (month.lines || []).filter((line) => line.kind === "local" && !/sales/i.test(line.name));
+  if (!lines.length) return { base: month.localSubject || 0, tax: month.localSalesTax || 0 };
+  return {
+    base: lines.reduce((sum, line) => sum + (line.base || 0), 0),
+    tax: lines.reduce((sum, line) => sum + line.amount, 0),
+  };
 }
 
 function monthName(month: string) {
@@ -118,28 +142,41 @@ export default function BusinessTax() {
   const data = report.data;
   const months = data?.months ?? [];
   const names = (kinds: TaxLine["kind"][]) => {
-    const rows = new Map<string, number>();
+    const rows = new Map<string, { amount: number; base: number; count: number; kind: TaxLine["kind"] }>();
     for (const month of months) {
       for (const line of month.lines) {
         if (!kinds.includes(line.kind)) continue;
-        rows.set(line.name, (rows.get(line.name) || 0) + line.amount);
+        const current = rows.get(line.name) || { amount: 0, base: 0, count: 0, kind: line.kind };
+        current.amount += line.amount;
+        current.base += line.base || 0;
+        current.count += line.count || 0;
+        rows.set(line.name, current);
       }
     }
-    return [...rows.entries()].sort((left, right) => Math.abs(right[1]) - Math.abs(left[1]));
+    return [...rows.entries()].sort((left, right) => Math.abs(right[1].amount) - Math.abs(left[1].amount));
   };
 
-  function monthTable(extra: "sales" | "meals" | "bottle") {
+  function rebuildCell(month: TaxMonth) {
+    return (
+      <TableCell>
+        <Button variant="outline" size="sm" disabled={Boolean(building)} onClick={() => buildMonth(month.month)}>
+          {building === month.month ? "Reading Toast..." : "Rebuild"}
+        </Button>
+      </TableCell>
+    );
+  }
+
+  function salesTable() {
     return (
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>Month</TableHead>
             <TableHead>File by</TableHead>
-            <TableHead className="text-right">Total sales</TableHead>
-            {extra === "sales" && <TableHead className="text-right">MA sales tax</TableHead>}
-            {extra === "sales" && <TableHead className="text-right">Local tax</TableHead>}
-            <TableHead className="text-right">Meals tax</TableHead>
-            <TableHead className="text-right">Bottle tax</TableHead>
+            <TableHead className="text-right">Other taxable sales</TableHead>
+            <TableHead className="text-right">Tasting glasses</TableHead>
+            <TableHead className="text-right">Sales to enter</TableHead>
+            <TableHead className="text-right">MA sales tax</TableHead>
             <TableHead>Reminder</TableHead>
             <TableHead></TableHead>
           </TableRow>
@@ -149,22 +186,89 @@ export default function BusinessTax() {
             <TableRow key={month.month}>
               <TableCell>{monthName(month.month)}</TableCell>
               <TableCell>{fileBy(month.dueDate)}</TableCell>
-              <TableCell className="text-right">{dollars(month.sales)}</TableCell>
-              {extra === "sales" && <TableCell className="text-right">{dollars(month.maSalesTax)}</TableCell>}
-              {extra === "sales" && <TableCell className="text-right">{dollars(month.localSalesTax)}</TableCell>}
-              <TableCell className="text-right">{dollars(month.mealsTax)}</TableCell>
-              <TableCell className="text-right">{dollars(month.bottleTax)}</TableCell>
+              <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : dollars(month.salesSubject - month.tastingSubject)}</TableCell>
+              <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : dollars(month.tastingSubject)}</TableCell>
+              <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : dollars(month.salesSubject)}</TableCell>
+              <TableCell className="text-right">{dollars(month.maSalesTax)}</TableCell>
               <TableCell>{month.remindedAt ? `Sent ${fileBy(month.remindedAt.slice(0, 10))}` : dayBefore(month.dueDate)}</TableCell>
-              <TableCell>
-                <Button variant="outline" size="sm" disabled={Boolean(building)} onClick={() => buildMonth(month.month)}>
-                  {building === month.month ? "Reading Toast..." : "Rebuild"}
-                </Button>
-              </TableCell>
+              {rebuildCell(month)}
             </TableRow>
           ))}
           {!months.length && (
             <TableRow>
-              <TableCell colSpan={extra === "sales" ? 9 : 7} className="text-muted-foreground">No month has been built from Toast for {year}.</TableCell>
+              <TableCell colSpan={8} className="text-muted-foreground">No month has been built from Toast for {year}.</TableCell>
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
+    );
+  }
+
+  function mealsTable() {
+    return (
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Month</TableHead>
+            <TableHead>File by</TableHead>
+            <TableHead className="text-right">Sales subject to meals tax</TableHead>
+            <TableHead className="text-right">Meals tax</TableHead>
+            <TableHead className="text-right">Sales subject to local meals tax</TableHead>
+            <TableHead className="text-right">Local meals tax</TableHead>
+            <TableHead>Reminder</TableHead>
+            <TableHead></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {months.map((month) => (
+            <TableRow key={month.month}>
+              <TableCell>{monthName(month.month)}</TableCell>
+              <TableCell>{fileBy(month.dueDate)}</TableCell>
+              <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : dollars(month.mealsSubject)}</TableCell>
+              <TableCell className="text-right">{dollars(month.mealsTax)}</TableCell>
+              <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : dollars(localMeals(month).base)}</TableCell>
+              <TableCell className="text-right">{dollars(localMeals(month).tax)}</TableCell>
+              <TableCell>{month.remindedAt ? `Sent ${fileBy(month.remindedAt.slice(0, 10))}` : dayBefore(month.dueDate)}</TableCell>
+              {rebuildCell(month)}
+            </TableRow>
+          ))}
+          {!months.length && (
+            <TableRow>
+              <TableCell colSpan={8} className="text-muted-foreground">No month has been built from Toast for {year}.</TableCell>
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
+    );
+  }
+
+  function bottleTable() {
+    return (
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Month</TableHead>
+            <TableHead>File by</TableHead>
+            <TableHead className="text-right">Bottles</TableHead>
+            <TableHead className="text-right">Deposits</TableHead>
+            <TableHead>Reminder</TableHead>
+            <TableHead></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {months.map((month) => (
+            <TableRow key={month.month}>
+              <TableCell>{monthName(month.month)}</TableCell>
+              <TableCell>{fileBy(month.dueDate)}</TableCell>
+              <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : count(month.bottles)}</TableCell>
+              <TableCell className="text-right">{dollars(month.bottleTax)}</TableCell>
+              <TableCell>{month.remindedAt ? `Sent ${fileBy(month.remindedAt.slice(0, 10))}` : dayBefore(month.dueDate)}</TableCell>
+              {rebuildCell(month)}
+            </TableRow>
+          ))}
+          {!months.length && (
+            <TableRow>
+              <TableCell colSpan={6} className="text-muted-foreground">No month has been built from Toast for {year}.</TableCell>
             </TableRow>
           )}
         </TableBody>
@@ -180,14 +284,16 @@ export default function BusinessTax() {
         <TableHeader>
           <TableRow>
             <TableHead>Toast tax name</TableHead>
-            <TableHead className="text-right">Year total</TableHead>
+            <TableHead className="text-right">To enter</TableHead>
+            <TableHead className="text-right">Tax</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map(([name, amount]) => (
+          {rows.map(([name, line]) => (
             <TableRow key={name}>
               <TableCell>{name}</TableCell>
-              <TableCell className="text-right">{dollars(amount)}</TableCell>
+              <TableCell className="text-right">{line.kind === "bottle" ? count(line.count) : dollars(line.base)}</TableCell>
+              <TableCell className="text-right">{dollars(line.amount)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -205,7 +311,7 @@ export default function BusinessTax() {
         <div>
           <h2 className="text-2xl font-semibold">Business Tax</h2>
           <p className="mt-1 max-w-3xl text-muted-foreground">
-            Each closed month is read from Toast. Massachusetts sales and meals tax is due on the 30th of the next month, or the last day of February, and the next business day when that date is a weekend or holiday. The saved tax email is notified the day before. Marking the return filed enters an ACH check for the sales account, the meals account, and the bottle account.
+            Each closed month is read from Toast. The sales tab is the sales to enter on the sales return. The meals tab is the sales to enter on the meals return. The bottle tab is the number of bottles a deposit was charged on. Massachusetts sales and meals tax is due on the 30th of the next month, or the last day of February, and the next business day when that date is a weekend or holiday. Marking the return filed enters an ACH check for each account.
           </p>
         </div>
         <div className="flex items-end gap-2">
@@ -258,7 +364,7 @@ export default function BusinessTax() {
         <CardHeader>
           <CardTitle>Amounts to file</CardTitle>
           <CardDescription>
-            Sales ACH is the Massachusetts sales tax, paid to Comm. of Massachusetts (sales). Meals ACH is the meals tax plus Local Town, paid to Comm of Massachusetts (meal). Bottle ACH is the bottle deposit, paid to Commonwealth of MA - TaxConnect. Each is a check numbered ACH on Clinton Savings Bank. Acknowledging the return enters those checks.
+            Enter the sales, meals, and bottle figures on the return. Sales ACH is the Massachusetts sales tax, paid to Comm. of Massachusetts (sales). Meals ACH is the meals tax plus local meals tax, paid to Comm of Massachusetts (meal). Bottle ACH is the bottle deposit, paid to Commonwealth of MA - TaxConnect. Acknowledging the return enters those checks.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -267,8 +373,11 @@ export default function BusinessTax() {
               <TableRow>
                 <TableHead>Month</TableHead>
                 <TableHead>File by</TableHead>
+                <TableHead className="text-right">Sales to enter</TableHead>
                 <TableHead className="text-right">Sales ACH</TableHead>
+                <TableHead className="text-right">Meals to enter</TableHead>
                 <TableHead className="text-right">Meals ACH</TableHead>
+                <TableHead className="text-right">Bottles</TableHead>
                 <TableHead className="text-right">Bottle ACH</TableHead>
                 <TableHead></TableHead>
               </TableRow>
@@ -278,8 +387,11 @@ export default function BusinessTax() {
                 <TableRow key={month.month}>
                   <TableCell>{monthName(month.month)}</TableCell>
                   <TableCell>{fileBy(month.dueDate)}</TableCell>
+                  <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : dollars(month.salesSubject)}</TableCell>
                   <TableCell className="text-right">{dollars(month.paySales)}</TableCell>
+                  <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : dollars(month.mealsSubject)}</TableCell>
                   <TableCell className="text-right">{dollars(month.payMeals)}</TableCell>
+                  <TableCell className="text-right">{needsFilingBase(month) ? "Rebuild" : count(month.bottles)}</TableCell>
                   <TableCell className="text-right">{dollars(month.payBottle)}</TableCell>
                   <TableCell>
                     {month.filedAt ? (
@@ -294,7 +406,7 @@ export default function BusinessTax() {
               ))}
               {!months.length && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-muted-foreground">Build a month from Toast to see the filing amounts.</TableCell>
+                  <TableCell colSpan={9} className="text-muted-foreground">Build a month from Toast to see the filing amounts.</TableCell>
                 </TableRow>
               )}
             </TableBody>
@@ -312,11 +424,11 @@ export default function BusinessTax() {
           <Card>
             <CardHeader>
               <CardTitle>MA and local sales tax</CardTitle>
-              <CardDescription>MA sales tax is Toast’s sales tax, including the tasting-glass tax. Local tax is shown here. Local Town is paid with the meals ACH. A local line named as sales tax stays on the sales ACH.</CardDescription>
+              <CardDescription>Sales to enter is other taxable sales plus tasting and tour glasses. The glass amount is the sales tax charged on those checks divided by 6.25%, because only the glass is taxed. MA sales tax is the tax to pay.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {monthTable("sales")}
-              {nameTable(["ma", "local"])}
+              {salesTable()}
+              {nameTable(["ma"])}
             </CardContent>
           </Card>
         </TabsContent>
@@ -324,11 +436,11 @@ export default function BusinessTax() {
           <Card>
             <CardHeader>
               <CardTitle>MA meals tax</CardTitle>
-              <CardDescription>The meals ACH is this meals tax plus Local Town. That is the amount entered for Comm of Massachusetts (meal).</CardDescription>
+              <CardDescription>Sales subject to meals tax is the selling price Toast charged meals tax on. Meals tax is 6.25%. Local meals tax is the 0.75% town tax, and its sales amount is listed separately when it is not the same set of sales.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {monthTable("meals")}
-              {nameTable(["meals"])}
+              {mealsTable()}
+              {nameTable(["meals", "local"])}
             </CardContent>
           </Card>
         </TabsContent>
@@ -336,10 +448,10 @@ export default function BusinessTax() {
           <Card>
             <CardHeader>
               <CardTitle>Bottle tax</CardTitle>
-              <CardDescription>Bottle tax is the bottle deposit Toast charged. It uses the same filing date as the sales and meals return.</CardDescription>
+              <CardDescription>Bottles are the deposits divided by 5 cents. That is the number of bottles a deposit was taken on. Deposits is the amount to pay.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {monthTable("bottle")}
+              {bottleTable()}
               {nameTable(["bottle"])}
             </CardContent>
           </Card>
