@@ -3564,6 +3564,53 @@ export async function postPastDepositJournal() {
   };
 }
 
+export async function dsrAgentBrief() {
+  const through = shiftIso(todayIso(), -1);
+  const days = await closeStatusReport(through);
+  const issues = days
+    .filter((day) => day.dsr === "Not synced" || day.deposit === "Problem")
+    .map((day) => ({ date: day.date, dsr: day.dsr, deposit: day.deposit, detail: day.detail }));
+  const waiting = days
+    .filter((day) => day.deposit === "Pending")
+    .map((day) => ({ date: day.date, detail: day.detail }));
+  let briefing = "";
+  if (!issues.length && !waiting.length) {
+    briefing = `The last 15 closed days through ${through} are synced, and each deposit matches QuickBooks.`;
+  } else if (!issues.length) {
+    briefing = `The last 15 closed days through ${through} are synced. ${waiting.length === 1 ? "One deposit is" : `${waiting.length} deposits are`} still waiting on the bank, so there is nothing to correct until that money arrives.`;
+  } else {
+    const lines = issues.map((issue) => `${issue.date}: the sales report is ${issue.dsr.toLowerCase()}, and the deposit is ${issue.deposit.toLowerCase()}. ${issue.detail}`);
+    briefing = lines.join(" ");
+    try {
+      const OpenAI = (await import("openai")).default;
+      const openai = new OpenAI();
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        temperature: 0,
+        messages: [
+          {
+            role: "system",
+            content: "You tell a bookkeeper which daily sales days still need a person before Toast and QuickBooks agree. Use only the JSON. A day that is not synced needs the sales journal posted or corrected on that date. A deposit problem needs the action already written in detail. A waiting deposit has not reached the bank yet, so say to leave it. Do not invent dates or amounts. Write one short paragraph, then one sentence per day that needs a person.",
+          },
+          { role: "user", content: JSON.stringify({ through, issues, waiting }) },
+        ],
+      });
+      const text = response.choices[0]?.message?.content?.trim() || "";
+      const known = new Set<string>();
+      for (const issue of [...issues, ...waiting]) {
+        known.add(issue.date);
+        for (const amount of issue.detail.match(/\d+\.\d{2}/g) || []) known.add(amount);
+      }
+      const usedAmounts = text.match(/\d+\.\d{2}/g) || [];
+      const usedDates = text.match(/\d{4}-\d{2}-\d{2}/g) || [];
+      if (text && usedAmounts.every((amount) => known.has(amount)) && usedDates.every((date) => known.has(date))) briefing = text;
+    } catch (error) {
+      console.warn("[Toast DSR] agent brief was not written:", error instanceof Error ? error.message : error);
+    }
+  }
+  return { through, issues, waiting, briefing };
+}
+
 export function registerToastSalesRoutes(router: Router) {
   const isAdmin = requirePlatformRole(["super_admin"]);
 
@@ -3639,6 +3686,14 @@ export function registerToastSalesRoutes(router: Router) {
     try {
       const days = Number(req.query.days || 7);
       res.json(await scanToastDays(String(req.query.through || ""), days));
+    } catch (error) {
+      res.status(500).json({ message: qbFault(error) });
+    }
+  });
+
+  router.get("/toast-sales/agent", isAdmin, async (_req, res) => {
+    try {
+      res.json(await dsrAgentBrief());
     } catch (error) {
       res.status(500).json({ message: qbFault(error) });
     }

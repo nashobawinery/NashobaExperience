@@ -258,6 +258,9 @@ function NameTable({ rows, accounts, classes, accountsReady, onChange }: {
   );
 }
 
+type DsrIssue = { date: string; dsr: string; deposit: string; detail: string };
+type DsrAgentBrief = { through: string; issues: DsrIssue[]; waiting: { date: string; detail: string }[]; briefing: string };
+
 type CloseDay = { date: string; dsr: "Synced" | "Not synced" | "No sales"; deposit: "Match" | "Problem" | "Pending" | "No sales"; detail: string };
 
 function closeTone(value: string) {
@@ -701,17 +704,44 @@ export default function ToastSales() {
   const depositsOutstanding = Math.round((depositsCollected - depositsRedeemed) * 100) / 100;
   const quickBooksOwed = liabilityMonths[liabilityMonths.length - 1]?.quickBooksOwed ?? 0;
 
+  const agent = useQuery<DsrAgentBrief>({
+    queryKey: ["/api/accounting/toast-sales/agent"],
+  });
+
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-semibold">DSR</h2>
         <p className="text-muted-foreground mt-1 max-w-3xl">
-          The DSR tab checks one Toast business date and shows that day’s lines underneath. Outstanding deposits and guest deposits each have their own tab. Account and class on each mapping tab are chosen from the current QuickBooks lists. Save the mapping, and the next daily sales journal uses it.
+          The agent lists the closed days that still need a person before every daily sales report is in QuickBooks and every deposit matches. The DSR tab then checks one Toast business date. Outstanding deposits and guest deposits each have their own tab. Account and class on each mapping tab are chosen from the current QuickBooks lists. Save the mapping, and the next daily sales journal uses it.
         </p>
       </div>
       <DsrFrame
         dsr={(
         <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Agent</CardTitle>
+          <CardDescription>
+            {agent.data ? `Closed days through ${agent.data.through}. These are the days to clear before every daily sales report is in QuickBooks and every deposit matches.` : "Reading the last 15 closed days from Toast and QuickBooks."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {agent.isError ? <p className="text-sm text-destructive">{agent.error instanceof Error ? agent.error.message : "The agent could not read the daily sales days."}</p> : null}
+          {agent.isFetching && !agent.data ? <p className="text-sm text-muted-foreground">The agent is comparing Toast with QuickBooks. Fifteen days takes a few minutes.</p> : null}
+          {agent.data ? <p>{agent.data.briefing}</p> : null}
+          {agent.data?.issues.map((issue) => (
+            <div key={issue.date} className="flex flex-wrap items-start justify-between gap-3 border-t pt-3">
+              <div>
+                <p className="font-medium">{issue.date}</p>
+                <p className="text-sm text-muted-foreground">Sales report {issue.dsr.toLowerCase()}. Deposit {issue.deposit.toLowerCase()}. {issue.detail}</p>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => check.mutate(issue.date)} disabled={check.isPending}>Open this day</Button>
+            </div>
+          ))}
+          {agent.data && !agent.data.issues.length ? <p className="text-sm text-muted-foreground">Nothing in these 15 days needs a correction. A deposit that is still pending is waiting on the bank.</p> : null}
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle>Business date</CardTitle>
