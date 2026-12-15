@@ -16,7 +16,7 @@ import {
   Wine, Building2, GraduationCap, FileText, BookOpen, Wrench, Factory, ClipboardCheck,
   ArrowRight, Users, ShoppingCart, Package, TrendingUp, Clock, AlertCircle,
   Home, Settings, Bell, LayoutGrid, Headphones, Scale, Shield, ClipboardList,
-  LogOut, User, Lock, ChevronDown, Lightbulb, Info, UserCheck, Sparkles, Calculator
+  LogOut, User, Lock, ChevronDown, Lightbulb, Info, UserCheck, Sparkles, Calculator, Sprout
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -52,6 +52,7 @@ const iconMap: Record<string, any> = {
   TrendingUp,
   UserCheck,
   Calculator,
+  Sprout,
 };
 
 const statusColors: Record<ModuleStatus, string> = {

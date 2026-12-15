@@ -95,6 +95,13 @@ export function initQuickBooksTokenRenewal() {
   setInterval(run, 24 * 60 * 60 * 1000);
 }
 
+export async function getQuickBooksReport(report: string, params: Record<string, string>) {
+  const conn = await getActiveConnection();
+  if (!conn) throw new Error("QuickBooks is not connected");
+  const query = new URLSearchParams({ ...params, minorversion: "75" });
+  return qbApiRequest(conn, `/reports/${report}?${query.toString()}`);
+}
+
 export async function queryQuickBooks(statement: string) {
   const conn = await getActiveConnection();
   if (!conn) throw new Error("QuickBooks is not connected");

@@ -108,7 +108,7 @@ export default function VendorAnalysis({ vendors }: { vendors: Vendor[] }) {
       <div>
         <h2 className="text-2xl font-semibold">Vendor account analysis</h2>
         <p className="text-muted-foreground mt-1 max-w-3xl">
-          A statement emailed to bills@nashobawinery.com is filed here, away from the bills waiting for approval. The reading checks the invoices on the statement against invoices received here and against QuickBooks, including which ones are already paid. QuickBooks is not changed.
+          A statement emailed to bills@nashobawinery.com is filed on Bill Pay → Statements, away from the bills waiting for approval. Each vendor has a queue of statements in date order. The designated recipient is emailed when a statement is in balance, or out of balance with a recommendation. QuickBooks is not changed.
         </p>
       </div>
       <Card>

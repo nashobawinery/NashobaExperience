@@ -21,6 +21,8 @@ import ToastSales from "./ToastSales";
 import Lending from "./Lending";
 import BusinessTax from "./BusinessTax";
 import PayrollSection from "./FallIncentive";
+import LaborSection from "./Labor";
+import FinancialAnalysis from "./FinancialAnalysis";
 
 type BooksSection =
   | "accounting"
@@ -28,6 +30,7 @@ type BooksSection =
   | "sales"
   | "customers"
   | "payroll"
+  | "labor"
   | "team"
   | "time"
   | "projects"
@@ -36,14 +39,17 @@ type BooksSection =
   | "business-tax"
   | "lending"
   | "reconcile"
-  | "dsr";
+  | "dsr"
+  | "financials";
 
 const ribbon: { id: BooksSection; label: string }[] = [
   { id: "accounting", label: "Accounting" },
+  { id: "financials", label: "Financial Analysis" },
   { id: "expenses", label: "Expenses & Pay Bills" },
   { id: "sales", label: "Sales & Get Paid" },
   { id: "customers", label: "Customer Hub" },
   { id: "payroll", label: "Payroll" },
+  { id: "labor", label: "Labor" },
   { id: "team", label: "Team" },
   { id: "time", label: "Time" },
   { id: "projects", label: "Projects" },
@@ -55,7 +61,7 @@ const ribbon: { id: BooksSection; label: string }[] = [
   { id: "dsr", label: "DSR" },
 ];
 
-const booksDetail: Record<Exclude<BooksSection, "expenses" | "dsr" | "reconcile">, string> = {
+const booksDetail: Record<Exclude<BooksSection, "expenses" | "dsr" | "reconcile" | "labor" | "financials">, string> = {
   accounting: "Chart of accounts, registers, and journal entries for Nashoba Valley. The Gables is a second set of books.",
   sales: "Invoices you send, payments you receive, and deposits.",
   customers: "Customers and the balances they owe.",
@@ -546,6 +552,10 @@ export default function AccountingPage() {
   const [, setLocation] = useLocation();
   const [section, setSection] = useState<BooksSection>("accounting");
   const { toast } = useToast();
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("section");
+    if (requested === "labor" || requested === "financials") setSection(requested);
+  }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const qb = params.get("qb");
@@ -1770,6 +1780,10 @@ export default function AccountingPage() {
           <BusinessTax />
         ) : section === "payroll" ? (
           <PayrollSection />
+        ) : section === "labor" ? (
+          <LaborSection />
+        ) : section === "financials" ? (
+          <FinancialAnalysis />
         ) : (
           <div>
             <h2 className="text-2xl font-semibold">{ribbon.find((item) => item.id === section)?.label}</h2>

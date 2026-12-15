@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, decimal, integer, boolean, timestamp, jsonb, unique, pgEnum, index, serial, date, numeric, uniqueIndex, real, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, decimal, integer, boolean, timestamp, jsonb, unique, pgEnum, index, serial, date, numeric, uniqueIndex, real, customType, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -6635,3 +6635,289 @@ export const accountingBenefitBills = pgTable("accounting_benefit_bills", {
   uploadedById: varchar("uploaded_by_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return "bytea";
+  },
+});
+
+const farmTz = { withTimezone: true } as const;
+
+export const farmSettings = pgTable("farm_settings", {
+  id: varchar("id").primaryKey().default("default"),
+  establishmentName: varchar("establishment_name").notNull().default("Nashoba Valley Winery"),
+  postingLocation: varchar("posting_location"),
+  insurerName: varchar("insurer_name"),
+  insuranceAmount: numeric("insurance_amount", { precision: 14, scale: 2 }),
+  mapCenterLat: numeric("map_center_lat", { precision: 9, scale: 6 }),
+  mapCenterLng: numeric("map_center_lng", { precision: 9, scale: 6 }),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  check("ck_farm_settings_single", sql`${table.id} = 'default'`),
+]);
+
+export const farmDocuments = pgTable("farm_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  kind: varchar("kind", { length: 20 }).notNull(),
+  filename: text("filename").notNull(),
+  mimeType: varchar("mime_type").notNull(),
+  fileSize: integer("file_size").notNull(),
+  content: bytea("content").notNull(),
+  uploadedById: varchar("uploaded_by_id"),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  check("ck_farm_document_kind", sql`${table.kind} IN ('label', 'sds', 'photo', 'other')`),
+]);
+
+export const farmBlocks = pgTable("farm_blocks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  code: varchar("code", { length: 20 }).notNull().unique(),
+  name: varchar("name").notNull(),
+  crop: varchar("crop", { length: 30 }).notNull(),
+  parentBlockId: varchar("parent_block_id").references((): AnyPgColumn => farmBlocks.id, { onDelete: "restrict" }),
+  boundary: jsonb("boundary"),
+  mappedAcres: numeric("mapped_acres", { precision: 8, scale: 3 }),
+  acres: numeric("acres", { precision: 8, scale: 3 }).notNull(),
+  rowSpacingFt: numeric("row_spacing_ft", { precision: 6, scale: 2 }),
+  plantSpacingFt: numeric("plant_spacing_ft", { precision: 6, scale: 2 }),
+  plantedYear: integer("planted_year"),
+  openToPyo: boolean("open_to_pyo").notNull().default(false),
+  active: boolean("active").notNull().default(true),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  check("ck_farm_block_acres", sql`${table.acres} > 0`),
+]);
+
+export const farmRows = pgTable("farm_rows", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  blockId: varchar("block_id").notNull().references(() => farmBlocks.id, { onDelete: "restrict" }),
+  rowLabel: varchar("row_label", { length: 20 }).notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  line: jsonb("line"),
+  lengthFt: numeric("length_ft", { precision: 8, scale: 1 }),
+}, (table) => [
+  unique("uq_farm_row").on(table.blockId, table.rowLabel),
+]);
+
+export const farmPlantings = pgTable("farm_plantings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  blockId: varchar("block_id").notNull().references(() => farmBlocks.id, { onDelete: "restrict" }),
+  rowId: varchar("row_id").references(() => farmRows.id, { onDelete: "restrict" }),
+  variety: varchar("variety").notNull(),
+  rootstock: varchar("rootstock"),
+  plantCount: integer("plant_count"),
+  plantedYear: integer("planted_year"),
+  positionNote: varchar("position_note"),
+  removedOn: date("removed_on"),
+  notes: text("notes"),
+}, (table) => [
+  index("idx_farm_plantings_block").on(table.blockId),
+]);
+
+export const farmProducts = pgTable("farm_products", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull(),
+  productType: varchar("product_type", { length: 30 }).notNull(),
+  isPesticide: boolean("is_pesticide").notNull().default(true),
+  epaRegNo: varchar("epa_reg_no", { length: 40 }),
+  epaExempt: boolean("epa_exempt").notNull().default(false),
+  activeIngredients: jsonb("active_ingredients").notNull().default(sql`'[]'::jsonb`),
+  resistanceGroups: text("resistance_groups").array().notNull().default(sql`'{}'::text[]`),
+  signalWord: varchar("signal_word", { length: 20 }),
+  restrictedUse: boolean("restricted_use").notNull().default(false),
+  stockUnit: varchar("stock_unit", { length: 20 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 12, scale: 4 }),
+  labelDocumentId: varchar("label_document_id").references(() => farmDocuments.id),
+  sdsDocumentId: varchar("sds_document_id").references(() => farmDocuments.id),
+  labelVerifiedBy: varchar("label_verified_by"),
+  labelVerifiedAt: timestamp("label_verified_at", farmTz),
+  active: boolean("active").notNull().default(true),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  check("ck_farm_product_epa", sql`NOT ${table.isPesticide} OR ${table.epaExempt} OR ${table.epaRegNo} IS NOT NULL`),
+]);
+
+export const farmProductUses = pgTable("farm_product_uses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  productId: varchar("product_id").notNull().references(() => farmProducts.id, { onDelete: "restrict" }),
+  crop: varchar("crop", { length: 30 }).notNull(),
+  targets: text("targets").array().notNull().default(sql`'{}'::text[]`),
+  rateMin: numeric("rate_min", { precision: 12, scale: 4 }),
+  rateMax: numeric("rate_max", { precision: 12, scale: 4 }),
+  rateUnit: varchar("rate_unit", { length: 20 }).notNull(),
+  reiHours: numeric("rei_hours", { precision: 6, scale: 1 }),
+  activityRei: jsonb("activity_rei").notNull().default(sql`'[]'::jsonb`),
+  phiDays: integer("phi_days"),
+  minIntervalDays: integer("min_interval_days"),
+  maxApplicationsPerSeason: integer("max_applications_per_season"),
+  maxAmountPerAcrePerSeason: numeric("max_amount_per_acre_per_season", { precision: 12, scale: 4 }),
+  labelNotes: text("label_notes"),
+}, (table) => [
+  unique("uq_farm_product_use").on(table.productId, table.crop),
+  check("ck_farm_use_rates", sql`${table.rateMin} IS NULL OR ${table.rateMax} IS NULL OR ${table.rateMin} <= ${table.rateMax}`),
+  check("ck_farm_use_intervals", sql`COALESCE(${table.reiHours}, 0) >= 0 AND COALESCE(${table.phiDays}, 0) >= 0`),
+]);
+
+export const farmApplicators = pgTable("farm_applicators", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  fullName: varchar("full_name").notNull(),
+  platformUserId: varchar("platform_user_id").references(() => platformUsers.id, { onDelete: "set null" }),
+  staffId: varchar("staff_id").references(() => staffReportingStaff.id, { onDelete: "set null" }),
+  licenseType: varchar("license_type", { length: 40 }),
+  licenseNumber: varchar("license_number", { length: 40 }),
+  licenseExpires: date("license_expires"),
+  wpsTrainedOn: date("wps_trained_on"),
+  active: boolean("active").notNull().default(true),
+});
+
+export const farmSprayers = pgTable("farm_sprayers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull(),
+  maintenanceAssetId: varchar("maintenance_asset_id").references(() => maintenanceAssets.id, { onDelete: "set null" }),
+  tankGallons: numeric("tank_gallons", { precision: 8, scale: 1 }).notNull(),
+  defaultGpa: numeric("default_gpa", { precision: 8, scale: 1 }),
+  lastCalibratedOn: date("last_calibrated_on"),
+  calibrationNotes: text("calibration_notes"),
+  active: boolean("active").notNull().default(true),
+});
+
+export const farmSprays = pgTable("farm_sprays", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  clientRef: varchar("client_ref").notNull().unique(),
+  sprayNumber: serial("spray_number").unique(),
+  status: varchar("status", { length: 20 }).notNull().default("draft"),
+  startedAt: timestamp("started_at", farmTz),
+  endedAt: timestamp("ended_at", farmTz),
+  applicatorId: varchar("applicator_id").references(() => farmApplicators.id),
+  plannedById: varchar("planned_by_id").references(() => farmApplicators.id),
+  applicatorSnapshot: jsonb("applicator_snapshot"),
+  sprayerId: varchar("sprayer_id").references(() => farmSprayers.id),
+  method: varchar("method", { length: 40 }),
+  purpose: text("purpose"),
+  gallonsPerAcre: numeric("gallons_per_acre", { precision: 8, scale: 1 }),
+  totalWaterGallons: numeric("total_water_gallons", { precision: 10, scale: 1 }),
+  windMph: numeric("wind_mph", { precision: 5, scale: 1 }),
+  windDirection: varchar("wind_direction", { length: 5 }),
+  temperatureF: numeric("temperature_f", { precision: 5, scale: 1 }),
+  humidityPct: numeric("humidity_pct", { precision: 5, scale: 1 }),
+  pollutionIncident: boolean("pollution_incident"),
+  pollutionDetails: text("pollution_details"),
+  illnessReported: boolean("illness_reported"),
+  illnessDetails: text("illness_details"),
+  insurerName: varchar("insurer_name"),
+  insuranceAmount: numeric("insurance_amount", { precision: 14, scale: 2 }),
+  notes: text("notes"),
+  exceptions: jsonb("exceptions").notNull().default(sql`'[]'::jsonb`),
+  amendsSprayId: varchar("amends_spray_id").references((): AnyPgColumn => farmSprays.id),
+  amendmentReason: text("amendment_reason"),
+  imported: boolean("imported").notNull().default(false),
+  voidReason: text("void_reason"),
+  voidedAt: timestamp("voided_at", farmTz),
+  createdById: varchar("created_by_id"),
+  completedAt: timestamp("completed_at", farmTz),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  index("idx_farm_sprays_started").on(table.startedAt),
+  index("idx_farm_sprays_status").on(table.status),
+  check("ck_farm_spray_status", sql`${table.status} IN ('draft', 'in_progress', 'completed', 'void')`),
+  check("ck_farm_spray_times", sql`${table.endedAt} IS NULL OR (${table.startedAt} IS NOT NULL AND ${table.endedAt} >= ${table.startedAt})`),
+  check("ck_farm_spray_complete", sql`${table.status} <> 'completed' OR (
+    ${table.startedAt} IS NOT NULL AND ${table.endedAt} IS NOT NULL AND ${table.applicatorId} IS NOT NULL
+    AND ${table.applicatorSnapshot} IS NOT NULL AND ${table.method} IS NOT NULL AND ${table.purpose} IS NOT NULL
+    AND ${table.pollutionIncident} IS NOT NULL AND ${table.illnessReported} IS NOT NULL
+  )`),
+  check("ck_farm_spray_void", sql`${table.status} <> 'void' OR ${table.voidReason} IS NOT NULL`),
+]);
+
+export const farmSprayProducts = pgTable("farm_spray_products", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sprayId: varchar("spray_id").notNull().references(() => farmSprays.id, { onDelete: "restrict" }),
+  productId: varchar("product_id").notNull().references(() => farmProducts.id),
+  rate: numeric("rate", { precision: 12, scale: 4 }).notNull(),
+  rateUnit: varchar("rate_unit", { length: 20 }).notNull(),
+  totalAmount: numeric("total_amount", { precision: 14, scale: 4 }).notNull(),
+  totalUnit: varchar("total_unit", { length: 20 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 12, scale: 4 }),
+  productSnapshot: jsonb("product_snapshot").notNull(),
+}, (table) => [
+  unique("uq_farm_spray_product").on(table.sprayId, table.productId),
+  check("ck_farm_spray_amount", sql`${table.rate} > 0 AND ${table.totalAmount} > 0`),
+]);
+
+export const farmSprayBlocks = pgTable("farm_spray_blocks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sprayId: varchar("spray_id").notNull().references(() => farmSprays.id, { onDelete: "restrict" }),
+  blockId: varchar("block_id").notNull().references(() => farmBlocks.id),
+  coverage: varchar("coverage", { length: 20 }).notNull().default("full"),
+  rowLabels: text("row_labels").array().notNull().default(sql`'{}'::text[]`),
+  treatedAcres: numeric("treated_acres", { precision: 8, scale: 3 }).notNull(),
+  blockSnapshot: jsonb("block_snapshot").notNull(),
+  reiHours: numeric("rei_hours", { precision: 6, scale: 1 }),
+  reiClearsAt: timestamp("rei_clears_at", farmTz),
+  phiDays: integer("phi_days"),
+  harvestClearsOn: date("harvest_clears_on"),
+  clearanceDetail: jsonb("clearance_detail").notNull().default(sql`'[]'::jsonb`),
+}, (table) => [
+  unique("uq_farm_spray_block").on(table.sprayId, table.blockId),
+  index("idx_farm_spray_blocks_block").on(table.blockId),
+  check("ck_farm_spray_coverage", sql`${table.coverage} IN ('full', 'alternate_row', 'selected_rows', 'spot')`),
+  check("ck_farm_spray_acres", sql`${table.treatedAcres} > 0`),
+]);
+
+export const farmWpsPostings = pgTable("farm_wps_postings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sprayId: varchar("spray_id").notNull().unique().references(() => farmSprays.id, { onDelete: "restrict" }),
+  postBy: timestamp("post_by", farmTz).notNull(),
+  postedAt: timestamp("posted_at", farmTz),
+  postedBy: varchar("posted_by"),
+  displayUntil: timestamp("display_until", farmTz),
+  retainUntil: date("retain_until"),
+  removedAt: timestamp("removed_at", farmTz),
+});
+
+export const insertFarmSettingsSchema = createInsertSchema(farmSettings).omit({ updatedAt: true });
+export const insertFarmDocumentSchema = createInsertSchema(farmDocuments).omit({ id: true, createdAt: true });
+export const insertFarmBlockSchema = createInsertSchema(farmBlocks).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertFarmRowSchema = createInsertSchema(farmRows).omit({ id: true });
+export const insertFarmPlantingSchema = createInsertSchema(farmPlantings).omit({ id: true });
+export const insertFarmProductSchema = createInsertSchema(farmProducts).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertFarmProductUseSchema = createInsertSchema(farmProductUses).omit({ id: true });
+export const insertFarmApplicatorSchema = createInsertSchema(farmApplicators).omit({ id: true });
+export const insertFarmSprayerSchema = createInsertSchema(farmSprayers).omit({ id: true });
+export const insertFarmSpraySchema = createInsertSchema(farmSprays).omit({ id: true, sprayNumber: true, createdAt: true, updatedAt: true });
+export const insertFarmSprayProductSchema = createInsertSchema(farmSprayProducts).omit({ id: true });
+export const insertFarmSprayBlockSchema = createInsertSchema(farmSprayBlocks).omit({ id: true });
+export const insertFarmWpsPostingSchema = createInsertSchema(farmWpsPostings).omit({ id: true });
+
+export type FarmSettings = typeof farmSettings.$inferSelect;
+export type InsertFarmSettings = z.infer<typeof insertFarmSettingsSchema>;
+export type FarmDocument = typeof farmDocuments.$inferSelect;
+export type InsertFarmDocument = z.infer<typeof insertFarmDocumentSchema>;
+export type FarmBlock = typeof farmBlocks.$inferSelect;
+export type InsertFarmBlock = z.infer<typeof insertFarmBlockSchema>;
+export type FarmRow = typeof farmRows.$inferSelect;
+export type InsertFarmRow = z.infer<typeof insertFarmRowSchema>;
+export type FarmPlanting = typeof farmPlantings.$inferSelect;
+export type InsertFarmPlanting = z.infer<typeof insertFarmPlantingSchema>;
+export type FarmProduct = typeof farmProducts.$inferSelect;
+export type InsertFarmProduct = z.infer<typeof insertFarmProductSchema>;
+export type FarmProductUse = typeof farmProductUses.$inferSelect;
+export type InsertFarmProductUse = z.infer<typeof insertFarmProductUseSchema>;
+export type FarmApplicator = typeof farmApplicators.$inferSelect;
+export type InsertFarmApplicator = z.infer<typeof insertFarmApplicatorSchema>;
+export type FarmSprayer = typeof farmSprayers.$inferSelect;
+export type InsertFarmSprayer = z.infer<typeof insertFarmSprayerSchema>;
+export type FarmSpray = typeof farmSprays.$inferSelect;
+export type InsertFarmSpray = z.infer<typeof insertFarmSpraySchema>;
+export type FarmSprayProduct = typeof farmSprayProducts.$inferSelect;
+export type InsertFarmSprayProduct = z.infer<typeof insertFarmSprayProductSchema>;
+export type FarmSprayBlock = typeof farmSprayBlocks.$inferSelect;
+export type InsertFarmSprayBlock = z.infer<typeof insertFarmSprayBlockSchema>;
+export type FarmWpsPosting = typeof farmWpsPostings.$inferSelect;
+export type InsertFarmWpsPosting = z.infer<typeof insertFarmWpsPostingSchema>;

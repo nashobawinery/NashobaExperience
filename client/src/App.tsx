@@ -87,6 +87,7 @@ const DailyReportsAdminDashboard = lazy(() => import("@/pages/daily-reports/Dail
 const PublicDailyReportForm = lazy(() => import("@/pages/daily-reports/PublicDailyReportForm"));
 const StaffReportingDashboard = lazy(() => import("@/pages/staff-reporting/StaffReportingDashboard"));
 const AccountingPage = lazy(() => import("@/pages/accounting/Accounting"));
+const FarmingDashboard = lazy(() => import("@/pages/farming/FarmingDashboard"));
 
 // Lazy load Daily Procedures module
 const ProceduresAdminDashboard = lazy(() => import("@/pages/procedures/ProceduresAdminDashboard"));
@@ -1014,6 +1015,17 @@ function StaffReportingRoute() {
   );
 }
 
+function FarmingRoute() {
+  const { isLoading, hasModuleAccess } = useAuth();
+  if (isLoading) return <PageLoader />;
+  if (!hasModuleAccess("farming")) return <Redirect to="/" />;
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <FarmingDashboard />
+    </Suspense>
+  );
+}
+
 function AccountingRoute() {
   const { isLoading, isAdmin } = useAuth();
 
@@ -1578,6 +1590,8 @@ function Router() {
         <Route path="/staff-reporting" component={StaffReportingRoute} />
         <Route path="/accounting/admin" component={AccountingRoute} />
         <Route path="/accounting" component={AccountingRoute} />
+        <Route path="/farming/admin" component={FarmingRoute} />
+        <Route path="/farming" component={FarmingRoute} />
         <Route path="/daily-reports" component={DailyReportsAdminRoute} />
         <Route path="/daily-reports/admin" component={DailyReportsAdminRoute} />
         {/* Reservation Routes - Customer facing */}

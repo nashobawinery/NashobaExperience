@@ -11,14 +11,18 @@ import { postQuickBooks, queryQuickBooks, uploadQuickBooksAttachment } from "./q
 import { requirePlatformRole } from "./platformAuth";
 import { registerUsFoodsRoutes } from "./us-foods-sync";
 import { markPayableIfAlreadyPosted } from "./payable-posted";
-import { sendAccountingAttention } from "./accounting-notice";
-import { statementNotices } from "./accounting-notice-text";
+import { sendStatementResult } from "./accounting-notice";
 import { registerReconcileRoutes } from "./bank-reconcile";
 import { registerCardSpendRoutes } from "./card-spend";
 import { registerFarmCreditRoutes } from "./farm-credit";
 import { registerBusinessTaxRoutes } from "./business-tax";
+import { registerDepartmentRoutes } from "./department-statements";
+import { registerFinancialAnalysisRoutes } from "./financial-analysis";
 import { registerToastSalesRoutes } from "./toast-books";
 import { registerFallIncentiveRoutes } from "./fall-incentive";
+import { registerLaborRoutes } from "./labor-sync";
+import { registerLaborReportRoutes } from "./labor-reports";
+import { registerLaborFlagRoutes } from "./labor-flags";
 
 const router = Router();
 const isAdmin = requirePlatformRole(["super_admin"]);
@@ -581,6 +585,15 @@ export async function ensureAccountingTables() {
       analysis jsonb NOT NULL DEFAULT '{}'::jsonb,
       created_at timestamp NOT NULL DEFAULT now()
     );
+    ALTER TABLE accounting_vendor_analyses ADD COLUMN IF NOT EXISTS reviewed_at timestamp;
+    ALTER TABLE accounting_vendor_analyses ADD COLUMN IF NOT EXISTS payable_id varchar;
+    CREATE TABLE IF NOT EXISTS accounting_statement_recipients (
+      id varchar PRIMARY KEY,
+      emails text NOT NULL DEFAULT ''
+    );
+    INSERT INTO accounting_statement_recipients (id, emails)
+    VALUES ('default', 'email@nashobawinery.com')
+    ON CONFLICT (id) DO NOTHING;
     CREATE UNIQUE INDEX IF NOT EXISTS accounting_payables_message_id_key
       ON accounting_payables (message_id)
       WHERE message_id IS NOT NULL AND message_id <> '';
@@ -3066,6 +3079,187 @@ function compareStatement(input: {
   return { lines, issues };
 }
 
+function parseNoticeEmails(raw: string) {
+  const emails: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(/[,;\n]/)) {
+    const email = part.trim().toLowerCase();
+    if (!email) continue;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error(`${part.trim()} is not an email address.`);
+    if (seen.has(email)) continue;
+    seen.add(email);
+    emails.push(email);
+  }
+  return emails;
+}
+
+function readStoredAnalysis(value: unknown) {
+  const body = typeof value === "string" ? JSON.parse(value) : (value || {});
+  const analysis = body as {
+    summary?: string;
+    inBalance?: boolean;
+    recommendations?: { title?: string; detail?: string }[];
+    lines?: ComparedLine[];
+  };
+  return {
+    summary: String(analysis.summary || ""),
+    inBalance: analysis.inBalance === true,
+    recommendations: Array.isArray(analysis.recommendations)
+      ? analysis.recommendations.map((item) => ({ title: String(item.title || ""), detail: String(item.detail || "") })).filter((item) => item.detail)
+      : [],
+    lines: Array.isArray(analysis.lines) ? analysis.lines : [],
+  };
+}
+
+router.get("/statement-notice", isAdmin, async (_req, res) => {
+  try {
+    const emails = (await statementRecipients()).join(", ");
+    res.json({ emails });
+  } catch (error) {
+    console.error("Error reading statement notice:", error);
+    res.status(500).json({ message: "The recipient could not be read." });
+  }
+});
+
+router.put("/statement-notice", isAdmin, async (req, res) => {
+  try {
+    await ensureAccountingTables();
+    const emails = parseNoticeEmails(String(req.body?.emails || "")).join(", ");
+    if (!emails) return res.status(400).json({ message: "Enter the email address that should receive statement notices." });
+    await db.execute(sql`
+      INSERT INTO accounting_statement_recipients (id, emails)
+      VALUES ('default', ${emails})
+      ON CONFLICT (id) DO UPDATE SET emails = ${emails}
+    `);
+    res.json({ emails });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The recipient was not saved.";
+    res.status(400).json({ message });
+  }
+});
+
+router.put("/vendor-analyses/:id/reviewed", isAdmin, async (req, res) => {
+  try {
+    await ensureAccountingTables();
+    const reviewed = req.body?.reviewed !== false;
+    const updated = await db.execute(sql`
+      UPDATE accounting_vendor_analyses
+      SET reviewed_at = CASE WHEN ${reviewed} THEN now() ELSE NULL END
+      WHERE id = ${req.params.id}
+      RETURNING id, reviewed_at as "reviewedAt"
+    `);
+    if (!updated.rows[0]) return res.status(404).json({ message: "Statement not found" });
+    res.json(updated.rows[0]);
+  } catch (error) {
+    console.error("Error updating statement review:", error);
+    res.status(500).json({ message: "The statement was not updated." });
+  }
+});
+
+router.get("/statement-queue", isAdmin, async (_req, res) => {
+  try {
+    await ensureAccountingTables();
+    const stored = await db.execute(sql`
+      SELECT id, qb_vendor_id as "qbVendorId", vendor_name as "vendorName",
+             original_filename as "originalFilename", payable_id as "payableId",
+             statement_date::text as "statementDate", statement_balance as "statementBalance",
+             qb_balance as "qbBalance", analysis, reviewed_at as "reviewedAt", created_at as "createdAt"
+      FROM accounting_vendor_analyses
+      ORDER BY created_at ASC
+      LIMIT 300
+    `);
+    const loose = await db.execute(sql`
+      SELECT p.id, p.vendor_name as "vendorName", p.original_filename as "originalFilename",
+             p.bill_date::text as "statementDate", p.amount as "statementBalance",
+             p.analysis, p.created_at as "createdAt"
+      FROM accounting_payables p
+      WHERE p.document_kind = 'statement'
+        AND NOT EXISTS (
+          SELECT 1 FROM accounting_vendor_analyses a
+          WHERE a.payable_id = p.id OR a.stored_filename = p.stored_filename
+        )
+      ORDER BY p.created_at ASC
+      LIMIT 100
+    `);
+    type QueueItem = {
+      id: string;
+      source: "analysis" | "payable";
+      payableId: string | null;
+      vendorId: string | null;
+      vendorName: string;
+      filename: string;
+      statementDate: string | null;
+      statementBalance: string | number | null;
+      qbBalance: string | number | null;
+      inBalance: boolean | null;
+      reviewedAt: string | null;
+      createdAt: string;
+      summary: string;
+      recommendations: { title: string; detail: string }[];
+    };
+    const items: QueueItem[] = [];
+    for (const row of stored.rows as Record<string, unknown>[]) {
+      let parsed = { summary: "", inBalance: false, recommendations: [] as { title: string; detail: string }[] };
+      try {
+        parsed = readStoredAnalysis(row.analysis);
+      } catch {
+        parsed = { summary: "", inBalance: false, recommendations: [] };
+      }
+      items.push({
+        id: String(row.id),
+        source: "analysis",
+        payableId: row.payableId ? String(row.payableId) : null,
+        vendorId: String(row.qbVendorId || ""),
+        vendorName: String(row.vendorName || "Vendor"),
+        filename: String(row.originalFilename || ""),
+        statementDate: row.statementDate ? String(row.statementDate).slice(0, 10) : null,
+        statementBalance: row.statementBalance as string | number | null,
+        qbBalance: row.qbBalance as string | number | null,
+        inBalance: parsed.recommendations.length ? parsed.inBalance : null,
+        reviewedAt: row.reviewedAt ? String(row.reviewedAt) : null,
+        createdAt: String(row.createdAt || ""),
+        summary: parsed.summary,
+        recommendations: parsed.recommendations,
+      });
+    }
+    for (const row of loose.rows as Record<string, unknown>[]) {
+      items.push({
+        id: String(row.id),
+        source: "payable",
+        payableId: String(row.id),
+        vendorId: null,
+        vendorName: String(row.vendorName || "Needs a vendor"),
+        filename: String(row.originalFilename || ""),
+        statementDate: row.statementDate ? String(row.statementDate).slice(0, 10) : null,
+        statementBalance: row.statementBalance as string | number | null,
+        qbBalance: null,
+        inBalance: null,
+        reviewedAt: null,
+        createdAt: String(row.createdAt || ""),
+        summary: "Choose the vendor on this statement, then compare it again.",
+        recommendations: [{ title: "Choose the vendor", detail: "This statement is filed, and it has not been compared with QuickBooks yet." }],
+      });
+    }
+    const groups = new Map<string, { vendorId: string | null; vendorName: string; statements: QueueItem[] }>();
+    for (const item of items) {
+      const key = item.vendorId || `name:${item.vendorName}`;
+      const group = groups.get(key) || { vendorId: item.vendorId, vendorName: item.vendorName, statements: [] };
+      group.statements.push(item);
+      groups.set(key, group);
+    }
+    const queues = [...groups.values()].map((group) => {
+      const statements = group.statements.sort((a, b) => (a.statementDate || a.createdAt).localeCompare(b.statementDate || b.createdAt) || a.createdAt.localeCompare(b.createdAt));
+      const latest = [...statements].reverse().find((item) => !item.reviewedAt) || statements[statements.length - 1];
+      const open = statements.some((item) => !item.reviewedAt && item.inBalance !== true);
+      return { ...group, statements, open, latestBalance: latest?.inBalance ?? null };
+    }).sort((a, b) => Number(b.open) - Number(a.open) || a.vendorName.localeCompare(b.vendorName));
+    res.json({ emails: (await statementRecipients()).join(", "), queues });
+  } catch (error) {
+    console.error("Error loading statement queue:", error);
+    res.status(500).json({ message: "Statements could not be read." });
+  }
+});
+
 router.get("/vendor-analyses", isAdmin, async (_req, res) => {
   try {
     await ensureAccountingTables();
@@ -3121,7 +3315,86 @@ async function receivedInvoiceKeys(vendorId: string) {
   return keys;
 }
 
-async function buildStatementAnalysis(input: { vendorId: string; filename: string; mime: string; content: Buffer }) {
+function statementMoney(value: number | null) {
+  if (value == null) return "—";
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+function statementAdvice(vendorName: string, statementBalance: number | null, qbBalance: number | null, lines: ComparedLine[]) {
+  const missing = lines.filter((line) => line.kind === "invoice" && line.status === "missing-in-books");
+  const misapplied = lines.filter((line) => line.status === "paid-on-statement" || ((line.kind === "payment" || line.kind === "credit") && (line.status === "missing-in-books" || line.status === "amount")));
+  const amounts = lines.filter((line) => line.kind === "invoice" && line.status === "amount");
+  const balancesKnown = statementBalance != null && qbBalance != null;
+  const balancesMatch = balancesKnown && Math.abs((statementBalance ?? 0) - (qbBalance ?? 0)) <= 0.02;
+  const inBalance = balancesMatch && missing.length === 0 && misapplied.length === 0 && amounts.length === 0;
+  const recommendations: { title: string; detail: string }[] = [];
+  if (missing.length) {
+    recommendations.push({
+      title: "Email the vendor",
+      detail: `Email ${vendorName} that we are missing these invoices: ${missing.map((line) => `${line.reference} (${statementMoney(line.statementAmount)})`).join(", ")}.`,
+    });
+  }
+  if (misapplied.length) {
+    recommendations.push({
+      title: "A payment was not properly applied",
+      detail: `A payment was not properly applied. ${misapplied.map((line) => `${line.reference}: ${line.note}`).join(" ")}`,
+    });
+  }
+  if (amounts.length) {
+    recommendations.push({
+      title: "Amounts do not match",
+      detail: amounts.map((line) => `${line.reference}: statement ${statementMoney(line.statementAmount)}, QuickBooks ${statementMoney(line.booksAmount)}`).join("; "),
+    });
+  }
+  if (!balancesKnown) {
+    recommendations.push({
+      title: "Balance could not be read",
+      detail: "The statement balance or the QuickBooks balance could not be read, so this statement is not treated as in balance.",
+    });
+  } else if (!balancesMatch) {
+    const gap = Math.round(((statementBalance ?? 0) - (qbBalance ?? 0)) * 100) / 100;
+    recommendations.push({
+      title: "Balances do not match",
+      detail: `The statement says ${statementMoney(statementBalance)} is owed. QuickBooks says ${statementMoney(qbBalance)}. The difference is ${statementMoney(gap)}.`,
+    });
+  }
+  if (inBalance) {
+    recommendations.push({
+      title: "In balance",
+      detail: `${vendorName} is in balance. The statement and QuickBooks both show ${statementMoney(statementBalance)} owed, and no invoice is missing.`,
+    });
+  }
+  return { inBalance, recommendations };
+}
+
+async function statementRecipients() {
+  await ensureAccountingTables();
+  const saved = await db.execute(sql`SELECT emails FROM accounting_statement_recipients WHERE id = 'default'`);
+  return String((saved.rows[0] as { emails?: string } | undefined)?.emails || "")
+    .split(/[,;\n]/)
+    .map((email) => email.trim().toLowerCase())
+    .filter((email, index, all) => email && all.indexOf(email) === index);
+}
+
+async function notifyStatement(analysisId: string, vendorName: string, built: {
+  statementDate: string | null;
+  statementBalance: number | null;
+  qbBalance: number | null;
+  analysis: { inBalance?: boolean; recommendations?: { title: string; detail: string }[] };
+}) {
+  await sendStatementResult({
+    analysisId,
+    to: await statementRecipients(),
+    vendorName,
+    inBalance: built.analysis.inBalance === true,
+    statementDate: built.statementDate,
+    statementBalance: built.statementBalance,
+    qbBalance: built.qbBalance,
+    recommendations: built.analysis.recommendations || [],
+  });
+}
+
+async function buildStatementAnalysis(input: { vendorId: string; vendorName: string; filename: string; mime: string; content: Buffer }) {
   const since = new Date();
   since.setMonth(since.getMonth() - 18);
   const sinceIso = since.toISOString().slice(0, 10);
@@ -3158,12 +3431,7 @@ async function buildStatementAnalysis(input: { vendorId: string; filename: strin
   const text = /pdf/i.test(`${input.mime} ${input.filename}`) ? await pdfText(input.content) : "";
   const reading = await readStatementLines({ text, filename: input.filename, mime: input.mime, content: input.content, books: `Vendor balance: ${qbBalance ?? "unknown"}\n${booksText}` });
   const compared = compareStatement({ text, statementBalance: reading.statementBalance, qbBalance, lines: reading.lines, books: bookRows, receivedKeys });
-  const recommendations = reading.recommendations.length ? reading.recommendations : compared.issues.map((issue) => ({
-    title: issue.severity === "low" ? "Confirm the statement date" : issue.title,
-    detail: issue.severity === "low"
-      ? "Open the vendor in QuickBooks on the statement date and confirm the open balance. If the dates differ, the balances will not match even when every invoice does."
-      : issue.detail,
-  }));
+  const advice = statementAdvice(input.vendorName, reading.statementBalance, qbBalance, compared.lines);
   return {
     statementDate: reading.statementDate,
     statementBalance: reading.statementBalance,
@@ -3171,8 +3439,9 @@ async function buildStatementAnalysis(input: { vendorId: string; filename: strin
     analysis: {
       summary: reading.summary || "The statement was compared with invoices received here and with this vendor's QuickBooks bills and payments.",
       issues: compared.issues,
-      recommendations,
+      recommendations: advice.recommendations,
       lines: compared.lines,
+      inBalance: advice.inBalance,
     },
   };
 }
@@ -3189,6 +3458,7 @@ async function saveVendorAnalysis(input: {
   statementBalance: number | null;
   qbBalance: number | null;
   analysis: unknown;
+  payableId?: string | null;
 }) {
   const existing = await db.execute(sql`
     SELECT id FROM accounting_vendor_analyses WHERE stored_filename = ${input.storedFilename} LIMIT 1
@@ -3207,26 +3477,28 @@ async function saveVendorAnalysis(input: {
           statement_date = ${input.statementDate},
           statement_balance = ${input.statementBalance},
           qb_balance = ${input.qbBalance},
-          analysis = ${analysis}::jsonb
+          analysis = ${analysis}::jsonb,
+          payable_id = COALESCE(${input.payableId ?? null}, payable_id)
       WHERE id = ${current.id}
     `);
-    return current.id;
+    return String(current.id);
   }
   const inserted = await db.execute(sql`
     INSERT INTO accounting_vendor_analyses (
       qb_vendor_id, vendor_name, original_filename, stored_filename, storage_key, mime_type, file_size,
-      statement_date, statement_balance, qb_balance, analysis
+      statement_date, statement_balance, qb_balance, analysis, payable_id
     ) VALUES (
       ${input.vendorId}, ${input.vendorName}, ${input.filename}, ${input.storedFilename}, ${input.storageKey},
       ${input.mime}, ${input.size}, ${input.statementDate}, ${input.statementBalance}, ${input.qbBalance},
-      ${analysis}::jsonb
+      ${analysis}::jsonb, ${input.payableId ?? null}
     )
     RETURNING id
   `);
   return (inserted.rows[0] as { id: string }).id;
 }
 
-async function analyzePayableStatement(id: string) {
+export async function analyzePayableStatement(id: string) {
+  await ensureAccountingTables();
   const result = await db.execute(sql`
     SELECT vendor_name as "vendorName", qb_vendor_id as "qbVendorId",
            original_filename as "originalFilename", stored_filename as "storedFilename",
@@ -3258,8 +3530,10 @@ async function analyzePayableStatement(id: string) {
   }
   const content = await loadPayableBytes(document.storedFilename, document.storageKey);
   if (!content) throw new Error(missingPayableFile);
+  const vendorName = document.vendorName || "Vendor";
   const built = await buildStatementAnalysis({
     vendorId: document.qbVendorId,
+    vendorName,
     filename: document.originalFilename || "statement.pdf",
     mime: document.mimeType || "application/pdf",
     content,
@@ -3271,9 +3545,9 @@ async function analyzePayableStatement(id: string) {
         bill_date = COALESCE(${built.statementDate}, bill_date)
     WHERE id = ${id}
   `);
-  await saveVendorAnalysis({
+  const analysisId = await saveVendorAnalysis({
     vendorId: document.qbVendorId,
-    vendorName: document.vendorName || "Vendor",
+    vendorName,
     filename: document.originalFilename || "statement.pdf",
     mime: document.mimeType || "application/pdf",
     storedFilename: document.storedFilename || "",
@@ -3283,12 +3557,9 @@ async function analyzePayableStatement(id: string) {
     statementBalance: built.statementBalance,
     qbBalance: built.qbBalance,
     analysis: built.analysis,
+    payableId: id,
   });
-  await sendAccountingAttention(
-    "Accounting: an invoice could not be reconciled",
-    `${document.vendorName || "A vendor"} statement could not be reconciled to the invoices.`,
-    statementNotices(document.vendorName || "Vendor", built.analysis.issues || []),
-  );
+  await notifyStatement(analysisId, vendorName, built);
 }
 
 router.post("/vendor-analyses", isAdmin, (req, res) => {
@@ -3308,6 +3579,7 @@ router.post("/vendor-analyses", isAdmin, (req, res) => {
 
       const built = await buildStatementAnalysis({
         vendorId,
+        vendorName,
         filename: file.originalname,
         mime: file.mimetype,
         content: file.buffer,
@@ -3326,11 +3598,7 @@ router.post("/vendor-analyses", isAdmin, (req, res) => {
         RETURNING id, created_at as "createdAt"
       `);
       const saved = inserted.rows[0] as { id: string; createdAt: string };
-      await sendAccountingAttention(
-        "Accounting: an invoice could not be reconciled",
-        `${vendorName} statement could not be reconciled to the invoices.`,
-        statementNotices(vendorName, analysis.issues || []),
-      );
+      await notifyStatement(saved.id, vendorName, built);
       res.status(201).json({
         id: saved.id,
         qbVendorId: vendorId,
@@ -3896,9 +4164,14 @@ export function initHealthcareBillUploadReminders() {
 registerUsFoodsRoutes(router);
 registerToastSalesRoutes(router);
 registerFallIncentiveRoutes(router);
+registerLaborRoutes(router);
+registerLaborReportRoutes(router);
+registerLaborFlagRoutes(router);
 registerReconcileRoutes(router);
 registerCardSpendRoutes(router);
 registerFarmCreditRoutes(router);
 registerBusinessTaxRoutes(router);
+registerDepartmentRoutes(router);
+registerFinancialAnalysisRoutes(router);
 
 export default router;

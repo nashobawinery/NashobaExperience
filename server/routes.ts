@@ -67,11 +67,14 @@ import { scheduleTicketReminders, sendManualAgentNotification } from "./supportT
 import { initMaintenanceReminders } from "./maintenanceReminders";
 import { initContractReminders } from "./contractReminders";
 import { scheduleNightlySync } from "./nightlySync";
+import { scheduleLaborSync } from "./labor-sync";
 import emailDeliveryRouter from "./email-delivery-routes";
 import retellRouter, { ensureSupportPhoneColumns } from "./retell-webhook";
 import jsCallsRouter, { JS_CALLS_CODE_SETTING, currentAccessCode, listRestaurantCalls } from "./js-calls";
 import { ensureSupportCategoryRouting, routeSupportTicket } from "./support-category-routing";
 import { ensureRetailTaproomInventory } from "./ensure-retail-taproom-inventory";
+import { ensureFarming } from "./ensure-farming";
+import farmingRouter from "./farming-routes";
 import { ensureMediaDayBannerTables } from "./ensure-media-day-banner-tables";
 import { z } from "zod";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
@@ -174,6 +177,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     console.error("[Retail/Taproom Inventory] schema setup failed:", err);
   }
 
+  try {
+    await ensureFarming();
+  } catch (err) {
+    console.error("[Farming] schema setup failed:", err);
+  }
+
   const isAdmin = requirePlatformRole(['super_admin']);
 
   // Health check endpoint for deployment verification (responds immediately)
@@ -233,6 +242,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Mount unified Staff Reporting routes
   app.use("/api/staff-reporting", staffReportingRouter);
   app.use("/api/accounting", accountingRouter);
+  app.use("/api/farming", farmingRouter);
   
   // Mount Spot Inventory routes
   app.use("/api/spot-inventory", spotInventoryRouter);
@@ -294,7 +304,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "Operations Dashboard", path: "/operations", description: "Central operations management with meeting notes, audio recording, AI-powered meeting summaries, and action items", keywords: "operations meetings notes recording transcription summary action items team coordination" },
       { name: "Meeting Notes", path: "/operations", description: "Record meetings, transcribe audio with AI, and generate summaries with action items", keywords: "meeting notes recording audio transcribe summary action items minutes" },
       { name: "QuickBooks Sync", path: "/command-center", description: "QuickBooks Online integration for syncing wholesale invoices and payments - in Command Center", keywords: "quickbooks qb sync invoices payments accounting ekos wholesale" },
-      { name: "Accounting", path: "/accounting/admin", description: "Shared accounting for Nashoba Valley and The Gables", keywords: "accounting books finance nashoba gables" },
+      { name: "Accounting", path: "/accounting/admin", description: "Shared accounting for Nashoba Valley and The Gables", keywords: "accounting books finance nashoba gables financial analysis" },
+      { name: "Financial Analysis", path: "/accounting/admin?section=financials", description: "Compare the Compeat general ledger and Restaurant 365 profit and loss with QuickBooks years", keywords: "financial analysis historical profit and loss restaurant 365 quickbooks general ledger compeat net sales" },
       { name: "Health Care Insurance Allocation", path: "/accounting/admin", description: "Upload monthly UnitedHealthcare bills and split the shared medical, dental, and vision policy between Nashoba Valley and The Gables", keywords: "health insurance dental vision unitedhealthcare allocation medical benefits provider" },
       { name: "LMS Admin", path: "/lms/admin", description: "Learning management - create courses, lessons, quizzes, and manage certifications", keywords: "lms learning training courses lessons quizzes certificates education" },
       { name: "LMS Learner Portal", path: "/lms/portal", description: "Staff training portal for taking courses and tracking progress", keywords: "training portal learner courses progress" },
@@ -20607,6 +20618,7 @@ Return ONLY valid JSON in this exact format (no markdown, no explanation):
   initMaintenanceReminders();
 
   scheduleNightlySync();
+  scheduleLaborSync();
 
   initContractReminders();
   initHealthcareBillUploadReminders();

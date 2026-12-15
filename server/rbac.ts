@@ -1080,8 +1080,8 @@ export async function seedPlatformModules(): Promise<void> {
     },
     {
       moduleKey: 'inventory',
-      moduleName: 'Spot Inventory Check',
-      description: 'Quick inventory counts by location and area with barcode scanning',
+      moduleName: 'Retail/Taproom Inventory Check',
+      description: 'Physical shelf counts by taproom area. Toast alcohol posts to CellarTraks; non-alcohol retail stays here.',
       icon: 'Package',
       color: 'bg-teal-500',
       routePrefix: '/spot-inventory',
@@ -1217,6 +1217,16 @@ export async function seedPlatformModules(): Promise<void> {
       routePrefix: '/accounting',
       status: 'active',
       sortOrder: 20
+    },
+    {
+      moduleKey: 'farming',
+      moduleName: 'Farming Operations',
+      description: 'Orchard and vineyard blocks, spray records, worker-safety posting, and pick-your-own status',
+      icon: 'Sprout',
+      color: 'bg-green-700',
+      routePrefix: '/farming',
+      status: 'development',
+      sortOrder: 21
     }
   ];
 
@@ -1248,6 +1258,11 @@ export async function seedPlatformModules(): Promise<void> {
     { moduleKey: 'media_center', featureKey: 'shelf_talkers', featureName: 'Shelf Talkers', description: 'Print retail shelf talkers', sortOrder: 6 },
     { moduleKey: 'media_center', featureKey: 'flight_cards', featureName: 'Flight Cards', description: 'Print tasting flight cards', sortOrder: 7 },
     { moduleKey: 'accounting', featureKey: 'health_care_allocation', featureName: 'Health Care Insurance Allocation', description: 'Allocate the shared UnitedHealthcare medical, dental, and vision bill between Nashoba Valley and The Gables', sortOrder: 1 },
+    { moduleKey: 'farming', featureKey: 'blocks', featureName: 'Blocks', description: 'Orchard and vineyard blocks, rows, and plantings', sortOrder: 1 },
+    { moduleKey: 'farming', featureKey: 'products', featureName: 'Products', description: 'Spray product library and label verification', sortOrder: 2 },
+    { moduleKey: 'farming', featureKey: 'sprays', featureName: 'Sprays', description: 'Spray records and amendments', sortOrder: 3 },
+    { moduleKey: 'farming', featureKey: 'compliance', featureName: 'Compliance', description: 'Worker protection postings and inspector records', sortOrder: 4 },
+    { moduleKey: 'farming', featureKey: 'settings', featureName: 'Settings', description: 'Establishment, insurance, and map settings', sortOrder: 5 },
   ];
 
   for (const feature of defaultFeatures) {

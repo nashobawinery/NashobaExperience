@@ -53,8 +53,30 @@ type StatementLineView = {
 
 type StatementAnalysis = {
   summary?: string;
+  inBalance?: boolean;
   issues?: { severity: string; title: string; detail: string }[];
+  recommendations?: { title: string; detail: string }[];
   lines?: StatementLineView[];
+};
+type StatementQueueItem = {
+  id: string;
+  source: "analysis" | "payable";
+  payableId: string | null;
+  vendorId: string | null;
+  vendorName: string;
+  filename: string;
+  statementDate: string | null;
+  statementBalance: string | number | null;
+  qbBalance: string | number | null;
+  inBalance: boolean | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  summary: string;
+  recommendations: { title: string; detail: string }[];
+};
+type StatementQueue = {
+  emails: string;
+  queues: { vendorId: string | null; vendorName: string; open: boolean; statements: StatementQueueItem[] }[];
 };
 
 const kindLabel: Record<Payable["documentKind"], string> = {
@@ -77,6 +99,13 @@ export default function BillPay({ companies }: { companies: Company[] }) {
   const { data, isLoading, error } = useQuery<{ inboxEmail: string; documents: Payable[] }>({
     queryKey: ["/api/accounting/payables"],
   });
+  const queue = useQuery<StatementQueue>({
+    queryKey: ["/api/accounting/statement-queue"],
+  });
+  const [noticeEmail, setNoticeEmail] = useState("");
+  useEffect(() => {
+    if (queue.data) setNoticeEmail(queue.data.emails);
+  }, [queue.data]);
 
   const upload = useMutation({
     mutationFn: async () => {
@@ -94,6 +123,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     onSuccess: async () => {
       setFile(null);
       await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/statement-queue"] });
       toast({ title: "Document added to the inbox" });
     },
     onError: (err: Error) => toast({ title: "Could not add the document", description: err.message, variant: "destructive" }),
@@ -116,6 +146,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/statement-queue"] });
       toast({ title: "Document updated" });
     },
     onError: (err: Error) => toast({ title: "Could not update the document", description: err.message, variant: "destructive" }),
@@ -179,7 +210,9 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables"] });
-      toast({ title: "Vendor and account recommended" });
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/statement-queue"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/vendor-analyses"] });
+      toast({ title: "Comparison updated" });
     },
     onError: (err: Error) => toast({ title: "Could not read the bill", description: err.message, variant: "destructive" }),
   });
@@ -196,6 +229,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
       await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables"] });
       await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables/reference"] });
       await queryClient.invalidateQueries({ queryKey: ["/api/accounting/vendor-analyses"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/statement-queue"] });
     },
     onError: (err: Error) => toast({ title: "Could not read the bill", description: err.message, variant: "destructive" }),
   });
@@ -208,6 +242,28 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     passes.current += 1;
     prepare.mutate();
   }, [reference.isFetched, data, documents, vendors.length, accounts.length, prepare.isPending]);
+  const saveNotice = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("PUT", "/api/accounting/statement-notice", { emails: noticeEmail });
+      return response.json() as Promise<{ emails: string }>;
+    },
+    onSuccess: async (saved) => {
+      setNoticeEmail(saved.emails);
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/statement-queue"] });
+      toast({ title: "Statement recipient saved" });
+    },
+    onError: (err: Error) => toast({ title: "The recipient was not saved", description: err.message, variant: "destructive" }),
+  });
+  const reviewStatement = useMutation({
+    mutationFn: async ({ id, reviewed }: { id: string; reviewed: boolean }) => {
+      const response = await apiRequest("PUT", `/api/accounting/vendor-analyses/${id}/reviewed`, { reviewed });
+      return response.json();
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/statement-queue"] });
+    },
+    onError: (err: Error) => toast({ title: "The statement was not updated", description: err.message, variant: "destructive" }),
+  });
   const approval = documents.filter((document) => document.documentKind !== "statement" && !document.qbBillId);
   const posted = documents.filter((document) => document.documentKind !== "statement" && document.qbBillId);
   const statements = documents.filter((document) => document.documentKind === "statement");
@@ -218,7 +274,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
       <div>
         <h2 className="text-2xl font-semibold">Bill Pay</h2>
         <p className="text-muted-foreground mt-1 max-w-3xl">
-          Invoices emailed to bills@nashobawinery.com wait here for approval. Each day, an invoice that is already in QuickBooks is marked Posted and is not sent again. A statement is filed on the Statements tab and compared with the invoices we already have.
+          Invoices emailed to bills@nashobawinery.com wait here for approval. Each day, an invoice that is already in QuickBooks is marked Posted and is not sent again. A statement is filed on the Statements tab, compared with QuickBooks, and the designated recipient is emailed whether it is in balance or out of balance.
         </p>
       </div>
 
@@ -325,28 +381,91 @@ export default function BillPay({ companies }: { companies: Company[] }) {
         </CardContent>
       </Card>
         </TabsContent>
-        <TabsContent value="statements" className="mt-4">
+        <TabsContent value="statements" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>Statements</CardTitle>
+              <CardTitle>Statement notice</CardTitle>
               <CardDescription>
-                These are account statements, not bills to approve. Each one is checked against invoices received here and against QuickBooks. The same comparison is listed under Vendor analysis.
+                When a statement is received, this address gets an email. The message says the vendor is in balance, or out of balance, and includes the recommendation.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
-              {statements.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No statements yet. A statement emailed to bills@nashobawinery.com is placed here.</p>
-              ) : statements.map((document) => (
-                <StatementCard
-                  key={document.id}
-                  document={document}
-                  onReread={() => reread.mutate({ id: document.id })}
-                  reading={reread.isPending}
-                  onMarkInvoice={() => save.mutate({ ...document, draft: { documentKind: "invoice" } })}
-                />
-              ))}
+            <CardContent className="flex flex-wrap items-end gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="statement-notice">Email</Label>
+                <Input id="statement-notice" className="w-80" value={noticeEmail} onChange={(event) => setNoticeEmail(event.target.value)} />
+              </div>
+              <Button onClick={() => saveNotice.mutate()} disabled={saveNotice.isPending}>Save recipient</Button>
             </CardContent>
           </Card>
+          {queue.isLoading ? <Skeleton className="h-24 w-full" /> : null}
+          {queue.error ? <p className="text-sm text-destructive">Statements could not be read.</p> : null}
+          {queue.data && queue.data.queues.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No statements yet. A statement emailed to bills@nashobawinery.com is placed here, apart from invoices.</p>
+          ) : null}
+          {(queue.data?.queues ?? []).map((group) => (
+            <Card key={group.vendorId || group.vendorName}>
+              <CardHeader>
+                <CardTitle className="flex flex-wrap items-center gap-2">
+                  {group.vendorName}
+                  <Badge variant={group.statements.some((item) => !item.reviewedAt && item.inBalance === false) ? "destructive" : "secondary"}>
+                    {group.statements.some((item) => !item.reviewedAt && item.inBalance === false) ? "Out of balance" : group.open ? "Needs comparison" : "In balance"}
+                  </Badge>
+                </CardTitle>
+                <CardDescription>Statements in date order. The newest comparison is the one that needs action.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {group.statements.map((item) => {
+                  const payable = item.payableId ? documents.find((document) => document.id === item.payableId) : null;
+                  const fileHref = item.source === "analysis"
+                    ? `/api/accounting/vendor-analyses/${item.id}/file`
+                    : `/api/accounting/payables/${item.id}/file`;
+                  return (
+                    <div key={item.id} className="border rounded-lg p-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-medium">{item.statementDate || "No date"} · {item.filename}</p>
+                          <p className="text-sm text-muted-foreground">
+                            Statement {money(item.statementBalance)} · QuickBooks {money(item.qbBalance)}
+                            {item.reviewedAt ? " · Reviewed" : ""}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <Badge variant={item.inBalance === true ? "secondary" : "outline"}>
+                            {item.inBalance === true ? "In balance" : item.inBalance === false ? "Out of balance" : "Not compared"}
+                          </Badge>
+                          {payable && (
+                            <Button variant="outline" size="sm" disabled={reread.isPending} onClick={() => reread.mutate({ id: payable.id })}>
+                              {reread.isPending ? "Comparing" : "Compare again"}
+                            </Button>
+                          )}
+                          {payable && (
+                            <Button variant="outline" size="sm" onClick={() => save.mutate({ ...payable, draft: { documentKind: "invoice" } })}>
+                              This is an invoice
+                            </Button>
+                          )}
+                          {item.source === "analysis" && (
+                            <Button variant="outline" size="sm" disabled={reviewStatement.isPending} onClick={() => reviewStatement.mutate({ id: item.id, reviewed: !item.reviewedAt })}>
+                              {item.reviewedAt ? "Back in the queue" : "Mark reviewed"}
+                            </Button>
+                          )}
+                          <Button variant="outline" size="sm" asChild>
+                            <a href={fileHref} target="_blank" rel="noreferrer">Open</a>
+                          </Button>
+                        </div>
+                      </div>
+                      {item.summary && <p className="text-sm">{item.summary}</p>}
+                      {item.recommendations.map((recommendation) => (
+                        <div key={recommendation.title} className="rounded-lg border p-3 text-sm">
+                          <p className="font-medium">{recommendation.title}</p>
+                          <p className="mt-1">{recommendation.detail}</p>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          ))}
         </TabsContent>
         <TabsContent value="vendors" className="mt-4">
           <VendorDirectory
@@ -470,64 +589,6 @@ function QuickBooksAdmin({
         )}
       </CardContent>
     </Card>
-  );
-}
-
-function readStatementAnalysis(value: Payable["analysis"]): StatementAnalysis {
-  if (!value) return {};
-  if (typeof value === "string") {
-    try {
-      return JSON.parse(value) as StatementAnalysis;
-    } catch {
-      return {};
-    }
-  }
-  return value;
-}
-
-function StatementCard({ document, onReread, reading, onMarkInvoice }: { document: Payable; onReread: () => void; reading: boolean; onMarkInvoice: () => void }) {
-  const analysis = readStatementAnalysis(document.analysis);
-  const lines = (analysis.lines ?? []).filter((line) => line.kind === "invoice");
-  const missing = lines.filter((line) => line.status === "missing-in-books");
-  const paid = lines.filter((line) => line.status === "paid-in-books" || line.status === "paid-on-statement");
-  return (
-    <div className="border rounded-lg p-3 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="font-medium">{document.vendorName || document.subject || document.originalFilename}</p>
-          <p className="text-sm text-muted-foreground">
-            {document.billDate?.slice(0, 10) || "No date"} · Balance {money(document.amount)}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" disabled={reading} onClick={onReread}>{reading ? "Reading" : "Compare again"}</Button>
-          <Button variant="outline" size="sm" onClick={onMarkInvoice}>This is an invoice</Button>
-          {document.hasFile !== false && (
-            <Button variant="outline" size="sm" asChild>
-              <a href={`/api/accounting/payables/${document.id}/file`} target="_blank" rel="noreferrer">Open</a>
-            </Button>
-          )}
-        </div>
-      </div>
-      {analysis.summary && <p className="text-sm">{analysis.summary}</p>}
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-lg border p-3 text-sm">
-          <p className="font-medium mb-1">Invoices we do not have</p>
-          {missing.length === 0 ? <p className="text-muted-foreground">Every invoice that could be read is already here or in QuickBooks.</p> : missing.map((line) => (
-            <p key={line.reference}>{line.reference} · {money(line.statementAmount)}</p>
-          ))}
-        </div>
-        <div className="rounded-lg border p-3 text-sm">
-          <p className="font-medium mb-1">Already paid</p>
-          {paid.length === 0 ? <p className="text-muted-foreground">None of the open invoices are marked paid.</p> : paid.map((line) => (
-            <p key={`${line.status}-${line.reference}`}>{line.reference} · {line.status === "paid-in-books" ? "Paid in QuickBooks" : "Shown paid on the statement"}</p>
-          ))}
-        </div>
-      </div>
-      {document.hasFile !== false && /pdf/i.test(document.originalFilename) && (
-        <iframe title={document.originalFilename} src={`/api/accounting/payables/${document.id}/file`} className="w-full h-96 rounded-lg border" />
-      )}
-    </div>
   );
 }
 
