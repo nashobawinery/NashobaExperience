@@ -70,6 +70,33 @@ const statusLabels: Record<ModuleStatus, string> = {
   inactive: "Inactive",
 };
 
+const NAV_GROUPS: { id: string; title: string; keys: string[] }[] = [
+  { id: "guest", title: "Guest Experience", keys: ["tasting", "reservations", "apple_game", "experience"] },
+  { id: "support", title: "Customer Support", keys: ["support"] },
+  { id: "marketing", title: "Marketing", keys: ["media_center", "media_library", "rcc", "command_center"] },
+  { id: "operations", title: "Operations", keys: ["operations", "farming", "department_calendar", "compliance", "sop", "maintenance", "inventory", "staff_reporting"] },
+  { id: "production", title: "Production & Wholesale", keys: ["cellartraks", "b2b"] },
+  { id: "staff", title: "Staff Management", keys: ["staff_dashboard", "lms", "hr"] },
+  { id: "finance", title: "Finance", keys: ["accounting", "reports"] },
+];
+
+function groupIdForModule(module: { moduleKey: string; moduleName: string; routePrefix: string }): string {
+  const key = module.moduleKey.toLowerCase();
+  const listed = NAV_GROUPS.find((group) => group.keys.includes(key));
+  if (listed) return listed.id;
+  const name = module.moduleName.toLowerCase();
+  const route = module.routePrefix.toLowerCase();
+  if (name.includes("command") || route.includes("command") || name.includes("marketing") || name.includes("media")) return "marketing";
+  if (name.includes("support")) return "support";
+  if (name.includes("account") || name.includes("finance") || name.includes("report")) return "finance";
+  if (name.includes("staff") || name.includes("learning") || name.includes("human resource")) return "staff";
+  if (name.includes("cellar") || name.includes("wholesale") || name.includes("b2b")) return "production";
+  if (name.includes("reserv") || name.includes("tasting") || name.includes("guest") || name.includes("apple")) return "guest";
+  return "operations";
+}
+
+const navLinkClass = "flex w-full items-start gap-2 rounded-md px-3 py-2.5 text-left text-base leading-snug text-gray-100 hover:bg-white/10 hover:text-white";
+
 interface UserGroup {
   id: string;
   name: string;
@@ -92,7 +119,7 @@ function UserGroupsSection() {
   return (
     <section className="mb-10">
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-xl font-semibold">Users & Groups</h2>
+        <h2 className="text-2xl font-semibold">Users & Groups</h2>
         <Button 
           variant="outline" 
           size="sm"
@@ -212,6 +239,11 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
   // Count of accessible active modules
   const activeModuleCount = accessibleModules.filter(m => m.status === 'active').length;
 
+  const groupedModules = NAV_GROUPS.map((group) => ({
+    ...group,
+    modules: accessibleModules.filter((module) => groupIdForModule(module) === group.id),
+  })).filter((group) => group.modules.length > 0);
+
   const modulesWithoutAdminSuffix = ['/command-center', '/cellartraks', '/media-center'];
 
   const navigateToModule = (routePrefix: string, status: ModuleStatus, moduleKey: string) => {
@@ -261,20 +293,20 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
   return (
     <div className="min-h-screen bg-background flex flex-col" data-testid="admin-hub-page">
       <header
-        className="sticky top-0 z-50 h-16 text-white"
+        className="sticky top-0 z-50 text-white"
         style={{ background: "linear-gradient(to right, #1B2035, #2D3561)" }}
       >
-        <div className="flex h-16 items-center justify-between gap-4 px-4 md:px-6">
+        <div className="flex min-h-20 items-center justify-between gap-4 px-4 md:px-6">
           <div className="flex items-center gap-3 shrink-0">
             <div
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-white"
               style={{ backgroundColor: "#1D9E75" }}
             >
-              <Home className="h-5 w-5" />
+              <Home className="h-6 w-6" />
             </div>
             <div className="hidden sm:block">
-              <h1 className="text-base font-semibold leading-tight text-white">Nashoba Experience</h1>
-              <p className="text-[11px] leading-tight text-gray-400">
+              <h1 className="text-2xl font-semibold leading-tight text-white">Nashoba Experience</h1>
+              <p className="text-sm leading-tight text-gray-200">
                 {isAdmin ? 'Operations Hub' : 'Operations Platform'}
               </p>
             </div>
@@ -289,10 +321,9 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
             </Button>
             <Button 
               variant="outline" 
-              size="sm" 
               onClick={onBackToGuest}
               data-testid="button-back-to-guest"
-              className="border-white/20 bg-white/5 text-white hover:bg-white/10"
+              className="border-white/30 bg-white/5 text-base text-white hover:bg-white/10"
             >
               Guest View
             </Button>
@@ -300,12 +331,12 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
             {/* User Profile Dropdown */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="gap-2 pl-2 pr-3 text-white hover:bg-white/10" data-testid="button-user-menu">
+                <Button variant="ghost" className="gap-2 pl-2 pr-3 text-base text-white hover:bg-white/10" data-testid="button-user-menu">
                   <Avatar className="h-7 w-7">
                     <AvatarImage src={user.profileImageUrl || undefined} alt={getUserDisplayName()} />
                     <AvatarFallback className="text-xs">{getUserInitials()}</AvatarFallback>
                   </Avatar>
-                  <span className="hidden sm:inline text-sm">{getUserDisplayName()}</span>
+                  <span className="hidden sm:inline text-base">{getUserDisplayName()}</span>
                   <ChevronDown className="h-4 w-4 text-gray-300" />
                 </Button>
               </DropdownMenuTrigger>
@@ -344,72 +375,47 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
         </div>
       </header>
 
-      <div className="flex flex-1 min-h-0">
+      <div className="flex flex-1 min-h-0 flex-col lg:flex-row">
         <aside
-          className="hidden lg:flex w-56 shrink-0 flex-col border-r border-white/10 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto"
+          className="flex w-full lg:w-72 shrink-0 flex-col lg:sticky lg:top-20 lg:h-[calc(100vh-5rem)] lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-white/10"
           style={{ backgroundColor: "#1B2035" }}
         >
-          <div className="px-3 pt-4 pb-2">
-            <p className="text-[11px] font-semibold tracking-widest uppercase text-gray-500">
-              Command Center
-            </p>
-          </div>
-          <nav className="flex-1 px-2 pb-6 space-y-4" aria-label="Operations hub">
-            <div>
-              <p className="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-gray-500">
-                Modules
-              </p>
-              <div className="space-y-0.5">
-                {accessibleModules.map((module) => {
-                  const external = cellartraksHrefForModule(module.moduleKey);
-                  const open = module.status === "active";
-                  return (
-                    <button
-                      key={module.id}
-                      type="button"
-                      disabled={!open}
-                      onClick={() => navigateToModule(module.routePrefix, module.status, module.moduleKey)}
-                      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm border-l-[3px] transition-colors ${
-                        open
-                          ? "text-gray-300 hover:text-white hover:bg-white/5 border-transparent"
-                          : "text-gray-600 border-transparent cursor-default"
-                      }`}
-                      data-testid={`sidebar-module-${module.moduleKey}`}
-                    >
-                      <span className="truncate">{module.moduleName}</span>
-                      {external && open && <ExternalLink className="h-3 w-3 ml-auto shrink-0 text-gray-500" />}
-                    </button>
-                  );
-                })}
+          <nav className="px-3 py-5 space-y-6" aria-label="Nashoba Experience">
+            {groupedModules.map((group) => (
+              <div key={group.id}>
+                <h2 className="px-3 mb-2 text-lg font-semibold text-white">{group.title}</h2>
+                <div className="space-y-0.5">
+                  {group.modules.map((module) => {
+                    const external = cellartraksHrefForModule(module.moduleKey);
+                    const open = module.status === "active";
+                    return (
+                      <button
+                        key={module.id}
+                        type="button"
+                        disabled={!open}
+                        onClick={() => navigateToModule(module.routePrefix, module.status, module.moduleKey)}
+                        className={`${navLinkClass} ${open ? "" : "text-gray-500 cursor-default hover:bg-transparent"}`}
+                        data-testid={`sidebar-${module.moduleKey}`}
+                      >
+                        <span>{module.moduleName}</span>
+                        {external && open && <ExternalLink className="h-4 w-4 mt-1 ml-auto shrink-0 text-gray-400" />}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ))}
             {isAdmin && (
               <div>
-                <p className="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-gray-500">
-                  Administration
-                </p>
+                <h2 className="px-3 mb-2 text-lg font-semibold text-white">Administration</h2>
                 <div className="space-y-0.5">
-                  <button type="button" onClick={() => setLocation("/modules")} className="flex w-full items-center px-3 py-1.5 text-left text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="button-module-directory">
-                    Module Directory
-                  </button>
-                  <button type="button" onClick={() => setLocation("/access-control")} className="flex w-full items-center px-3 py-1.5 text-left text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="button-access-control">
-                    Access Control
-                  </button>
-                  <button type="button" onClick={() => setLocation("/module-management")} className="flex w-full items-center px-3 py-1.5 text-left text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="button-module-management">
-                    Modules
-                  </button>
-                  <Link href="/access-control" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-access-control">
-                    Users & Groups
-                  </Link>
-                  <Link href="/future-concepts" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-future-concepts">
-                    Future Concepts
-                  </Link>
-                  <Link href="/enhancement-requests" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-enhancement-requests">
-                    Enhancement Requests
-                  </Link>
-                  <Link href="/company-info" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-company-info">
-                    Company Info
-                  </Link>
+                  <button type="button" onClick={() => setLocation("/access-control")} className={navLinkClass} data-testid="button-access-control">Access Control</button>
+                  <Link href="/access-control" className={navLinkClass} data-testid="link-access-control">Users & Groups</Link>
+                  <button type="button" onClick={() => setLocation("/modules")} className={navLinkClass} data-testid="button-module-directory">Platform directory</button>
+                  <button type="button" onClick={() => setLocation("/module-management")} className={navLinkClass} data-testid="button-module-management">Platform settings</button>
+                  <Link href="/future-concepts" className={navLinkClass} data-testid="link-future-concepts">Future Concepts</Link>
+                  <Link href="/enhancement-requests" className={navLinkClass} data-testid="link-enhancement-requests">Enhancement Requests</Link>
+                  <Link href="/company-info" className={navLinkClass} data-testid="link-company-info">Company Info</Link>
                 </div>
               </div>
             )}
@@ -419,12 +425,12 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
         <main className="flex-1 min-w-0">
           <div className="container py-8">
         <Tabs defaultValue="overview" className="w-full">
-          <TabsList className="mb-6">
-            <TabsTrigger value="overview" data-testid="tab-overview">
+          <TabsList className="mb-6 h-12">
+            <TabsTrigger value="overview" className="px-4 text-base" data-testid="tab-overview">
               <LayoutGrid className="h-4 w-4 mr-2" />
               Overview
             </TabsTrigger>
-            <TabsTrigger value="documentation" data-testid="tab-documentation">
+            <TabsTrigger value="documentation" className="px-4 text-base" data-testid="tab-documentation">
               <BookOpen className="h-4 w-4 mr-2" />
               Documentation
             </TabsTrigger>
@@ -444,8 +450,8 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
                       <h2 className="text-2xl font-semibold">Welcome back, {user.firstName || 'User'}</h2>
                       <p className="text-muted-foreground">
                         {isAdmin 
-                          ? `You have full access to all ${modules?.length || 0} platform modules.`
-                          : `You have access to ${activeModuleCount} active module${activeModuleCount !== 1 ? 's' : ''}.`
+                          ? `You have full access across the platform.`
+                          : `You have access to ${activeModuleCount} active area${activeModuleCount !== 1 ? 's' : ''}.`
                         }
                       </p>
                       {rbac?.groups && rbac.groups.length > 0 && (
@@ -466,7 +472,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
             {/* KPIs Section - Only for admins */}
             {isAdmin && (
               <section className="mb-10">
-                <h2 className="text-xl font-semibold mb-4">Platform Overview</h2>
+                <h2 className="text-2xl font-semibold mb-4">Platform Overview</h2>
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
                   {kpisLoading ? (
                     Array.from({ length: 6 }).map((_, i) => (
@@ -544,109 +550,99 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
               <UserGroupsSection />
             )}
 
-            <section>
-              <h2 className="text-xl font-semibold mb-4">
-                {isAdmin ? 'All Modules' : 'Your Modules'}
-              </h2>
-              {modulesError && (
-                <div className="mb-4 p-4 bg-destructive/10 border border-destructive rounded-lg text-destructive">
-                  Error loading modules: {String(modulesError)}
-                </div>
-              )}
-              
-              {/* Empty State for users with no module access */}
-              {!modulesLoading && accessibleModules.length === 0 && (
-                <Card className="border-dashed" data-testid="no-modules-state">
-                  <CardContent className="py-12 text-center">
-                    <Lock className="h-12 w-12 mx-auto mb-4 text-muted-foreground opacity-50" />
-                    <h3 className="text-lg font-medium mb-2">No Module Access</h3>
-                    <p className="text-muted-foreground max-w-md mx-auto mb-4">
-                      You don't have access to any modules yet. Please contact your administrator to request access.
-                    </p>
-                    <Button variant="outline" onClick={handleLogout} data-testid="button-signout-empty">
-                      <LogOut className="h-4 w-4 mr-2" />
-                      Sign Out
-                    </Button>
-                  </CardContent>
-                </Card>
-              )}
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {modulesLoading ? (
-                  Array.from({ length: 8 }).map((_, i) => (
-                    <Card key={i}>
-                      <CardHeader className="pb-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <Skeleton className="h-10 w-10 rounded-lg" />
-                          <Skeleton className="h-5 w-20" />
-                        </div>
-                        <Skeleton className="h-5 w-32 mt-3" />
-                        <Skeleton className="h-4 w-full mt-2" />
-                      </CardHeader>
-                      <CardContent className="pt-0">
-                        <Skeleton className="h-9 w-full" />
-                      </CardContent>
-                    </Card>
-                  ))
-                ) : (
-                  accessibleModules.map((module) => {
-                    const IconComponent = iconMap[module.icon || ''] || Package;
-                    const isClickable = module.status === 'active';
-                    
-                    return (
-                      <Card 
-                        key={module.id}
-                        className={isClickable ? "hover-elevate cursor-pointer transition-all" : "opacity-75"}
-                        onClick={() => navigateToModule(module.routePrefix, module.status, module.moduleKey)}
-                        data-testid={`module-card-${module.moduleKey}`}
-                      >
-                        <CardHeader className="pb-3">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${module.color || 'bg-muted'} text-white`}>
-                              <IconComponent className="h-5 w-5" />
-                            </div>
-                            <Badge 
-                              variant="outline" 
-                              className={`text-xs ${statusColors[module.status]}`}
-                            >
-                              {statusLabels[module.status]}
-                            </Badge>
-                          </div>
-                          <CardTitle className="text-base mt-3">{module.moduleName}</CardTitle>
-                          <CardDescription className="text-sm line-clamp-2">
-                            {module.description}
-                          </CardDescription>
-                        </CardHeader>
-                        <CardContent className="pt-0">
-                          {isClickable ? (
-                            <Button 
-                              className="w-full gap-2" 
-                              variant="secondary"
-                              data-testid={`button-open-${module.moduleKey}`}
-                            >
-                              {cellartraksHrefForModule(module.moduleKey) ? "Open in CellarTraks" : "Open Module"}
-                              {cellartraksHrefForModule(module.moduleKey) ? (
-                                <ExternalLink className="h-4 w-4" />
-                              ) : (
-                                <ArrowRight className="h-4 w-4" />
-                              )}
-                            </Button>
-                          ) : (
-                            <Button 
-                              className="w-full gap-2" 
-                              variant="outline" 
-                              disabled
-                            >
-                              {module.status === 'development' ? 'In Development' : 'Coming Soon'}
-                            </Button>
-                          )}
-                        </CardContent>
-                      </Card>
-                    );
-                  })
-                )}
+            {modulesError && (
+              <div className="mb-4 p-4 bg-destructive/10 border border-destructive rounded-lg text-destructive">
+                Error loading areas: {String(modulesError)}
               </div>
-            </section>
+            )}
+
+            {!modulesLoading && accessibleModules.length === 0 && (
+              <Card className="border-dashed" data-testid="no-modules-state">
+                <CardContent className="py-12 text-center">
+                  <Lock className="h-12 w-12 mx-auto mb-4 text-muted-foreground opacity-50" />
+                  <h3 className="text-lg font-medium mb-2">Nothing available yet</h3>
+                  <p className="text-muted-foreground max-w-md mx-auto mb-4">
+                    You don't have access to any areas yet. Please contact your administrator to request access.
+                  </p>
+                  <Button variant="outline" onClick={handleLogout} data-testid="button-signout-empty">
+                    <LogOut className="h-4 w-4 mr-2" />
+                    Sign Out
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+
+            {modulesLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Card key={i}>
+                    <CardHeader className="pb-3">
+                      <Skeleton className="h-10 w-10 rounded-lg" />
+                      <Skeleton className="h-5 w-32 mt-3" />
+                      <Skeleton className="h-4 w-full mt-2" />
+                    </CardHeader>
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              groupedModules.map((group) => (
+                <section key={group.id} className="mb-10" data-testid={`section-${group.id}`}>
+                  <h2 className="text-2xl font-semibold mb-4">{group.title}</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {group.modules.map((module) => {
+                      const IconComponent = iconMap[module.icon || ''] || Package;
+                      const isClickable = module.status === 'active';
+                      return (
+                        <Card
+                          key={module.id}
+                          className={isClickable ? "hover-elevate cursor-pointer transition-all" : "opacity-75"}
+                          onClick={() => navigateToModule(module.routePrefix, module.status, module.moduleKey)}
+                          data-testid={`module-card-${module.moduleKey}`}
+                        >
+                          <CardHeader className="pb-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${module.color || 'bg-muted'} text-white`}>
+                                <IconComponent className="h-5 w-5" />
+                              </div>
+                              <Badge
+                                variant="outline"
+                                className={`text-xs ${statusColors[module.status]}`}
+                              >
+                                {statusLabels[module.status]}
+                              </Badge>
+                            </div>
+                            <CardTitle className="text-lg mt-3">{module.moduleName}</CardTitle>
+                            <CardDescription className="text-sm line-clamp-2">
+                              {module.description}
+                            </CardDescription>
+                          </CardHeader>
+                          <CardContent className="pt-0">
+                            {isClickable ? (
+                              <Button
+                                className="w-full gap-2"
+                                variant="secondary"
+                                data-testid={`button-open-${module.moduleKey}`}
+                              >
+                                {cellartraksHrefForModule(module.moduleKey) ? "Open in CellarTraks" : "Open"}
+                                {cellartraksHrefForModule(module.moduleKey) ? (
+                                  <ExternalLink className="h-4 w-4" />
+                                ) : (
+                                  <ArrowRight className="h-4 w-4" />
+                                )}
+                              </Button>
+                            ) : (
+                              <Button className="w-full gap-2" variant="outline" disabled>
+                                {module.status === 'development' ? 'In Development' : 'Coming Soon'}
+                              </Button>
+                            )}
+                          </CardContent>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))
+            )}
 
             {/* Quick Actions - Only for admins */}
             {isAdmin && (
@@ -655,7 +651,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
                   <CardHeader>
                     <div className="flex items-center gap-2">
                       <AlertCircle className="h-5 w-5 text-muted-foreground" />
-                      <CardTitle className="text-base">Quick Actions</CardTitle>
+                      <CardTitle className="text-lg">Quick Actions</CardTitle>
                     </div>
                   </CardHeader>
                   <CardContent>

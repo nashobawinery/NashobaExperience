@@ -75,6 +75,8 @@ import jsCallsRouter, { JS_CALLS_CODE_SETTING, currentAccessCode, listRestaurant
 import { ensureSupportCategoryRouting, routeSupportTicket } from "./support-category-routing";
 import { ensureRetailTaproomInventory } from "./ensure-retail-taproom-inventory";
 import { ensureFarming } from "./ensure-farming";
+import { describeWebsiteReport, isGoogleAnalyticsPerformanceReport, parseGoogleAnalyticsReport } from "./google-analytics-mail";
+import { listWebsiteReports, prepareWebsiteReports, saveWebsiteReport } from "./google-analytics-reports";
 import farmingRouter from "./farming-routes";
 import { ensureMediaDayBannerTables } from "./ensure-media-day-banner-tables";
 import { z } from "zod";
@@ -182,6 +184,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     await ensureFarming();
   } catch (err) {
     console.error("[Farming] schema setup failed:", err);
+  }
+
+  try {
+    const movedAnalytics = await prepareWebsiteReports();
+    if (movedAnalytics > 0) {
+      console.log(`[RCC] Moved ${movedAnalytics} Google Analytics email(s) from the support inbox`);
+    }
+  } catch (err) {
+    console.error("[RCC] website report setup failed:", err);
   }
 
   const isAdmin = requirePlatformRole(['super_admin']);
@@ -16698,6 +16709,27 @@ ${webSourcesContext}`
       // ============================================
       const bodyText = textBody || htmlBody.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
       const bodyLower = bodyText.toLowerCase();
+      const analyticsBody = textBody && textBody.trim() ? textBody : bodyText;
+
+      if (isGoogleAnalyticsPerformanceReport(subject, analyticsBody)) {
+        const analyticsReport = parseGoogleAnalyticsReport(subject, analyticsBody, new Date());
+        if (!analyticsReport) {
+          console.log('[Email Inbound] Google Analytics report had no date range, left out of the inbox:', subject);
+          return res.status(200).json({ message: 'Google Analytics report skipped' });
+        }
+        try {
+          await saveWebsiteReport(analyticsReport, { subject, messageId });
+          console.log('[Email Inbound] Saved Google Analytics report to Revenue Command Center', analyticsReport.periodStart, analyticsReport.periodEnd);
+          return res.status(200).json({
+            message: 'Google Analytics report saved to Revenue Command Center',
+            periodStart: analyticsReport.periodStart,
+            periodEnd: analyticsReport.periodEnd,
+          });
+        } catch (analyticsError) {
+          console.error('[Email Inbound] Failed to save Google Analytics report:', analyticsError);
+          return res.status(500).json({ message: 'Failed to save the Google Analytics report' });
+        }
+      }
       const monthNames: Record<string, string> = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
       
       // Check sender, subject, OR body for Toast indicators
@@ -19168,6 +19200,16 @@ ${webSourcesContext}`
   // RCC (Revenue Command Center) Routes
   // ========================================
 
+  app.get('/api/rcc/website-reports', isPlatformAuthenticated, async (_req, res) => {
+    try {
+      const reports = await listWebsiteReports();
+      res.json(reports);
+    } catch (error) {
+      console.error('Error fetching website reports:', error);
+      res.status(500).json({ message: 'Failed to fetch website reports' });
+    }
+  });
+
   // RCC Teams
   app.get('/api/rcc/teams', isPlatformAuthenticated, async (_req, res) => {
     try {
@@ -20544,6 +20586,14 @@ Return ONLY valid JSON in this exact format (no markdown, no explanation):
         learnings.forEach(l => {
           context += `- [${l.learningType}] ${l.summary}\n`;
         });
+      }
+      try {
+        const websiteReports = await listWebsiteReports(1);
+        if (websiteReports[0]) {
+          context += `\n${describeWebsiteReport(websiteReports[0])}\n`;
+        }
+      } catch (websiteError) {
+        console.error('[RCC] Website report context skipped:', websiteError);
       }
 
       const prompt = customPrompt || 

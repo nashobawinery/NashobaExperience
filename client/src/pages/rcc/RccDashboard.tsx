@@ -16,6 +16,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, startOfWeek, endOfWeek, addWeeks, addDays, parseISO } from "date-fns";
 import Holidays from 'date-holidays';
 import { RevenueDetailDialog } from "@/components/RevenueDetailDialog";
+import { WebsiteReportCard, WebsiteReportStrip } from "@/pages/rcc/WebsiteReportCard";
 import { 
   Target, 
   Lightbulb, 
@@ -223,6 +224,8 @@ export default function RccDashboard() {
             />
           </div>
 
+          <WebsiteReportStrip onOpen={() => setActiveTab("campaigns")} />
+
           <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-4">
             <TabsList className="grid grid-cols-6 w-full">
               <TabsTrigger value="focus" className="flex items-center gap-2" data-testid="tab-focus">
@@ -259,7 +262,8 @@ export default function RccDashboard() {
               />
             </TabsContent>
 
-            <TabsContent value="campaigns" className="mt-6">
+            <TabsContent value="campaigns" className="mt-6 space-y-6">
+              <WebsiteReportCard />
               <CampaignsPanel 
                 weekId={activeWeekId!}
                 campaigns={campaigns || []}

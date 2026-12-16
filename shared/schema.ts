@@ -4859,6 +4859,32 @@ export const insertRccDailyRevenueSchema = createInsertSchema(rccDailyRevenue).o
 export type InsertRccDailyRevenue = z.infer<typeof insertRccDailyRevenueSchema>;
 export type RccDailyRevenue = typeof rccDailyRevenue.$inferSelect;
 
+// Website performance snapshots parsed from Google Analytics emails
+export const rccWebsiteReports = pgTable("rcc_website_reports", {
+  id: serial("id").primaryKey(),
+  periodStart: date("period_start").notNull(),
+  periodEnd: date("period_end").notNull(),
+  activeUsers: integer("active_users"),
+  activeUsersChange: numeric("active_users_change", { precision: 6, scale: 2 }),
+  newUsers: integer("new_users"),
+  newUsersChange: numeric("new_users_change", { precision: 6, scale: 2 }),
+  avgEngagementSeconds: integer("avg_engagement_seconds"),
+  avgEngagementChange: numeric("avg_engagement_change", { precision: 6, scale: 2 }),
+  eventCount: integer("event_count"),
+  eventCountChange: numeric("event_count_change", { precision: 6, scale: 2 }),
+  pages: jsonb("pages").notNull().default(sql`'[]'::jsonb`),
+  sourceSubject: text("source_subject"),
+  emailMessageId: varchar("email_message_id"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("idx_rcc_website_reports_period").on(table.periodStart, table.periodEnd),
+]);
+
+export const insertRccWebsiteReportSchema = createInsertSchema(rccWebsiteReports).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertRccWebsiteReport = z.infer<typeof insertRccWebsiteReportSchema>;
+export type RccWebsiteReport = typeof rccWebsiteReports.$inferSelect;
+
 // Revenue Detail - Toast Revenue Centers (cached from Config API)
 export const rccRevenueCenters = pgTable("rcc_revenue_centers", {
   id: serial("id").primaryKey(),
