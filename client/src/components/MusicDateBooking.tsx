@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Mail } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Inbox, Mail, Send } from "lucide-react";
 
 export type BookingMusician = {
   id: number;
@@ -106,6 +107,7 @@ export default function MusicDateBooking() {
   const [emailBody, setEmailBody] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [seeded, setSeeded] = useState(false);
+  const [panel, setPanel] = useState("new");
 
   const { data, isLoading, isError, error } = useQuery<MusicBookingOverview>({
     queryKey: ["/api/media/music-booking"],
@@ -148,7 +150,14 @@ export default function MusicDateBooking() {
     onSuccess: (result) => {
       refresh();
       setSelectedIds([]);
-      setSeeded(false);
+      if (result.sent.length > 0) {
+        const nextRound = (data?.invitations.length ?? 0) + 2;
+        setName(`Pavilion weekends, round ${nextRound}`);
+        setEmailSubject(data?.defaultEmail.subject ?? "");
+        setEmailBody(data?.defaultEmail.body ?? "");
+        setSeeded(true);
+        setPanel("sent");
+      }
       const failed = result.failed.map((row) => `${row.name}: ${row.error}`).join("; ");
       toast({
         title: result.sent.length > 0 ? `Sent ${result.sent.length} invitation${result.sent.length === 1 ? "" : "s"}` : "No invitations were sent",
@@ -197,17 +206,33 @@ export default function MusicDateBooking() {
   const program = `${data.program.location} · ${data.program.daysLabel} · ${formatTime12(data.program.startTime)}–${formatTime12(data.program.endTime)} · ${formatFee(data.program.feeCents)}`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <p className="text-sm text-muted-foreground" data-testid="text-program-defaults">
-        Each invitation uses the Pavilion program: {program}. Send the first email to your favorite musicians. If dates stay open, send another invitation. That list includes only musicians who did not get an earlier email.
+        Each invitation uses the Pavilion program: {program}. A sent invitation moves to Sent. New stays empty so the next one can be written. Replies wait in Inbox.
       </p>
 
-      {data.invitations.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-sm font-semibold">Invitations already sent</h3>
-          <div className="grid gap-2">
-            {data.invitations.map((invitation) => (
-              <Card key={invitation.id}>
+      <Tabs value={panel} onValueChange={setPanel}>
+        <TabsList>
+          <TabsTrigger value="new" className="gap-2" data-testid="tab-invitation-new">
+            <Mail className="h-4 w-4" /> New
+          </TabsTrigger>
+          <TabsTrigger value="sent" className="gap-2" data-testid="tab-invitation-sent">
+            <Send className="h-4 w-4" /> Sent
+            {data.invitations.length > 0 && <Badge variant="secondary" className="ml-1">{data.invitations.length}</Badge>}
+          </TabsTrigger>
+          <TabsTrigger value="inbox" className="gap-2" data-testid="tab-invitation-inbox">
+            <Inbox className="h-4 w-4" /> Inbox
+            {data.inbox.length > 0 && <Badge className="ml-1">{data.inbox.length}</Badge>}
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="sent" className="mt-4 space-y-2">
+          <h3 className="text-sm font-semibold">Sent box</h3>
+          {data.invitations.length === 0 ? (
+            <p className="text-sm text-muted-foreground" data-testid="text-sent-empty">Nothing has been sent yet. A finished invitation lands here, and New is ready for the next one.</p>
+          ) : (
+            data.invitations.map((invitation) => (
+              <Card key={invitation.id} data-testid={`card-sent-${invitation.id}`}>
                 <CardContent className="p-4 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="font-medium">{invitation.name}</p>
@@ -217,15 +242,20 @@ export default function MusicDateBooking() {
                   </div>
                   <div className="flex gap-2">
                     <Badge variant="secondary">{invitation.recipientCount} emailed</Badge>
-                    {invitation.openReplies > 0 && <Badge>{invitation.openReplies} waiting</Badge>}
+                    {invitation.openReplies > 0 && (
+                      <Badge className="cursor-pointer" onClick={() => setPanel("inbox")}>{invitation.openReplies} in inbox</Badge>
+                    )}
                   </div>
                 </CardContent>
               </Card>
-            ))}
-          </div>
-        </div>
-      )}
+            ))
+          )}
+          <Button type="button" variant="outline" onClick={() => setPanel("new")} data-testid="button-start-new-invitation">
+            Start a new invitation
+          </Button>
+        </TabsContent>
 
+        <TabsContent value="new" className="mt-4">
       <Card>
         <CardContent className="p-5 space-y-4">
           <div>
@@ -326,8 +356,9 @@ export default function MusicDateBooking() {
           </Button>
         </CardContent>
       </Card>
+        </TabsContent>
 
-      <div className="space-y-3">
+        <TabsContent value="inbox" className="mt-4 space-y-3">
         <h3 className="font-semibold">Inbox</h3>
         {data.inbox.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="text-inbox-empty">Replies show up here with an approve button on each open date.</p>
@@ -384,7 +415,8 @@ export default function MusicDateBooking() {
             </Card>
           ))
         )}
-      </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
