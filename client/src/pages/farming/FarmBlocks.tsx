@@ -156,26 +156,60 @@ function emptyPlace(): PlaceDraft {
   };
 }
 
+function ringPoints(boundary: PolygonGeometry | null | undefined): [number, number][] {
+  const points: [number, number][] = [];
+  for (const ring of boundary?.coordinates ?? []) {
+    for (const pair of ring) points.push([pair[1], pair[0]]);
+  }
+  return points;
+}
+
+function locationMapPoints(location: FarmLocation, blocks: BlockRecord[]): [number, number][] {
+  return [
+    ...ringPoints(location.boundary),
+    ...blocks.filter((block) => block.locationId === location.id).flatMap((block) => ringPoints(block.boundary)),
+  ];
+}
+
+function boltonFocus(): MapFocus {
+  return { lat: BOLTON_MASSACHUSETTS[0], lng: BOLTON_MASSACHUSETTS[1], zoom: 16 };
+}
+
 function focusFor(location: FarmLocation | undefined, blocks: BlockRecord[], locations: FarmLocation[], place: string): MapFocus {
   if (place === "all") {
     const points: [number, number][] = [];
     for (const item of locations) {
       if (item.centerLat && item.centerLng) points.push([Number(item.centerLat), Number(item.centerLng)]);
-      for (const ring of item.boundary?.coordinates ?? []) {
-        for (const [lng, lat] of ring) points.push([lat, lng]);
-      }
+      points.push(...ringPoints(item.boundary));
     }
-    for (const block of blocks) {
-      for (const ring of block.boundary?.coordinates ?? []) {
-        for (const [lng, lat] of ring) points.push([lat, lng]);
-      }
-    }
+    for (const block of blocks) points.push(...ringPoints(block.boundary));
     return { points };
   }
-  if (!location || !location.centerLat || !location.centerLng) {
-    return { lat: BOLTON_MASSACHUSETTS[0], lng: BOLTON_MASSACHUSETTS[1], zoom: 16 };
+  if (!location) return boltonFocus();
+  if (location.centerLat && location.centerLng) {
+    return { lat: Number(location.centerLat), lng: Number(location.centerLng), zoom: location.mapZoom ?? 16 };
   }
-  return { lat: Number(location.centerLat), lng: Number(location.centerLng), zoom: location.mapZoom ?? 16 };
+  const points = locationMapPoints(location, blocks);
+  if (points.length > 0) return { points };
+  return boltonFocus();
+}
+
+function isStarterMap(location: FarmLocation): boolean {
+  if (!location.centerLat || !location.centerLng || !location.boundary) return false;
+  const lat = Number(location.centerLat);
+  const lng = Number(location.centerLng);
+  if (Math.abs(lat - BOLTON_MASSACHUSETTS[0]) > 0.000001 || Math.abs(lng - BOLTON_MASSACHUSETTS[1]) > 0.000001) return false;
+  const starter = squareOutline(BOLTON_MASSACHUSETTS[0], BOLTON_MASSACHUSETTS[1], 40).coordinates[0] ?? [];
+  const ring = location.boundary.coordinates[0] ?? [];
+  if (ring.length !== starter.length) return false;
+  return ring.every((pair, index) => Math.abs(pair[0] - starter[index][0]) < 0.00001 && Math.abs(pair[1] - starter[index][1]) < 0.00001);
+}
+
+function mapIsUnset(location: FarmLocation | undefined, blocks: BlockRecord[], place: string): location is FarmLocation {
+  if (!location || place === "all" || place === "none") return false;
+  if (isStarterMap(location)) return true;
+  if (location.centerLat && location.centerLng) return false;
+  return locationMapPoints(location, blocks).length === 0;
 }
 
 export default function FarmBlocks() {
@@ -194,6 +228,9 @@ export default function FarmBlocks() {
   const [place, setPlace] = useState("");
   const [farmPicked, setFarmPicked] = useState(false);
   const [focus, setFocus] = useState<MapFocus | null>(null);
+  const [addressNote, setAddressNote] = useState("");
+  const [fromAddress, setFromAddress] = useState(false);
+  const focusToken = useRef(0);
   const [draft, setDraft] = useState<BlockDraft | null>(null);
   const [shapeMode, setShapeMode] = useState<ShapeMode>("none");
   const [outlineJob, setOutlineJob] = useState<OutlineJob | null>(null);
@@ -388,15 +425,44 @@ export default function FarmBlocks() {
     setView(next);
   }
 
-  function showPlace(next: string, locationList = locations, blockList = blocks) {
-    const location = locationList.find((item) => item.id === next);
-    const nextFocus = focusFor(location, blockList, locationList, next);
+  function applyFocus(nextFocus: MapFocus, next: string) {
     if ("lat" in nextFocus) openedAt.current = [nextFocus.lat, nextFocus.lng];
     else if (nextFocus.points[0]) openedAt.current = nextFocus.points[0];
     else openedAt.current = BOLTON_MASSACHUSETTS;
     setFocus(nextFocus);
     setPlace(next);
     setFarmPicked(next !== "all" && next !== "none");
+    setFromAddress(false);
+  }
+
+  function showPlace(next: string, locationList = locations, blockList = blocks) {
+    const location = locationList.find((item) => item.id === next);
+    const token = focusToken.current + 1;
+    focusToken.current = token;
+    if (!mapIsUnset(location, blockList, next)) {
+      setAddressNote("");
+      applyFocus(focusFor(location, blockList, locationList, next), next);
+      return;
+    }
+    setPlace(next);
+    setFarmPicked(true);
+    setAddressNote(`Opening ${location.name} from its address.`);
+    void openFromAddress(location, token);
+  }
+
+  async function openFromAddress(location: FarmLocation, token: number) {
+    try {
+      const response = await apiRequest("GET", `/api/farming/locations/${location.id}/address-point`);
+      const point = await response.json() as { lat: number; lng: number };
+      if (focusToken.current !== token) return;
+      applyFocus({ lat: point.lat, lng: point.lng, zoom: 16 }, location.id);
+      setFromAddress(true);
+      setAddressNote("Shown from the address. The map center is not saved.");
+    } catch (error) {
+      if (focusToken.current !== token) return;
+      applyFocus(boltonFocus(), location.id);
+      setAddressNote(message(error as Error) || "This address could not be placed, so the map opens near Bolton.");
+    }
   }
 
   function choosePlace(next: string) {
@@ -916,6 +982,7 @@ export default function FarmBlocks() {
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="grid gap-3">
+            {view === "map" && addressNote && <p className="text-sm">{addressNote}</p>}
             {view === "map" && openedAt.current && (
               <>
                 {(canWrite("blocks") || drawnCount > 0) && (
@@ -947,7 +1014,7 @@ export default function FarmBlocks() {
                   locations={mapLocations}
                   selectedLocationId={farmPicked && selectedLocation ? selectedLocation.id : null}
                   onSelectLocation={(id) => selectFarm(id)}
-                  hiddenLocationId={outlineJob === "location" ? place : null}
+                  hiddenLocationId={outlineJob === "location" || fromAddress ? place : null}
                   preview={preview}
                   focus={focus}
                   outlineAcres={outlineJob ? FARM_OUTLINE_ACRES : 100}
@@ -1162,7 +1229,7 @@ export default function FarmBlocks() {
                     ? `${selectedLocation.name} is selected. ${locationBlocks.length} ${locationBlocks.length === 1 ? "block" : "blocks"}. Click a block to open it.`
                     : place === "none"
                       ? "These blocks need a location. Click a block to open it."
-                      : "Click a farm outline or a block. A location with no saved center opens near Bolton."
+                      : addressNote || "Click a farm outline or a block. A location with no saved map opens from its address."
                   : "Choose a block, or start a new one. The list can enter everything except the drawing."}
               </p>
             )}

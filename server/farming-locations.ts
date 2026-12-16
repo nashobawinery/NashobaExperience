@@ -144,6 +144,55 @@ function present(body: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(body, key);
 }
 
+export function locationAddressLine(location: {
+  address: string | null;
+  town: string | null;
+  state: string | null;
+  zip: string | null;
+}): string {
+  return [location.address, location.town, location.state, location.zip]
+    .map((part) => part?.trim() ?? "")
+    .filter((part) => part.length > 0)
+    .join(", ");
+}
+
+export function censusPoint(body: unknown): { lat: number; lng: number } | null {
+  if (!body || typeof body !== "object" || !("result" in body)) return null;
+  const matches = (body as { result?: { addressMatches?: unknown } }).result?.addressMatches;
+  const first = Array.isArray(matches) ? matches[0] : null;
+  if (!first || typeof first !== "object" || !("coordinates" in first)) return null;
+  const coordinates = (first as { coordinates?: { x?: unknown; y?: unknown } }).coordinates;
+  const lng = Number(coordinates?.x);
+  const lat = Number(coordinates?.y);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
+export async function addressPointForLocation(id: string): Promise<{ ok: true; lat: number; lng: number } | { ok: false; status: number; message: string }> {
+  const [location] = await db.select({
+    address: farmLocations.address,
+    town: farmLocations.town,
+    state: farmLocations.state,
+    zip: farmLocations.zip,
+  }).from(farmLocations).where(eq(farmLocations.id, id));
+  if (!location) return { ok: false, status: 404, message: "That location was not found." };
+  const line = locationAddressLine(location);
+  if (!line) return { ok: false, status: 400, message: "This location has no address to open." };
+  try {
+    const url = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(line)}&benchmark=Public_AR_Current&format=json`;
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return { ok: false, status: 502, message: "This address could not be placed." };
+    const point = censusPoint(await response.json());
+    if (!point) return { ok: false, status: 404, message: "This address could not be placed." };
+    return { ok: true, lat: point.lat, lng: point.lng };
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "Error";
+    console.error(`[Farming] address lookup failed: ${name}`);
+    return { ok: false, status: 502, message: "This address could not be placed." };
+  }
+}
+
 async function practiceCount(tx: FarmDb): Promise<number> {
   const [row] = await tx.select({ count: sql<number>`count(*)::int` }).from(farmSprays).where(eq(farmSprays.isPractice, true));
   return row?.count ?? 0;

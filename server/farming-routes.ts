@@ -5,6 +5,7 @@ import { db } from "./db";
 import { farmLocations, farmSettings } from "@shared/schema";
 import { createBlock, listBlocks, restoreBlock, retireBlock, updateBlock } from "./farming-blocks";
 import {
+  addressPointForLocation,
   createLocation,
   listLocations,
   makeBaseLocation,
@@ -17,7 +18,8 @@ import {
 import { importFailure, importOutlines, previewOutlines } from "./farming-import";
 import { catalogMeta, readCatalogSearch, searchCatalog, startCatalogImport } from "./farming-catalog";
 import {
-  chooseFindingBlock,
+  addFinding,
+  saveFinding,
   confirmGeneralList,
   confirmReport,
   createOrchardReport,
@@ -231,6 +233,18 @@ router.get("/locations", async (req, res) => {
   } catch (error) {
     console.error("[Farming] location list failed:", error);
     res.status(500).json({ message: "Could not load locations." });
+  }
+});
+
+router.get("/locations/:id/address-point", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "blocks"))) return;
+    const point = await addressPointForLocation(req.params.id);
+    if (!point.ok) return res.status(point.status).json({ message: point.message });
+    res.json(point);
+  } catch (error) {
+    console.error("[Farming] address lookup failed");
+    res.status(500).json({ message: "This address could not be placed." });
   }
 });
 
@@ -508,6 +522,16 @@ router.post("/scouting/reports/:id/read", async (req, res) => {
   }
 });
 
+router.post("/scouting/reports/:id/findings/add", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await addFinding(req.params.id, req.body ?? {}), true);
+  } catch (error) {
+    console.error("[Farming] scouting finding add failed");
+    res.status(500).json({ message: "Could not add the finding." });
+  }
+});
+
 router.post("/scouting/reports/:id/findings", async (req, res) => {
   try {
     if (!(await allow(req, res, "write", "scouting"))) return;
@@ -561,7 +585,7 @@ router.post("/scouting/findings/:id/dismiss", async (req, res) => {
 router.put("/scouting/findings/:id", async (req, res) => {
   try {
     if (!(await allow(req, res, "write", "scouting"))) return;
-    scoutResult(res, await chooseFindingBlock(req.params.id, req.body ?? {}));
+    scoutResult(res, await saveFinding(req.params.id, req.body ?? {}));
   } catch (error) {
     console.error("[Farming] scouting block match failed");
     res.status(500).json({ message: "Could not match the block." });

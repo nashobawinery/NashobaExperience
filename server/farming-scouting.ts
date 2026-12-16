@@ -1,6 +1,6 @@
 import { readFileSync } from "fs";
 import { join } from "path";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { BLOCK_CROPS } from "@shared/farm-block-geometry";
 import {
   farmBlocks,
@@ -80,6 +80,59 @@ export function quoteIsInText(quote: string, text: string): boolean {
   return snippet.length > 0 && text.includes(snippet);
 }
 
+export function aiFinishWasCutOff(finishReason: string | null | undefined): boolean {
+  return finishReason !== "stop";
+}
+
+export function uncertainMarks(text: string): number {
+  return (text.match(/\[unreadable\]/gi) ?? []).length + (text.match(/\[unsure:[^\]]*\]/gi) ?? []).length;
+}
+
+type KeptFinding = {
+  id: string;
+  status: string;
+  blockId: string | null;
+  blockAsWritten: string | null;
+  crop: string | null;
+  problemKey: string | null;
+  problemText: string | null;
+  amountSeen: string | null;
+  growthStage: string | null;
+  advice: string | null;
+  quote: string;
+  aiVersion: unknown;
+};
+
+function sameProblem(
+  left: { problemKey: string | null; problemText: string | null },
+  right: { problemKey: string | null; problemText: string | null },
+): boolean {
+  if (left.problemKey && right.problemKey) return left.problemKey === right.problemKey;
+  return (left.problemText ?? "").trim().toLowerCase() === (right.problemText ?? "").trim().toLowerCase();
+}
+
+function versionField(version: Record<string, unknown>, field: string): string | null {
+  const value = version[field];
+  return typeof value === "string" && value.trim() ? value : value === null ? null : null;
+}
+
+export function untouchedAiDraft(finding: KeptFinding): boolean {
+  if (finding.status !== "draft" || !finding.aiVersion || typeof finding.aiVersion !== "object" || Array.isArray(finding.aiVersion)) return false;
+  const version = finding.aiVersion as Record<string, unknown>;
+  const fields = ["blockId", "blockAsWritten", "crop", "problemKey", "problemText", "amountSeen", "growthStage", "advice", "quote"] as const;
+  return fields.every((field) => (finding[field] ?? null) === versionField(version, field));
+}
+
+export function mergeDraftFindings(existing: KeptFinding[], incoming: DraftFinding[]): { removeIds: string[]; add: DraftFinding[] } {
+  const kept = existing.filter((finding) => !untouchedAiDraft(finding));
+  const add = incoming.filter((draft) => !kept.some((finding) => finding.quote.trim() === draft.quote.trim() && sameProblem(finding, draft)));
+  return { removeIds: existing.filter((finding) => untouchedAiDraft(finding)).map((finding) => finding.id), add };
+}
+
+export function findingsToRedraft<T extends { id: string; status: string; quote: string }>(findings: T[], text: string): string[] {
+  return findings.filter((finding) => finding.status === "confirmed" && !quoteIsInText(finding.quote, text)).map((finding) => finding.id);
+}
+
 export function matchWrittenBlock(
   written: string,
   blocks: { id: string; code: string; name: string }[],
@@ -105,7 +158,7 @@ function textValue(value: unknown, label: string, max: number, required: boolean
   return { ok: true, value: trimmed };
 }
 
-function calendarDate(value: unknown, label: string): { ok: true; value: string } | Failure {
+export function calendarDate(value: unknown, label: string): { ok: true; value: string } | Failure {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return fail(400, `${label} must be a date.`);
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
@@ -319,13 +372,14 @@ async function writeAudit(
   action: string,
   entityId: string,
   changes: Record<string, unknown>,
+  entityType = "farm_scout_reports",
 ) {
   const [moduleRow] = await tx.select({ id: platformModules.id }).from(platformModules).where(eq(platformModules.moduleKey, "farming"));
   await tx.insert(platformAuditLog).values({
     userId: await knownUser(tx, actor.userId),
     moduleId: moduleRow?.id ?? null,
     action,
-    entityType: "farm_scout_reports",
+    entityType,
     entityId,
     changes,
     ipAddress: actor.ipAddress,
@@ -478,8 +532,22 @@ export async function listReports(query: Record<string, unknown>) {
     return haystack.includes(needle);
   });
   const years = Array.from(new Set(reportRows.map((report) => yearOf(report.reportDate)))).sort((a, b) => b - a);
-  const needsReview = reportRows.filter((report) => report.status === "draft").length
-    + findings.filter((finding) => finding.status === "draft" && reportRows.some((report) => report.id === finding.reportId && report.status !== "replaced")).length;
+  const reviewReports = await db.select({ kind: farmScoutReports.kind, status: farmScoutReports.status }).from(farmScoutReports);
+  const reviewFindings = await db.select({
+    status: farmScoutFindings.status,
+    kind: farmScoutReports.kind,
+    reportStatus: farmScoutReports.status,
+  }).from(farmScoutFindings).innerJoin(farmScoutReports, eq(farmScoutFindings.reportId, farmScoutReports.id));
+  const needsReview = {
+    farm: {
+      reports: reviewReports.filter((row) => row.kind === "farm" && row.status === "draft").length,
+      findings: reviewFindings.filter((row) => row.kind === "farm" && row.status === "draft" && row.reportStatus !== "replaced").length,
+    },
+    general: {
+      reports: reviewReports.filter((row) => row.kind === "general" && row.status === "draft").length,
+      findings: reviewFindings.filter((row) => row.kind === "general" && row.status === "draft" && row.reportStatus !== "replaced").length,
+    },
+  };
   return {
     ok: true as const,
     needsReview,
@@ -564,6 +632,7 @@ export async function getReport(id: string) {
       quote: finding.quote,
       status: finding.status,
       updatedAt: iso(finding.updatedAt),
+      quoteMissing: finding.status === "draft" && Boolean(report.bodyText) && !quoteIsInText(finding.quote, report.bodyText ?? ""),
     })),
     blocks,
   };
@@ -581,11 +650,97 @@ export async function readScoutDocument(id: string) {
   return { ok: true as const, mimeType: document.mimeType, filename: document.filename, content: document.content };
 }
 
-async function lockReport(id: string, updatedAt: unknown) {
-  const [report] = await db.select().from(farmScoutReports).where(eq(farmScoutReports.id, id));
+type ScoutTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function lockReportRow(tx: ScoutTx, id: string, updatedAt: unknown) {
+  const [report] = await tx.select().from(farmScoutReports).where(eq(farmScoutReports.id, id)).for("update");
   if (!report) return fail(404, "That report was not found.");
   if (!sameTime(report.updatedAt, updatedAt)) return fail(409, CONFLICT);
   return { ok: true as const, report };
+}
+
+async function activeBlocks(tx: ScoutTx, locationId: string | null) {
+  if (!locationId) return [];
+  return tx.select({ id: farmBlocks.id, code: farmBlocks.code, name: farmBlocks.name }).from(farmBlocks)
+    .where(and(eq(farmBlocks.locationId, locationId), eq(farmBlocks.active, true)));
+}
+
+async function demoteMissingQuotes(tx: ScoutTx, reportId: string, text: string) {
+  const findings = await tx.select().from(farmScoutFindings).where(and(eq(farmScoutFindings.reportId, reportId), eq(farmScoutFindings.status, "confirmed")));
+  const ids = findingsToRedraft(findings, text);
+  for (const findingId of ids) {
+    await tx.update(farmScoutFindings).set({
+      status: "draft",
+      confirmedBy: null,
+      confirmedAt: null,
+      updatedAt: new Date(),
+    }).where(eq(farmScoutFindings.id, findingId));
+  }
+}
+
+export function nextBlockMatch(
+  finding: { status: string; blockId: string | null; blockAsWritten: string | null },
+  locationId: string | null,
+  blocks: { id: string; code: string; name: string }[],
+): { blockId: string | null; demote: boolean } | null {
+  const blockId = locationId && finding.blockAsWritten ? matchWrittenBlock(finding.blockAsWritten, blocks) : null;
+  if (blockId === (finding.blockId ?? null)) return null;
+  return { blockId, demote: finding.status === "confirmed" };
+}
+
+async function rematchBlocks(tx: ScoutTx, reportId: string, locationId: string | null) {
+  const blocks = await activeBlocks(tx, locationId);
+  const findings = await tx.select().from(farmScoutFindings).where(eq(farmScoutFindings.reportId, reportId));
+  for (const finding of findings) {
+    const next = nextBlockMatch(finding, locationId, blocks);
+    if (!next) continue;
+    await tx.update(farmScoutFindings).set({
+      blockId: next.blockId,
+      status: next.demote ? "draft" : finding.status,
+      confirmedBy: next.demote ? null : finding.confirmedBy,
+      confirmedAt: next.demote ? null : finding.confirmedAt,
+      updatedAt: new Date(),
+    }).where(eq(farmScoutFindings.id, finding.id));
+  }
+}
+
+async function draftReportFields(tx: ScoutTx, report: typeof farmScoutReports.$inferSelect, body: Record<string, unknown>) {
+  const title = textValue(body.title === undefined ? report.title : body.title, "Title", 300, false);
+  if (!title.ok) return title;
+  let reportDate = report.reportDate;
+  if (body.reportDate !== undefined) {
+    const checked = calendarDate(body.reportDate, "Scouting date");
+    if (!checked.ok) return checked;
+    reportDate = checked.value;
+  }
+  let nextScoutId = report.scoutId ?? "";
+  if (body.scoutId !== undefined) {
+    const checked = textValue(body.scoutId, "Scout", 80, true);
+    if (!checked.ok || !checked.value) return checked.ok ? fail(400, "Scout is required.") : checked;
+    nextScoutId = checked.value;
+  }
+  if (!nextScoutId) return fail(400, "Scout is required.");
+  if (nextScoutId !== report.scoutId) {
+    const [scout] = await tx.select({ id: farmScouts.id }).from(farmScouts).where(and(eq(farmScouts.id, nextScoutId), eq(farmScouts.active, true)));
+    if (!scout) return fail(400, "Choose an active scout.");
+  }
+  let locationId = report.locationId;
+  if (body.locationId !== undefined) {
+    if (report.kind !== "farm") return fail(400, "A season email does not have a location.");
+    const checked = textValue(body.locationId, "Location", 80, true);
+    if (!checked.ok || !checked.value) return checked.ok ? fail(400, "Location is required.") : checked;
+    const [location] = await tx.select({ id: farmLocations.id }).from(farmLocations).where(and(eq(farmLocations.id, checked.value), eq(farmLocations.active, true)));
+    if (!location) return fail(400, "Choose an active location.");
+    locationId = location.id;
+  }
+  return {
+    ok: true as const,
+    title: title.value || report.title,
+    reportDate,
+    scoutId: nextScoutId,
+    locationId,
+    locationChanged: locationId !== report.locationId,
+  };
 }
 
 export async function createOrchardReport(
@@ -651,43 +806,51 @@ export async function createOrchardReport(
 }
 
 export async function saveReportText(id: string, body: Record<string, unknown>): Promise<Success<{ updatedAt: string | null }> | Failure> {
-  const locked = await lockReport(id, body.updatedAt);
-  if (!locked.ok) return locked;
-  if (locked.report.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
   const text = textValue(body.bodyText, "Report", 100000, false);
   if (!text.ok) return text;
-  const title = textValue(body.title, "Title", 300, false);
-  if (!title.ok) return title;
-  const [saved] = await db.update(farmScoutReports).set({
-    bodyText: text.value,
-    title: title.value || locked.report.title,
-    updatedAt: new Date(),
-  }).where(eq(farmScoutReports.id, id)).returning({ updatedAt: farmScoutReports.updatedAt });
-  return { ok: true, updatedAt: iso(saved.updatedAt) };
+  return db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, id, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
+    const fields = await draftReportFields(tx, locked.report, body);
+    if (!fields.ok) return fields;
+    const now = new Date();
+    await tx.update(farmScoutReports).set({
+      bodyText: text.value,
+      title: fields.title,
+      scoutId: fields.scoutId,
+      reportDate: fields.reportDate,
+      locationId: fields.locationId,
+      updatedAt: now,
+    }).where(eq(farmScoutReports.id, id));
+    await demoteMissingQuotes(tx, id, text.value ?? "");
+    if (fields.locationChanged) await rematchBlocks(tx, id, fields.locationId);
+    return { ok: true as const, updatedAt: iso(now) };
+  });
 }
 
 export async function reorderPages(id: string, body: Record<string, unknown>): Promise<Success<{ updatedAt: string | null }> | Failure> {
-  const locked = await lockReport(id, body.updatedAt);
-  if (!locked.ok) return locked;
-  if (locked.report.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
   if (!Array.isArray(body.pageIds) || body.pageIds.some((pageId) => typeof pageId !== "string")) return fail(400, "The page order is not valid.");
   const pageIds = body.pageIds as string[];
-  const pages = await db.select({ id: farmScoutReportPages.id }).from(farmScoutReportPages).where(eq(farmScoutReportPages.reportId, id));
-  const known = new Set(pages.map((page) => page.id));
-  if (pageIds.length !== pages.length || new Set(pageIds).size !== pageIds.length || pageIds.some((pageId) => !known.has(pageId))) {
-    return fail(400, "The page order does not match this report.");
-  }
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, id, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
+    const pages = await tx.select({ id: farmScoutReportPages.id }).from(farmScoutReportPages).where(eq(farmScoutReportPages.reportId, id));
+    const known = new Set(pages.map((page) => page.id));
+    if (pageIds.length !== pages.length || new Set(pageIds).size !== pageIds.length || pageIds.some((pageId) => !known.has(pageId))) {
+      return fail(400, "The page order does not match this report.");
+    }
     for (let index = 0; index < pageIds.length; index += 1) {
       await tx.update(farmScoutReportPages).set({ pageNumber: 1000 + index + 1 }).where(eq(farmScoutReportPages.id, pageIds[index]));
     }
     for (let index = 0; index < pageIds.length; index += 1) {
       await tx.update(farmScoutReportPages).set({ pageNumber: index + 1 }).where(eq(farmScoutReportPages.id, pageIds[index]));
     }
-    await tx.update(farmScoutReports).set({ updatedAt: new Date() }).where(eq(farmScoutReports.id, id));
+    const now = new Date();
+    await tx.update(farmScoutReports).set({ updatedAt: now }).where(eq(farmScoutReports.id, id));
+    return { ok: true as const, updatedAt: iso(now) };
   });
-  const [saved] = await db.select({ updatedAt: farmScoutReports.updatedAt }).from(farmScoutReports).where(eq(farmScoutReports.id, id));
-  return { ok: true, updatedAt: iso(saved.updatedAt) };
 }
 
 async function askModel(parts: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } } | { type: "file"; file: { filename: string; file_data: string } }>, system: string): Promise<Success<{ text: string }> | Failure> {
@@ -705,10 +868,16 @@ async function askModel(parts: Array<{ type: "text"; text: string } | { type: "i
         { role: "user", content: parts },
       ],
     });
+    if (aiFinishWasCutOff(completion.choices[0]?.finish_reason)) {
+      return fail(502, "The reading was cut off. Nothing was saved.");
+    }
     const text = completion.choices[0]?.message?.content?.trim() ?? "";
     if (!text) return fail(502, "The reading came back empty. Nothing was saved.");
     return { ok: true, text };
-  } catch {
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "Error";
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+    console.error(`[Farming] scouting AI failed: ${code ? `${name} ${code}` : name}`);
     return fail(502, "The reading could not be finished. Nothing was saved.");
   }
 }
@@ -728,9 +897,10 @@ crop must be one of ${BLOCK_CROPS.join(", ")} or empty.
 problem should be the pest or disease name written in the report.`;
 
 export async function readHandwriting(id: string, body: Record<string, unknown>): Promise<Success<{ aiText: string; bodyText: string | null; updatedAt: string | null }> | Failure> {
-  const locked = await lockReport(id, body.updatedAt);
-  if (!locked.ok) return locked;
-  if (locked.report.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
+  const [current] = await db.select().from(farmScoutReports).where(eq(farmScoutReports.id, id));
+  if (!current) return fail(404, "That report was not found.");
+  if (!sameTime(current.updatedAt, body.updatedAt)) return fail(409, CONFLICT);
+  if (current.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
   const pages = await db.select({
     mimeType: farmDocuments.mimeType,
     content: farmDocuments.content,
@@ -753,32 +923,56 @@ export async function readHandwriting(id: string, body: Record<string, unknown>)
   }
   const reading = await askModel(parts, READ_RULES);
   if (!reading.ok) return reading;
-  const bodyText = locked.report.bodyText ?? reading.text;
-  const [saved] = await db.update(farmScoutReports).set({
-    aiText: reading.text,
-    bodyText,
-    updatedAt: new Date(),
-  }).where(eq(farmScoutReports.id, id)).returning({ updatedAt: farmScoutReports.updatedAt });
-  return { ok: true, aiText: reading.text, bodyText, updatedAt: iso(saved.updatedAt) };
+  return db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, id, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status !== "draft") return fail(409, CONFLICT);
+    const bodyText = locked.report.bodyText?.trim() ? locked.report.bodyText : reading.text;
+    const now = new Date();
+    await tx.update(farmScoutReports).set({
+      aiText: reading.text,
+      bodyText,
+      updatedAt: now,
+    }).where(eq(farmScoutReports.id, id));
+    if (bodyText !== locked.report.bodyText) await demoteMissingQuotes(tx, id, bodyText ?? "");
+    return { ok: true as const, aiText: reading.text, bodyText, updatedAt: iso(now) };
+  });
 }
 
-export async function draftFindings(id: string, body: Record<string, unknown>): Promise<Success<{ count: number }> | Failure> {
-  const locked = await lockReport(id, body.updatedAt);
-  if (!locked.ok) return locked;
-  if (locked.report.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
-  if (!locked.report.bodyText) return fail(400, "Correct the reading before drafting findings.");
-  const reading = await askModel(
-    [{ type: "text", text: locked.report.bodyText }],
-    FINDING_RULES,
-  );
+export async function draftFindings(id: string, body: Record<string, unknown>): Promise<Success<{ count: number; updatedAt: string | null }> | Failure> {
+  const text = textValue(body.bodyText, "Report", 100000, true);
+  if (!text.ok || !text.value) return text.ok ? fail(400, "Correct the reading before drafting findings.") : text;
+  const [current] = await db.select().from(farmScoutReports).where(eq(farmScoutReports.id, id));
+  if (!current) return fail(404, "That report was not found.");
+  if (!sameTime(current.updatedAt, body.updatedAt)) return fail(409, CONFLICT);
+  if (current.status !== "draft") return fail(400, "A confirmed report is corrected by making a new version.");
+  const reading = await askModel([{ type: "text", text: text.value }], FINDING_RULES);
   if (!reading.ok) return reading;
-  const blocks = locked.report.locationId
-    ? await db.select({ id: farmBlocks.id, code: farmBlocks.code, name: farmBlocks.name }).from(farmBlocks).where(eq(farmBlocks.locationId, locked.report.locationId))
-    : [];
-  const drafts = readFindingDraft(reading.text, locked.report.bodyText, locked.report.kind === "farm" ? blocks : []);
-  await db.transaction(async (tx) => {
-    await tx.delete(farmScoutFindings).where(and(eq(farmScoutFindings.reportId, id), eq(farmScoutFindings.status, "draft")));
-    for (const draft of drafts) {
+  return db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, id, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status !== "draft") return fail(409, CONFLICT);
+    const fields = await draftReportFields(tx, locked.report, body);
+    if (!fields.ok) return fields;
+    const now = new Date();
+    await tx.update(farmScoutReports).set({
+      bodyText: text.value,
+      title: fields.title,
+      scoutId: fields.scoutId,
+      reportDate: fields.reportDate,
+      locationId: fields.locationId,
+      updatedAt: now,
+    }).where(eq(farmScoutReports.id, id));
+    await demoteMissingQuotes(tx, id, text.value ?? "");
+    if (fields.locationChanged) await rematchBlocks(tx, id, fields.locationId);
+    const blocks = locked.report.kind === "farm" ? await activeBlocks(tx, fields.locationId) : [];
+    const drafts = readFindingDraft(reading.text, text.value ?? "", blocks);
+    const existing = await tx.select().from(farmScoutFindings).where(eq(farmScoutFindings.reportId, id));
+    const merged = mergeDraftFindings(existing, drafts);
+    if (merged.removeIds.length) {
+      await tx.delete(farmScoutFindings).where(inArray(farmScoutFindings.id, merged.removeIds));
+    }
+    for (const draft of merged.add) {
       await tx.insert(farmScoutFindings).values({
         reportId: id,
         blockId: draft.blockId,
@@ -790,80 +984,175 @@ export async function draftFindings(id: string, body: Record<string, unknown>): 
         growthStage: draft.growthStage,
         advice: draft.advice,
         quote: draft.quote,
-        aiVersion: { quote: draft.quote },
+        aiVersion: draft,
         status: "draft",
       });
     }
-    await tx.update(farmScoutReports).set({ updatedAt: new Date() }).where(eq(farmScoutReports.id, id));
+    return { ok: true as const, count: merged.add.length, updatedAt: iso(now) };
   });
-  return { ok: true, count: drafts.length };
+}
+
+function findingFields(body: Record<string, unknown>, text: string, blocks: { id: string; code: string; name: string }[], farm: boolean) {
+  const quote = textValue(body.quote, "Quote", 2000, true);
+  if (!quote.ok || !quote.value) return quote.ok ? fail(400, "Quote is required.") : quote;
+  if (!quoteIsInText(quote.value, text)) return fail(400, "That quote is not in the report text.");
+  const cropRaw = typeof body.crop === "string" ? body.crop.trim().toLowerCase() : "";
+  if (cropRaw && !BLOCK_CROPS.includes(cropRaw as (typeof BLOCK_CROPS)[number])) return fail(400, "That crop is not one of ours.");
+  const problemKey = typeof body.problemKey === "string" && body.problemKey.trim() ? body.problemKey.trim() : null;
+  const problemText = textValue(body.problemText, "Problem", 200, false);
+  if (!problemText.ok) return problemText;
+  if (problemKey && !problems().some((problem) => problem.key === problemKey)) return fail(400, "That problem is not in the list.");
+  if (!problemKey && !problemText.value) return fail(400, "A problem is required.");
+  const amountSeen = textValue(body.amountSeen, "Amount seen", 200, false);
+  if (!amountSeen.ok) return amountSeen;
+  const growthStage = textValue(body.growthStage, "Growth stage", 120, false);
+  if (!growthStage.ok) return growthStage;
+  const advice = textValue(body.advice, "Advice", 5000, false);
+  if (!advice.ok) return advice;
+  const blockAsWritten = textValue(body.blockAsWritten, "Block as written", 200, false);
+  if (!blockAsWritten.ok) return blockAsWritten;
+  const blockId = body.blockId === null || body.blockId === "" || body.blockId === undefined ? null : body.blockId;
+  if (blockId !== null && typeof blockId !== "string") return fail(400, "Choose a block.");
+  if (blockId && !farm) return fail(400, "Only an orchard report can be matched to a block.");
+  if (blockId && !blocks.some((block) => block.id === blockId)) return fail(400, "That block is not an active block at this location.");
+  return {
+    ok: true as const,
+    quote: quote.value,
+    crop: cropRaw || null,
+    problemKey,
+    problemText: problemKey ? problems().find((problem) => problem.key === problemKey)?.problem ?? problemText.value : problemText.value,
+    amountSeen: amountSeen.value,
+    growthStage: growthStage.value,
+    advice: advice.value,
+    blockAsWritten: blockAsWritten.value,
+    blockId: blockId && farm ? blockId : null,
+  };
 }
 
 export async function confirmReport(id: string, body: Record<string, unknown>, actor: Actor): Promise<Success<{ updatedAt: string | null }> | Failure> {
-  const locked = await lockReport(id, body.updatedAt);
-  if (!locked.ok) return locked;
-  if (locked.report.status === "replaced") return fail(400, "This report was already replaced.");
-  if (locked.report.status === "confirmed") return { ok: true, updatedAt: iso(locked.report.updatedAt) };
-  if (!locked.report.bodyText) return fail(400, "The report text is required before it can be confirmed.");
-  if (locked.report.kind === "farm" && !locked.report.locationId) return fail(400, "An orchard report needs a location.");
-  const saved = await db.transaction(async (tx) => {
-    const [row] = await tx.update(farmScoutReports).set({
+  const text = textValue(body.bodyText, "Report", 100000, true);
+  if (!text.ok || !text.value) return text.ok ? fail(400, "The report text is required before it can be confirmed.") : text;
+  const bodyText = text.value;
+  return db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, id, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status === "replaced") return fail(400, "This report was already replaced.");
+    if (locked.report.status === "confirmed") return fail(400, "A confirmed report is corrected by making a new version.");
+    const fields = await draftReportFields(tx, locked.report, body);
+    if (!fields.ok) return fields;
+    if (locked.report.kind === "farm" && !fields.locationId) return fail(400, "An orchard report needs a location.");
+    const now = new Date();
+    await tx.update(farmScoutReports).set({
+      bodyText,
+      title: fields.title,
+      scoutId: fields.scoutId,
+      reportDate: fields.reportDate,
+      locationId: fields.locationId,
       status: "confirmed",
       confirmedBy: await knownUser(tx, actor.userId),
-      confirmedAt: new Date(),
-      updatedAt: new Date(),
-    }).where(eq(farmScoutReports.id, id)).returning({ updatedAt: farmScoutReports.updatedAt });
-    await writeAudit(tx, actor, "confirm", id, { kind: locked.report.kind, title: locked.report.title });
-    return row.updatedAt;
+      confirmedAt: now,
+      updatedAt: now,
+    }).where(eq(farmScoutReports.id, id));
+    await demoteMissingQuotes(tx, id, bodyText);
+    if (fields.locationChanged) await rematchBlocks(tx, id, fields.locationId);
+    await writeAudit(tx, actor, "confirm", id, { kind: locked.report.kind, title: fields.title });
+    return { ok: true as const, updatedAt: iso(now) };
   });
-  return { ok: true, updatedAt: iso(saved) };
 }
 
 export async function setFindingStatus(id: string, body: Record<string, unknown>, actor: Actor, status: "confirmed" | "dismissed"): Promise<Success<{ updatedAt: string | null }> | Failure> {
-  const [finding] = await db.select().from(farmScoutFindings).where(eq(farmScoutFindings.id, id));
-  if (!finding) return fail(404, "That finding was not found.");
-  if (!sameTime(finding.updatedAt, body.updatedAt)) return fail(409, CONFLICT);
-  const [report] = await db.select().from(farmScoutReports).where(eq(farmScoutReports.id, finding.reportId));
-  if (!report || report.status === "replaced") return fail(400, "This report can no longer be changed.");
-  if (status === "confirmed") {
-    if (!report.bodyText || !quoteIsInText(finding.quote, report.bodyText)) return fail(400, "That quote is not in the report text.");
-  }
-  const [saved] = await db.update(farmScoutFindings).set({
-    status,
-    confirmedBy: status === "confirmed" ? actor.userId : null,
-    confirmedAt: status === "confirmed" ? new Date() : null,
-    updatedAt: new Date(),
-  }).where(eq(farmScoutFindings.id, id)).returning({ updatedAt: farmScoutFindings.updatedAt });
-  return { ok: true, updatedAt: iso(saved.updatedAt) };
+  return db.transaction(async (tx) => {
+    const [finding] = await tx.select().from(farmScoutFindings).where(eq(farmScoutFindings.id, id));
+    if (!finding) return fail(404, "That finding was not found.");
+    const locked = await lockReportRow(tx, finding.reportId, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status === "replaced") return fail(400, "This report can no longer be changed.");
+    if (status === "confirmed" && (!locked.report.bodyText || !quoteIsInText(finding.quote, locked.report.bodyText))) {
+      return fail(400, "That quote is not in the report text.");
+    }
+    const now = new Date();
+    const userId = await knownUser(tx, actor.userId);
+    await tx.update(farmScoutFindings).set({
+      status,
+      confirmedBy: status === "confirmed" ? userId : null,
+      confirmedAt: status === "confirmed" ? now : null,
+      updatedAt: now,
+    }).where(eq(farmScoutFindings.id, id));
+    await tx.update(farmScoutReports).set({ updatedAt: now }).where(eq(farmScoutReports.id, locked.report.id));
+    await writeAudit(tx, actor, status === "confirmed" ? "confirm" : "dismiss", finding.id, {
+      reportId: locked.report.id,
+      problemKey: finding.problemKey,
+      problemText: finding.problemText,
+    }, "farm_scout_findings");
+    return { ok: true as const, updatedAt: iso(now) };
+  });
 }
 
-export async function chooseFindingBlock(id: string, body: Record<string, unknown>): Promise<Success<{ updatedAt: string | null }> | Failure> {
-  const [finding] = await db.select().from(farmScoutFindings).where(eq(farmScoutFindings.id, id));
-  if (!finding) return fail(404, "That finding was not found.");
-  if (finding.status !== "draft") return fail(400, "Only a draft finding can be matched to a block.");
-  if (!sameTime(finding.updatedAt, body.updatedAt)) return fail(409, CONFLICT);
-  const [report] = await db.select().from(farmScoutReports).where(eq(farmScoutReports.id, finding.reportId));
-  if (!report || report.kind !== "farm" || report.status === "replaced") return fail(400, "Only an orchard report can be matched to a block.");
-  const blockId = body.blockId === null || body.blockId === "" ? null : body.blockId;
-  if (blockId !== null && typeof blockId !== "string") return fail(400, "Choose a block.");
-  if (blockId) {
-    const [block] = await db.select({ id: farmBlocks.id }).from(farmBlocks).where(and(eq(farmBlocks.id, blockId), eq(farmBlocks.locationId, report.locationId ?? "")));
-    if (!block) return fail(400, "That block is not at this location.");
-  }
-  const [saved] = await db.update(farmScoutFindings).set({
-    blockId,
-    updatedAt: new Date(),
-  }).where(eq(farmScoutFindings.id, id)).returning({ updatedAt: farmScoutFindings.updatedAt });
-  return { ok: true, updatedAt: iso(saved.updatedAt) };
+export async function saveFinding(id: string, body: Record<string, unknown>): Promise<Success<{ updatedAt: string | null }> | Failure> {
+  return db.transaction(async (tx) => {
+    const [finding] = await tx.select().from(farmScoutFindings).where(eq(farmScoutFindings.id, id));
+    if (!finding) return fail(404, "That finding was not found.");
+    const locked = await lockReportRow(tx, finding.reportId, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (finding.status !== "draft") return fail(400, "Only a draft finding can be edited.");
+    if (locked.report.status === "replaced") return fail(400, "This report can no longer be changed.");
+    const blocks = locked.report.kind === "farm" ? await activeBlocks(tx, locked.report.locationId) : [];
+    const fields = findingFields(body, locked.report.bodyText ?? "", blocks, locked.report.kind === "farm");
+    if (!fields.ok) return fields;
+    const now = new Date();
+    await tx.update(farmScoutFindings).set({
+      blockId: fields.blockId,
+      blockAsWritten: fields.blockAsWritten,
+      crop: fields.crop,
+      problemKey: fields.problemKey,
+      problemText: fields.problemText,
+      amountSeen: fields.amountSeen,
+      growthStage: fields.growthStage,
+      advice: fields.advice,
+      quote: fields.quote,
+      updatedAt: now,
+    }).where(eq(farmScoutFindings.id, id));
+    await tx.update(farmScoutReports).set({ updatedAt: now }).where(eq(farmScoutReports.id, locked.report.id));
+    return { ok: true as const, updatedAt: iso(now) };
+  });
+}
+
+export async function addFinding(reportId: string, body: Record<string, unknown>): Promise<Success<{ id: string; updatedAt: string | null }> | Failure> {
+  return db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, reportId, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status === "replaced") return fail(400, "This report can no longer be changed.");
+    const blocks = locked.report.kind === "farm" ? await activeBlocks(tx, locked.report.locationId) : [];
+    const fields = findingFields(body, locked.report.bodyText ?? "", blocks, locked.report.kind === "farm");
+    if (!fields.ok) return fields;
+    const now = new Date();
+    const [row] = await tx.insert(farmScoutFindings).values({
+      reportId,
+      blockId: fields.blockId,
+      blockAsWritten: fields.blockAsWritten,
+      crop: fields.crop,
+      problemKey: fields.problemKey,
+      problemText: fields.problemText,
+      amountSeen: fields.amountSeen,
+      growthStage: fields.growthStage,
+      advice: fields.advice,
+      quote: fields.quote,
+      status: "draft",
+    }).returning({ id: farmScoutFindings.id });
+    await tx.update(farmScoutReports).set({ updatedAt: now }).where(eq(farmScoutReports.id, reportId));
+    return { ok: true as const, id: row.id, updatedAt: iso(now) };
+  });
 }
 
 export async function replaceReport(id: string, body: Record<string, unknown>, actor: Actor): Promise<Success<{ id: string }> | Failure> {
-  const locked = await lockReport(id, body.updatedAt);
-  if (!locked.ok) return locked;
-  if (locked.report.status !== "confirmed") return fail(400, "Only a confirmed report is corrected by a new version.");
   const reason = textValue(body.reason, "Reason", 2000, true);
   if (!reason.ok || !reason.value) return reason.ok ? fail(400, "A reason is required.") : reason;
   const created = await db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, id, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.status !== "confirmed") {
+      return fail(locked.report.status === "replaced" ? 409 : 400, locked.report.status === "replaced" ? CONFLICT : "Only a confirmed report is corrected by a new version.");
+    }
     const now = new Date();
     await tx.update(farmScoutReports).set({ status: "replaced", updatedAt: now }).where(eq(farmScoutReports.id, id));
     const [copy] = await tx.insert(farmScoutReports).values({
@@ -909,9 +1198,9 @@ export async function replaceReport(id: string, body: Record<string, unknown>, a
       });
     }
     await writeAudit(tx, actor, "replace", copy.id, { replacesId: id, reason: reason.value });
-    return copy.id;
+    return { ok: true as const, id: copy.id };
   });
-  return { ok: true, id: created };
+  return created;
 }
 
 async function ensureImportScout(tx: Pick<typeof db, "select" | "insert">, file: ScoutingImport) {
@@ -953,6 +1242,7 @@ export async function importScoutingEmails(bytes: Buffer, actor: Actor) {
   const parsed = readScoutingImport(bytes);
   if (!parsed.ok) return parsed;
   return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('farm-scout-import'))`);
     const scout = await ensureImportScout(tx, parsed.file);
     const ids = parsed.file.reports.map((report) => report.messageId);
     const existing = ids.length
@@ -963,6 +1253,7 @@ export async function importScoutingEmails(bytes: Buffer, actor: Actor) {
     const fresh = parsed.file.reports.filter((report) => !savedIds.has(report.messageId));
     const createdBy = await knownUser(tx, actor.userId);
     const created: string[] = [];
+    let findingCount = 0;
     for (const report of fresh) {
       const [row] = await tx.insert(farmScoutReports).values({
         scoutId: scout.id,
@@ -976,8 +1267,13 @@ export async function importScoutingEmails(bytes: Buffer, actor: Actor) {
         importNote: report.importNote,
         status: "draft",
         createdBy,
+      }).onConflictDoNothing({
+        target: farmScoutReports.messageId,
+        where: sql`${farmScoutReports.messageId} is not null`,
       }).returning({ id: farmScoutReports.id });
+      if (!row) continue;
       created.push(row.id);
+      findingCount += report.findings.length;
       for (const finding of report.findings) {
         await tx.insert(farmScoutFindings).values({
           reportId: row.id,
@@ -994,14 +1290,14 @@ export async function importScoutingEmails(bytes: Buffer, actor: Actor) {
     await writeAudit(tx, actor, "import", created[0] ?? scout.id, {
       scoutId: scout.id,
       added: created.length,
-      skipped: parsed.file.reports.length - fresh.length,
-      findings: fresh.reduce((sum, report) => sum + report.findings.length, 0),
+      skipped: parsed.file.reports.length - created.length,
+      findings: findingCount,
     });
     return {
       ok: true as const,
       added: created.length,
-      skipped: parsed.file.reports.length - fresh.length,
-      findings: fresh.reduce((sum, report) => sum + report.findings.length, 0),
+      skipped: parsed.file.reports.length - created.length,
+      findings: findingCount,
     };
   });
 }
@@ -1018,7 +1314,7 @@ export async function confirmGeneralList(body: Record<string, unknown>, actor: A
     let confirmedReports = 0;
     let confirmedFindings = 0;
     for (const item of requested) {
-      const [report] = await tx.select().from(farmScoutReports).where(eq(farmScoutReports.id, item.id));
+      const [report] = await tx.select().from(farmScoutReports).where(eq(farmScoutReports.id, item.id)).for("update");
       if (!report || report.kind !== "general" || report.status === "replaced") throw new ScoutStop(fail(400, "Only general season emails can be confirmed together."));
       if (!sameTime(report.updatedAt, item.updatedAt)) throw new ScoutStop(fail(409, CONFLICT));
       if (report.status === "confirmed") continue;
