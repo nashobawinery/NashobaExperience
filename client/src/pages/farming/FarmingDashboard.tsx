@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FarmingChangeRequest } from "@/components/EnhancementLauncher";
 import FarmBlocks from "./FarmBlocks";
 import FarmLocations from "./FarmLocations";
 
@@ -92,7 +93,7 @@ export default function FarmingDashboard() {
   return (
     <div className="min-h-screen bg-background" data-testid="farming-dashboard">
       <header className="border-b">
-        <div className="container flex h-16 items-center justify-between gap-4">
+        <div className="container flex min-h-16 flex-wrap items-center justify-between gap-3 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-700 text-white">
               <Sprout className="h-5 w-5" />
@@ -102,7 +103,10 @@ export default function FarmingDashboard() {
               <p className="text-sm text-muted-foreground">Nashoba Experience</p>
             </div>
           </div>
-          <Link href="/admin" className={cn(buttonVariants({ variant: "outline" }))}>Admin Hub</Link>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <FarmingChangeRequest />
+            <Link href="/admin" className={cn(buttonVariants({ variant: "outline" }))}>Admin Hub</Link>
+          </div>
         </div>
       </header>
 
