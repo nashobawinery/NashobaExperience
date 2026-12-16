@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
+import { Fragment, forwardRef, isValidElement, useEffect, useImperativeHandle, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import { MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -13,6 +13,7 @@ import {
   type PolygonGeometry,
 } from "@shared/farm-block-geometry";
 import type { ShapeMode } from "./BlockForm";
+import { DrawBlockCard } from "./DrawBlocks";
 
 /** Swap this URL when a newer MassGIS ortho is published. */
 export const MASSGIS_ORTHO_TILES =
@@ -126,6 +127,96 @@ function DrawSession({
     }
   }, [map, mode, blockDrawing, drawNonce]);
 
+  return null;
+}
+
+function FitOpenShape({
+  polygon,
+  open,
+  focusKey,
+}: {
+  polygon: PolygonGeometry | null;
+  open: boolean;
+  focusKey: string;
+}) {
+  const map = useMap();
+  const key = polygon ? JSON.stringify(polygon.coordinates) : "";
+  const openRef = useRef(open);
+  const focusKeyRef = useRef(focusKey);
+  const savedView = useRef<{ lat: number; lng: number; zoom: number } | null>(null);
+  const fittedView = useRef<{ lat: number; lng: number; zoom: number } | null>(null);
+  const focusWhenOpened = useRef(focusKey);
+  const userMoved = useRef(false);
+  const fitting = useRef(false);
+  openRef.current = open;
+  focusKeyRef.current = focusKey;
+
+  useEffect(() => {
+    if (!open || !polygon) return;
+    const ring = positionsForPolygon(polygon)[0];
+    if (!ring?.length) return;
+    const fit = () => {
+      if (userMoved.current) return;
+      if (!savedView.current) {
+        const center = map.getCenter();
+        savedView.current = { lat: center.lat, lng: center.lng, zoom: map.getZoom() };
+        focusWhenOpened.current = focusKeyRef.current;
+      }
+      const mapBox = map.getContainer().getBoundingClientRect();
+      const card = map.getContainer().parentElement?.querySelector("[data-draw-save-card]");
+      const cardBox = card?.getBoundingClientRect();
+      let padRight = 20;
+      let padBottom = 20;
+      if (cardBox && mapBox.width > 0 && mapBox.height > 0) {
+        const onRight = cardBox.left > mapBox.left + mapBox.width * 0.45;
+        if (onRight) padRight = Math.max(20, Math.ceil(mapBox.right - cardBox.left) + 16);
+        else padBottom = Math.max(20, Math.ceil(mapBox.bottom - cardBox.top) + 16);
+      } else if (window.matchMedia("(min-width: 768px)").matches) {
+        padRight = 364;
+      } else {
+        padBottom = Math.round(map.getSize().y / 2);
+      }
+      fitting.current = true;
+      map.fitBounds(L.latLngBounds(ring), {
+        paddingTopLeft: [20, 20],
+        paddingBottomRight: [padRight, padBottom],
+        maxZoom: 20,
+        animate: false,
+      });
+      const center = map.getCenter();
+      fittedView.current = { lat: center.lat, lng: center.lng, zoom: map.getZoom() };
+      fitting.current = false;
+    };
+    const onMove = () => {
+      const fitted = fittedView.current;
+      if (fitting.current || !fitted) return;
+      const center = map.getCenter();
+      const moved = Math.abs(map.getZoom() - fitted.zoom) > 1e-6
+        || Math.abs(center.lat - fitted.lat) > 1e-7
+        || Math.abs(center.lng - fitted.lng) > 1e-7;
+      if (moved) userMoved.current = true;
+    };
+    map.on("moveend", onMove);
+    map.on("zoomend", onMove);
+    const timer = window.setTimeout(fit, 0);
+    window.addEventListener("resize", fit);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", fit);
+      map.off("moveend", onMove);
+      map.off("zoomend", onMove);
+      const closing = !openRef.current;
+      const view = savedView.current;
+      if (closing && view && !userMoved.current && focusKeyRef.current === focusWhenOpened.current) {
+        map.setView([view.lat, view.lng], view.zoom, { animate: false });
+      }
+      if (closing) {
+        savedView.current = null;
+        fittedView.current = null;
+        userMoved.current = false;
+      }
+    };
+  }, [map, key, open]);
   return null;
 }
 
@@ -284,6 +375,11 @@ const BlockMap = forwardRef<BlockMapHandle, {
         />
         <RememberMap mapRef={mapRef} />
         <FocusMap focus={focus} />
+        <FitOpenShape
+          polygon={draftBoundary}
+          open={isValidElement(overlay) && overlay.type === DrawBlockCard}
+          focusKey={JSON.stringify(focus)}
+        />
         <DrawSession mode={shapeMode} blockDrawing={blockDrawing} drawNonce={drawNonce} onPolygon={onPolygon} onLine={onLine} />
         {locations.map((location) => {
           if (!location.boundary || location.id === hiddenLocationId) return null;
@@ -344,7 +440,7 @@ const BlockMap = forwardRef<BlockMapHandle, {
             positions={selectedPositions}
             pathOptions={{
               color: "#1d4ed8",
-              fillColor: selectedBlock && !selectedBlock.active ? "#6b7280" : "#166534",
+              fillColor: selectedBlock ? (selectedBlock.active ? "#166534" : "#6b7280") : "#1d4ed8",
               fillOpacity: 0.25,
               weight: 3,
             }}

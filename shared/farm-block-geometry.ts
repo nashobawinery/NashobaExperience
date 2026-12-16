@@ -1,6 +1,6 @@
 import { area } from "@turf/area";
 import booleanContains from "@turf/boolean-contains";
-import booleanIntersects from "@turf/boolean-intersects";
+import { intersect } from "@turf/intersect";
 import { kinks } from "@turf/kinks";
 
 export const BLOCK_CROPS = ["apple", "grape", "peach", "pear", "plum", "cherry", "blueberry", "strawberry", "raspberry", "blackberry", "nectarine", "apricot", "currant", "gooseberry", "elderberry", "quince", "other"] as const;
@@ -176,9 +176,19 @@ export function outsideLocationOutline(block: PolygonGeometry, location: Polygon
   }
 }
 
+const MIN_OVERLAP_ACRES = 0.01;
+
 export function overlapsPolygon(left: PolygonGeometry, right: PolygonGeometry): boolean {
   try {
-    return booleanIntersects(left, right);
+    const shared = intersect({
+      type: "FeatureCollection",
+      features: [
+        { type: "Feature", properties: {}, geometry: left },
+        { type: "Feature", properties: {}, geometry: right },
+      ],
+    });
+    if (!shared) return false;
+    return area(shared) / SQUARE_METERS_PER_ACRE > MIN_OVERLAP_ACRES;
   } catch {
     return false;
   }

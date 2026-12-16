@@ -74,7 +74,10 @@ export function DrawBlockCard({
   onDiscard: () => void;
 }) {
   return (
-    <div className="pointer-events-auto absolute inset-x-2 top-20 grid max-h-[calc(100%-6rem)] w-auto gap-2 overflow-y-auto rounded-md border bg-background p-3 shadow-md">
+    <div
+      data-draw-save-card=""
+      className="pointer-events-auto absolute bottom-2 left-2 right-2 top-auto grid max-h-[50%] w-auto gap-2 overflow-y-auto rounded-md border bg-background p-3 shadow-md md:bottom-auto md:left-auto md:right-3 md:top-3 md:w-[340px] md:max-h-[calc(100%-1.5rem)]"
+    >
       <div className="grid grid-cols-2 gap-2">
         <div className="grid gap-1">
           <Label htmlFor="draw-block-code">Code</Label>
