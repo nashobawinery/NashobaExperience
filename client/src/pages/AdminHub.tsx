@@ -74,8 +74,7 @@ const NAV_GROUPS: { id: string; title: string; keys: string[] }[] = [
   { id: "guest", title: "Guest Experience", keys: ["tasting", "reservations", "apple_game", "experience"] },
   { id: "support", title: "Customer Support", keys: ["support"] },
   { id: "marketing", title: "Marketing", keys: ["media_center", "media_library", "rcc", "command_center"] },
-  { id: "operations", title: "Operations", keys: ["operations", "farming", "department_calendar", "compliance", "sop", "maintenance", "inventory", "staff_reporting"] },
-  { id: "production", title: "Production & Wholesale", keys: ["cellartraks", "b2b"] },
+  { id: "operations", title: "Operations", keys: ["operations", "farming", "cellartraks", "b2b", "department_calendar", "compliance", "sop", "maintenance", "inventory", "staff_reporting"] },
   { id: "staff", title: "Staff Management", keys: ["staff_dashboard", "lms", "hr"] },
   { id: "finance", title: "Finance", keys: ["accounting", "reports"] },
 ];
@@ -90,12 +89,13 @@ function groupIdForModule(module: { moduleKey: string; moduleName: string; route
   if (name.includes("support")) return "support";
   if (name.includes("account") || name.includes("finance") || name.includes("report")) return "finance";
   if (name.includes("staff") || name.includes("learning") || name.includes("human resource")) return "staff";
-  if (name.includes("cellar") || name.includes("wholesale") || name.includes("b2b")) return "production";
+  if (name.includes("cellar") || name.includes("wholesale") || name.includes("b2b") || name.includes("farm")) return "operations";
   if (name.includes("reserv") || name.includes("tasting") || name.includes("guest") || name.includes("apple")) return "guest";
   return "operations";
 }
 
-const navLinkClass = "flex w-full items-start gap-2 rounded-md px-3 py-2.5 text-left text-base leading-snug text-gray-100 hover:bg-white/10 hover:text-white";
+const navHeadingClass = "px-3 mb-2 border-b border-white/30 pb-1 text-lg font-semibold text-white";
+const navLinkClass = "flex w-full items-start gap-2 rounded-md px-3 py-2 text-left text-base leading-snug text-gray-100 underline decoration-gray-300 underline-offset-4 hover:bg-white/10 hover:text-white hover:decoration-white";
 
 interface UserGroup {
   id: string;
@@ -241,7 +241,15 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
 
   const groupedModules = NAV_GROUPS.map((group) => ({
     ...group,
-    modules: accessibleModules.filter((module) => groupIdForModule(module) === group.id),
+    modules: accessibleModules
+      .filter((module) => groupIdForModule(module) === group.id)
+      .sort((a, b) => {
+        const rank = (key: string) => {
+          const index = group.keys.indexOf(key.toLowerCase());
+          return index === -1 ? group.keys.length : index;
+        };
+        return rank(a.moduleKey) - rank(b.moduleKey);
+      }),
   })).filter((group) => group.modules.length > 0);
 
   const modulesWithoutAdminSuffix = ['/command-center', '/cellartraks', '/media-center'];
@@ -383,7 +391,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
           <nav className="px-3 py-5 space-y-6" aria-label="Nashoba Experience">
             {groupedModules.map((group) => (
               <div key={group.id}>
-                <h2 className="px-3 mb-2 text-lg font-semibold text-white">{group.title}</h2>
+                <h2 className={navHeadingClass}>{group.title}</h2>
                 <div className="space-y-0.5">
                   {group.modules.map((module) => {
                     const external = cellartraksHrefForModule(module.moduleKey);
@@ -394,7 +402,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
                         type="button"
                         disabled={!open}
                         onClick={() => navigateToModule(module.routePrefix, module.status, module.moduleKey)}
-                        className={`${navLinkClass} ${open ? "" : "text-gray-500 cursor-default hover:bg-transparent"}`}
+                        className={`${navLinkClass} ${open ? "" : "text-gray-500 no-underline cursor-default hover:bg-transparent hover:decoration-transparent"}`}
                         data-testid={`sidebar-${module.moduleKey}`}
                       >
                         <span>{module.moduleName}</span>
@@ -407,7 +415,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
             ))}
             {isAdmin && (
               <div>
-                <h2 className="px-3 mb-2 text-lg font-semibold text-white">Administration</h2>
+                <h2 className={navHeadingClass}>Administration</h2>
                 <div className="space-y-0.5">
                   <button type="button" onClick={() => setLocation("/access-control")} className={navLinkClass} data-testid="button-access-control">Access Control</button>
                   <Link href="/access-control" className={navLinkClass} data-testid="link-access-control">Users & Groups</Link>
