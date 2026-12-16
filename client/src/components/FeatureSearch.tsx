@@ -85,6 +85,10 @@ export default function FeatureSearch() {
     setIsOpen(false);
     setQuery("");
     setResults([]);
+    if (/^https?:\/\//i.test(result.path)) {
+      window.location.assign(result.path);
+      return;
+    }
     setLocation(result.path);
   };
 
@@ -106,7 +110,7 @@ export default function FeatureSearch() {
           }}
           onFocus={() => setIsOpen(true)}
           onKeyDown={handleKeyDown}
-          className="pl-9 pr-8"
+          className="pl-9 pr-8 bg-white text-gray-900"
           data-testid="input-feature-search"
         />
         {query && (

@@ -15,10 +15,11 @@ import type { RbacPermissions, UserWithRbac } from "@/hooks/useAuth";
 import { 
   Wine, Building2, GraduationCap, FileText, BookOpen, Wrench, Factory, ClipboardCheck,
   ArrowRight, Users, ShoppingCart, Package, TrendingUp, Clock, AlertCircle,
-  Home, Settings, Bell, LayoutGrid, Headphones, Scale, Shield, ClipboardList,
-  LogOut, User, Lock, ChevronDown, Lightbulb, Info, UserCheck, Sparkles, Calculator, Sprout
+  Home, Settings, Bell, LayoutGrid, Headphones, Scale, ClipboardList,
+  LogOut, Lock, ChevronDown, UserCheck, Calculator, Sprout, ExternalLink
 } from "lucide-react";
 import { Link } from "wouter";
+import { cellartraksHrefForModule } from "@shared/cellartraks-site";
 
 type ModuleStatus = 'active' | 'development' | 'planned' | 'inactive';
 
@@ -218,6 +219,11 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
       return;
     }
     if (status === 'active') {
+      const external = cellartraksHrefForModule(moduleKey);
+      if (external) {
+        window.location.assign(external);
+        return;
+      }
       if (routePrefix === '/app') {
         setLocation('/admin');
       } else if (modulesWithoutAdminSuffix.includes(routePrefix)) {
@@ -253,17 +259,23 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
   };
 
   return (
-    <div className="min-h-screen bg-background" data-testid="admin-hub-page">
-      <header className="sticky top-0 z-50 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-        <div className="container flex h-16 items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+    <div className="min-h-screen bg-background flex flex-col" data-testid="admin-hub-page">
+      <header
+        className="sticky top-0 z-50 h-16 text-white"
+        style={{ background: "linear-gradient(to right, #1B2035, #2D3561)" }}
+      >
+        <div className="flex h-16 items-center justify-between gap-4 px-4 md:px-6">
+          <div className="flex items-center gap-3 shrink-0">
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-white"
+              style={{ backgroundColor: "#1D9E75" }}
+            >
               <Home className="h-5 w-5" />
             </div>
-            <div>
-              <h1 className="text-lg font-semibold">Nashoba Operations Hub</h1>
-              <p className="text-xs text-muted-foreground">
-                {isAdmin ? 'Central Platform Administration' : 'Operations Platform'}
+            <div className="hidden sm:block">
+              <h1 className="text-base font-semibold leading-tight text-white">Nashoba Experience</h1>
+              <p className="text-[11px] leading-tight text-gray-400">
+                {isAdmin ? 'Operations Hub' : 'Operations Platform'}
               </p>
             </div>
           </div>
@@ -272,41 +284,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
             <div className="hidden md:block">
               <FeatureSearch />
             </div>
-            {isAdmin && (
-              <>
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => setLocation('/modules')}
-                  data-testid="button-module-directory"
-                  className="hidden lg:inline-flex"
-                >
-                  <LayoutGrid className="h-4 w-4 mr-2" />
-                  Module Directory
-                </Button>
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => setLocation('/access-control')}
-                  data-testid="button-access-control"
-                  className="hidden lg:inline-flex"
-                >
-                  <Shield className="h-4 w-4 mr-2" />
-                  Access Control
-                </Button>
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => setLocation('/module-management')}
-                  data-testid="button-module-management"
-                  className="hidden lg:inline-flex"
-                >
-                  <Settings className="h-4 w-4 mr-2" />
-                  Modules
-                </Button>
-              </>
-            )}
-            <Button variant="ghost" size="icon" data-testid="button-notifications">
+            <Button variant="ghost" size="icon" className="text-white hover:bg-white/10" data-testid="button-notifications">
               <Bell className="h-5 w-5" />
             </Button>
             <Button 
@@ -314,6 +292,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
               size="sm" 
               onClick={onBackToGuest}
               data-testid="button-back-to-guest"
+              className="border-white/20 bg-white/5 text-white hover:bg-white/10"
             >
               Guest View
             </Button>
@@ -321,13 +300,13 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
             {/* User Profile Dropdown */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="gap-2 pl-2 pr-3" data-testid="button-user-menu">
+                <Button variant="ghost" className="gap-2 pl-2 pr-3 text-white hover:bg-white/10" data-testid="button-user-menu">
                   <Avatar className="h-7 w-7">
                     <AvatarImage src={user.profileImageUrl || undefined} alt={getUserDisplayName()} />
                     <AvatarFallback className="text-xs">{getUserInitials()}</AvatarFallback>
                   </Avatar>
                   <span className="hidden sm:inline text-sm">{getUserDisplayName()}</span>
-                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                  <ChevronDown className="h-4 w-4 text-gray-300" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
@@ -365,34 +344,80 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
         </div>
       </header>
 
-      {/* Quick Links Ribbon */}
-      {isAdmin && (
-        <div className="border-b bg-muted/30">
-          <div className="container py-2">
-            <div className="flex items-center gap-4 text-sm">
-              <span className="text-muted-foreground font-medium">Quick Links:</span>
-              <Link href="/access-control" className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition-colors" data-testid="link-access-control">
-                <Users className="h-4 w-4 text-primary" />
-                Users & Groups
-              </Link>
-              <Link href="/future-concepts" className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition-colors" data-testid="link-future-concepts">
-                <Lightbulb className="h-4 w-4 text-yellow-500" />
-                Future Concepts
-              </Link>
-              <Link href="/enhancement-requests" className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition-colors" data-testid="link-enhancement-requests">
-                <Sparkles className="h-4 w-4 text-purple-500" />
-                Enhancement Requests
-              </Link>
-              <Link href="/company-info" className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition-colors" data-testid="link-company-info">
-                <Info className="h-4 w-4 text-blue-500" />
-                Company Info
-              </Link>
-            </div>
+      <div className="flex flex-1 min-h-0">
+        <aside
+          className="hidden lg:flex w-56 shrink-0 flex-col border-r border-white/10 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto"
+          style={{ backgroundColor: "#1B2035" }}
+        >
+          <div className="px-3 pt-4 pb-2">
+            <p className="text-[11px] font-semibold tracking-widest uppercase text-gray-500">
+              Command Center
+            </p>
           </div>
-        </div>
-      )}
+          <nav className="flex-1 px-2 pb-6 space-y-4" aria-label="Operations hub">
+            <div>
+              <p className="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-gray-500">
+                Modules
+              </p>
+              <div className="space-y-0.5">
+                {accessibleModules.map((module) => {
+                  const external = cellartraksHrefForModule(module.moduleKey);
+                  const open = module.status === "active";
+                  return (
+                    <button
+                      key={module.id}
+                      type="button"
+                      disabled={!open}
+                      onClick={() => navigateToModule(module.routePrefix, module.status, module.moduleKey)}
+                      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm border-l-[3px] transition-colors ${
+                        open
+                          ? "text-gray-300 hover:text-white hover:bg-white/5 border-transparent"
+                          : "text-gray-600 border-transparent cursor-default"
+                      }`}
+                      data-testid={`sidebar-module-${module.moduleKey}`}
+                    >
+                      <span className="truncate">{module.moduleName}</span>
+                      {external && open && <ExternalLink className="h-3 w-3 ml-auto shrink-0 text-gray-500" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {isAdmin && (
+              <div>
+                <p className="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-gray-500">
+                  Administration
+                </p>
+                <div className="space-y-0.5">
+                  <button type="button" onClick={() => setLocation("/modules")} className="flex w-full items-center px-3 py-1.5 text-left text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="button-module-directory">
+                    Module Directory
+                  </button>
+                  <button type="button" onClick={() => setLocation("/access-control")} className="flex w-full items-center px-3 py-1.5 text-left text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="button-access-control">
+                    Access Control
+                  </button>
+                  <button type="button" onClick={() => setLocation("/module-management")} className="flex w-full items-center px-3 py-1.5 text-left text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="button-module-management">
+                    Modules
+                  </button>
+                  <Link href="/access-control" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-access-control">
+                    Users & Groups
+                  </Link>
+                  <Link href="/future-concepts" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-future-concepts">
+                    Future Concepts
+                  </Link>
+                  <Link href="/enhancement-requests" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-enhancement-requests">
+                    Enhancement Requests
+                  </Link>
+                  <Link href="/company-info" className="flex items-center px-3 py-1.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 border-l-[3px] border-transparent" data-testid="link-company-info">
+                    Company Info
+                  </Link>
+                </div>
+              </div>
+            )}
+          </nav>
+        </aside>
 
-      <main className="container py-8">
+        <main className="flex-1 min-w-0">
+          <div className="container py-8">
         <Tabs defaultValue="overview" className="w-full">
           <TabsList className="mb-6">
             <TabsTrigger value="overview" data-testid="tab-overview">
@@ -599,8 +624,12 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
                               variant="secondary"
                               data-testid={`button-open-${module.moduleKey}`}
                             >
-                              Open Module
-                              <ArrowRight className="h-4 w-4" />
+                              {cellartraksHrefForModule(module.moduleKey) ? "Open in CellarTraks" : "Open Module"}
+                              {cellartraksHrefForModule(module.moduleKey) ? (
+                                <ExternalLink className="h-4 w-4" />
+                              ) : (
+                                <ArrowRight className="h-4 w-4" />
+                              )}
                             </Button>
                           ) : (
                             <Button 
@@ -641,11 +670,11 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
                       </Button>
                       <Button 
                         variant="outline" 
-                        onClick={() => setLocation('/b2b/admin')}
+                        onClick={() => { window.location.assign(cellartraksHrefForModule("b2b")!); }}
                         data-testid="button-b2b-admin"
                       >
                         <Building2 className="h-4 w-4 mr-2" />
-                        B2B Admin
+                        B2B in CellarTraks
                       </Button>
                       <Button 
                         variant="outline" 
@@ -668,7 +697,9 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
             )}
           </TabsContent>
         </Tabs>
-      </main>
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

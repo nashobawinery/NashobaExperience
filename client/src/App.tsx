@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense, Component, type ReactNode, type ErrorInfo } from "react";
+import { useState, useEffect, lazy, Suspense, Component, type ReactNode, type ErrorInfo } from "react";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -12,6 +12,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Loader2, RefreshCw, AlertTriangle } from "lucide-react";
 import { ReservationCartProvider } from "@/contexts/reservation-cart-context";
 import { EnhancementLauncher } from "@/components/EnhancementLauncher";
+import { CELLARTRAKS_LINKS } from "@shared/cellartraks-site";
 
 class ModuleErrorBoundary extends Component<
   { children: ReactNode; moduleName?: string },
@@ -144,9 +145,6 @@ const CommandCenter = lazy(() => import("@/pages/command-center/CommandCenter"))
 // Lazy load Toast Connect module
 const ToastConnect = lazy(() => import("@/pages/toast-connect/ToastConnect"));
 
-// Lazy load CellarTraks module
-const CellarTraks = lazy(() => import("@/pages/cellartraks/CellarTraks"));
-
 // Lazy load NashobaTV display
 const NashobatvDisplay = lazy(() => import("@/pages/NashobatvDisplay"));
 
@@ -207,7 +205,6 @@ const B2bCartPage = lazy(() => import("@/pages/b2b/CartPage"));
 const B2bCheckoutPage = lazy(() => import("@/pages/b2b/CheckoutPage"));
 const B2bOrdersPage = lazy(() => import("@/pages/b2b/OrdersPage"));
 const B2bReorderPage = lazy(() => import("@/pages/b2b/ReorderPage"));
-const B2bAdminDashboard = lazy(() => import("@/pages/b2b/AdminDashboard"));
 const B2bWhereToBuyPage = lazy(() => import("@/pages/b2b/WhereToBuyPage"));
 const B2bSalesRepDashboard = lazy(() => import("@/pages/b2b/SalesRepDashboard"));
 const B2bCustomerRequestsPage = lazy(() => import("@/pages/b2b/CustomerRequestsPage"));
@@ -295,7 +292,7 @@ function AdminHubRoute() {
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="max-w-md w-full mx-4">
           <div className="text-center mb-8">
-            <h1 className="text-3xl font-serif font-semibold mb-2">Nashoba Operations Hub</h1>
+            <h1 className="text-3xl font-semibold mb-2">Nashoba Experience</h1>
             <p className="text-muted-foreground">Sign in to access the operations platform</p>
           </div>
           <div className="bg-card border rounded-lg p-6 space-y-4">
@@ -677,11 +674,18 @@ function CommandCenterRoute() {
   );
 }
 
+function LeaveForCellarTraks({ href }: { href: string }) {
+  useEffect(() => {
+    window.location.replace(href);
+  }, [href]);
+  return <PageLoader />;
+}
+
 function CellarTraksRoute() {
   const { isLoading, isAdmin } = useAuth();
   if (isLoading) return <PageLoader />;
   if (!isAdmin) return <Redirect to="/" />;
-  return <Suspense fallback={<PageLoader />}><CellarTraks /></Suspense>;
+  return <LeaveForCellarTraks href={CELLARTRAKS_LINKS.home} />;
 }
 
 function MediaCenterRoute() {
@@ -1431,7 +1435,7 @@ function B2bRoutes() {
             {/* Protected Admin Routes */}
             <Route path="/b2b/admin">
               <ProtectedRoute requireAdmin>
-                <Suspense fallback={<PageLoader />}><B2bAdminDashboard /></Suspense>
+                <LeaveForCellarTraks href={CELLARTRAKS_LINKS.b2b} />
               </ProtectedRoute>
             </Route>
             <Route path="/b2b/admin/agreements/:agreementId">

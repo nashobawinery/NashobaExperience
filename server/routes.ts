@@ -44,6 +44,7 @@ import unsubscribeRouter from "./unsubscribe-routes";
 import contractRouter from "./contract-routes";
 import enhancementRouter from "./enhancement-routes";
 import cellartraksRouter from "./cellartraks-routes";
+import { CELLARTRAKS_LINKS } from "@shared/cellartraks-site";
 import growthStudioRouter from "./growth-studio-routes";
 import revenueDetailRouter from "./revenue-detail-routes";
 import abccRouter from "./abcc-routes";
@@ -297,7 +298,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "NashobaTV Display", path: "/display", description: "Full-screen TV display with auto-rotating slides for venue screens - supports multiple channels", keywords: "tv display screen signage nashobatv public channel" },
       { name: "Live Music", path: "/music", description: "Public live music calendar with upcoming performances, musician profiles, and musician submission form with PRO licensing policy", keywords: "music live musicians performances concerts calendar booking submission ASCAP BMI PRO licensing" },
       { name: "Special Events", path: "/events", description: "Public special events calendar with tickets, workshops, cooking demos, and seasonal events with Shopify ticket links", keywords: "events special tickets workshops cooking demos seasonal calendar public shopify" },
-      { name: "B2B Wholesale Admin", path: "/b2b/admin", description: "Wholesale customer management, orders, pricing tiers, and sales rep assignments", keywords: "wholesale b2b customers orders pricing tiers sales reps business accounts" },
+      { name: "B2B Wholesale Admin", path: CELLARTRAKS_LINKS.b2b, description: "Wholesale customer management, orders, pricing tiers, and sales rep assignments — opens CellarTraks", keywords: "wholesale b2b customers orders pricing tiers sales reps business accounts cellartraks" },
       { name: "B2B Commissions", path: "/b2b/commissions", description: "Sales rep commission tracking and management for wholesale orders", keywords: "commissions sales rep wholesale payments earnings" },
       { name: "B2B Product Catalog", path: "/b2b/catalog", description: "Wholesale product catalog for B2B customers to browse and order", keywords: "wholesale catalog products ordering b2b" },
       { name: "B2B Pricing Sheet", path: "/b2b/pricing-sheet", description: "Public-facing wholesale pricing sheet", keywords: "wholesale pricing price list sheet b2b" },
@@ -349,11 +350,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "SMS Campaigns", path: "/command-center", description: "Twilio-powered SMS marketing with segment targeting - in Command Center", keywords: "sms text message campaigns marketing twilio" },
       { name: "Growth Studio", path: "/command-center", description: "AI content studio, content calendar, campaign builder, and marketing scorecard - in Command Center", keywords: "growth studio ai content marketing calendar campaigns scorecard promotions" },
       { name: "Boomerang Dashboard", path: "/boomerang", description: "Customer reactivation and loyalty engagement dashboard", keywords: "boomerang reactivation loyalty engagement customers return" },
-      { name: "CellarTraks", path: "/cellartraks", description: "Production management for winery, distillery, and brewery with compliance reporting", keywords: "cellartraks production winery distillery brewery ttb abcc compliance wine making" },
-      { name: "Product Classifications", path: "/cellartraks", description: "Federal and state tax classifications for products - in CellarTraks", keywords: "classifications tax federal state ttb abcc products cellartraks" },
-      { name: "Federal Tax Rates", path: "/cellartraks", description: "Federal excise tax rate management for beer, wine, and spirits - in CellarTraks", keywords: "federal tax rates excise ttb beer wine spirits cellartraks" },
-      { name: "Product Channel Mapping", path: "/cellartraks", description: "Map Toast, Shopify, and wholesale products to master catalog for unified reporting - in CellarTraks", keywords: "product mapping toast shopify wholesale channel gallon reporting cellartraks" },
-      { name: "Wine Sales Report", path: "/cellartraks", description: "ABCC gallons report for Massachusetts regulatory reporting - in CellarTraks", keywords: "wine sales abcc gallons report regulatory massachusetts cellartraks" },
+      { name: "CellarTraks", path: CELLARTRAKS_LINKS.home, description: "Production management for winery, distillery, and brewery with compliance reporting", keywords: "cellartraks production winery distillery brewery ttb abcc compliance wine making" },
+      { name: "Product Classifications", path: CELLARTRAKS_LINKS.products, description: "Federal and state tax classifications for products - in CellarTraks", keywords: "classifications tax federal state ttb abcc products cellartraks" },
+      { name: "Federal Tax Rates", path: CELLARTRAKS_LINKS.licenseTax, description: "Federal excise tax rate management for beer, wine, and spirits - in CellarTraks", keywords: "federal tax rates excise ttb beer wine spirits cellartraks" },
+      { name: "Product Channel Mapping", path: CELLARTRAKS_LINKS.integrations, description: "Map Toast, Shopify, and wholesale products to master catalog for unified reporting - in CellarTraks", keywords: "product mapping toast shopify wholesale channel gallon reporting cellartraks" },
+      { name: "Wine Sales Report", path: CELLARTRAKS_LINKS.beveragesSold, description: "ABCC gallons report for Massachusetts regulatory reporting - in CellarTraks", keywords: "wine sales abcc gallons report regulatory massachusetts cellartraks" },
       { name: "Toast Connect", path: "/toast-connect", description: "Toast POS menu integration with display, embeddable widgets, and print-ready menus", keywords: "toast menu pos integration widget embed print" },
       { name: "Access Control", path: "/access-control", description: "Role-based access control with user groups, module access, and permissions", keywords: "access control rbac roles permissions users groups security" },
       { name: "Module Management", path: "/module-management", description: "Admin UI for managing platform module metadata and configuration", keywords: "modules management admin configure platform" },
