@@ -149,15 +149,53 @@ Build the Map tab and block management.
 
 The farm has several locations that do not touch. Each block belongs to one location. `018_farming_locations.sql` goes in `server/migrations`.
 
+The app starts with a square **sample farm** so every feature works right away. It is the main farm until a real one replaces it. There is always exactly one main farm, so the app can never be left with nowhere to put a block.
+
 ```
 Add farm locations and outline import to Farming.
 
 Setup
 - server/migrations/018_farming_locations.sql already exists. Do not edit it. Make
   server/ensure-farming.ts run it right after 016, using the same method.
-- Add farm_locations and farm_blocks.location_id to shared/schema.ts to match it.
+- Add farm_locations, farm_blocks.location_id and farm_sprays.is_practice to
+  shared/schema.ts to match it.
+
+Main farm and sample farm
+- The script creates the main farm (is_base). It is a 40-acre square sample farm
+  (is_sample), or a real "Home farm" if blocks were already drawn.
+- Show every location's outline (boundary) on the map as a dashed line, under the
+  blocks. People draw blocks inside it. A block partly or fully outside the outline
+  gets a warning, not a refusal.
+- While a sample farm is in use, show "SAMPLE FARM: practice only" on every Farming
+  screen that shows it.
+- The main farm cannot be deleted or retired. Offer only "Replace". The server must
+  refuse it too, with a message that says to replace it instead.
+
+Replace the sample farm
+- "Replace sample farm" asks for the real name and address, and an outline: draw it,
+  import it from Google Earth, or start with a square and drag its corners.
+- Then ask what to do with the blocks, showing how many there are:
+  a) Keep my blocks: the same location record becomes the real farm. Set is_sample
+     to false and save the new name, address, outline and center.
+  b) Start fresh: create the new main farm, retire the sample farm and its blocks,
+     and set replaced_by_id. Change each retired sample block's code to SAMPLE- plus
+     the first 8 characters of its id, so the real farm can use the original codes.
+- If practice sprays exist, say how many, and that they stay practice forever and
+  never count. Require the person to confirm none of them was a real spray.
+- Do it all in one transaction. Clear the old is_base before setting the new one. If
+  anything fails, the sample farm stays exactly as it was.
+- Needs 'settings' write permission. Write it to platform_audit_log.
+- Never create a second sample farm, and never turn a real farm into a sample.
+
+Change the main farm later
+- A real farm's outline, name and address are edited normally.
+- "Make this the main farm" on another active, real location switches the two in one
+  transaction. The old main farm stays as an ordinary location with its blocks and
+  records. It can then be retired under the normal rules.
 
 Locations
+- "Add another location" is for land that does not touch the main farm. It offers the
+  same three ways to make an outline. It works while the sample farm is still there.
 - In Settings, add, edit and retire locations: name, address, town, state, zip,
   posting location, notes. Use the 'settings' write permission. Never delete one.
   Refuse to retire a location that still has active blocks. Refuse stale saves with
@@ -183,6 +221,8 @@ Import outlines
 - Add "Import outlines" for .kml and .kmz files from Google Earth (5 MB limit, at
   most 200 shapes). Read them with @tmcw/togeojson and fflate. Refuse a file that
   contains a DOCTYPE or ENTITY, and limit the unzipped size to 20 MB.
+- Ask whether each shape is a farm outline or a block. A farm outline is saved on a
+  location and may be up to 1,000 acres. Only one outline per location.
 - Use polygons only. Split multi-part shapes into separate blocks. Ignore height
   values. List anything skipped and why. Never load images or links from the file.
 - Show a preview on the map and in a table: name, location, code, crop, calculated
@@ -194,7 +234,7 @@ Import outlines
 - Warn when an outline overlaps an existing active block. Do not block the save.
 ```
 
-**Check:** add two locations and switch between them. In Google Earth, draw two shapes, export the KML file and import it. The acres should be close to what Google Earth shows.
+**Check:** draw a block on the sample farm, then try to retire the sample farm; it should refuse. Add two locations and switch between them. In Google Earth, draw two shapes, export the KML file and import it. The acres should be close to what Google Earth shows.
 
 ### Step 3. Product library
 
@@ -319,6 +359,14 @@ Required tests:
 - one minute before and at the exact re-entry time, and a 24-hour re-entry that
   crosses the March clock change
 
+Practice sprays:
+- A spray on a sample farm is saved with is_practice = true, set by the server from
+  the location. It can never be changed to false. Show "PRACTICE: not a legal record"
+  on the start, finish and record screens, and on anything printed.
+- Practice sprays use the same calculations, so people can see how it works. They set
+  block dates only while the block's location is still a sample farm. They never count
+  in season limits, reuse intervals, reports, totals or AI suggestions for a real farm.
+
 Server rules:
 - Recalculate everything on the server. Never trust totals from the phone.
 - client_ref is created once per draft so a double tap cannot save twice.
@@ -407,6 +455,7 @@ Compliance:
   including amendments and voids.
 - Yearly totals by product and EPA number for the state use report.
 - A list of records with anything missing.
+- Leave practice sprays out of all of these. Say how many were left out.
 - A "yes" to incident or illness shows the 48-hour state reporting notice.
 ```
 
@@ -579,7 +628,8 @@ Add a "Paper archive" section to the Compliance tab.
 - Do not read values from the scans or create spray records from them.
 
 Add farming to the feature search list in server/routes.ts and to the module docs.
-Change the module status from 'development' to 'active' in server/rbac.ts.
+Change the module status from 'development' to 'active' in server/rbac.ts, but only
+after the sample farm has been replaced. If I have not confirmed that, stop and ask.
 ```
 
 **Check:** upload one scanned sheet and reopen it. Then give the orchard manager access under Access Control and have them log one practice spray without help.
@@ -599,6 +649,7 @@ Change the module status from 'development' to 'active' in server/rbac.ts.
 - Current records are on paper. They are scanned, not retyped.
 - Phone signal is good in the far blocks, so offline entry stays in Phase 2.
 - The farm has several separate locations. Each block belongs to one.
+- The app starts with a square sample farm. It can be replaced but not deleted. Other locations can be added at any time.
 - Aerial photos come from MassGIS. Outlines can also be imported from Google Earth.
 - Scout reports arrive at support@nashobawinery.com.
 - AI weighs scout reports, emails, spray and nutrient records, test results and weather to suggest the next application. A person decides.
