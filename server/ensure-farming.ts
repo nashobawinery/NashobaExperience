@@ -14,19 +14,18 @@ export function ensureFarming(): Promise<void> {
   return ready;
 }
 
-async function run() {
-  const file = join(
-    process.cwd(),
-    "server",
-    "migrations",
-    "016_farming_operations.sql"
-  );
-  const sql = readFileSync(file, "utf8");
+async function runSqlFile(name: string) {
+  const sql = readFileSync(join(process.cwd(), "server", "migrations", name), "utf8");
   const statements = sql
     .split(/;\s*\n/)
-    .map((s) => s.replace(/^--.*$/gm, "").trim())
-    .filter((s) => s.length > 10);
+    .map((statement) => statement.replace(/^--.*$/gm, "").trim())
+    .filter((statement) => statement.length > 10);
   for (const statement of statements) {
     await pool.query(statement);
   }
+}
+
+async function run() {
+  await runSqlFile("016_farming_operations.sql");
+  await runSqlFile("018_farming_locations.sql");
 }

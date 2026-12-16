@@ -1,4 +1,6 @@
 import { area } from "@turf/area";
+import booleanContains from "@turf/boolean-contains";
+import booleanIntersects from "@turf/boolean-intersects";
 import { kinks } from "@turf/kinks";
 
 export const BLOCK_CROPS = ["apple", "grape", "peach", "pear", "plum", "cherry", "blueberry", "other"] as const;
@@ -6,6 +8,8 @@ export type BlockCrop = (typeof BLOCK_CROPS)[number];
 
 const SQUARE_METERS_PER_ACRE = 4046.8564224;
 const MAX_ACRES = 100;
+export const FARM_OUTLINE_ACRES = 1000;
+export const FAR_OUTLINE_MILES = 5;
 const MAX_POSITIONS = 5000;
 
 export type LngLat = [number, number];
@@ -63,7 +67,7 @@ export function isBlockCrop(value: string): value is BlockCrop {
   return (BLOCK_CROPS as readonly string[]).includes(value);
 }
 
-export function inspectPolygon(value: unknown): PolygonCheck {
+export function inspectPolygon(value: unknown, maxAcres = MAX_ACRES): PolygonCheck {
   if (!isRecord(value) || value.type !== "Polygon" || !Array.isArray(value.coordinates) || value.coordinates.length === 0) {
     return { ok: false, message: "The outline must be a closed polygon." };
   }
@@ -96,8 +100,9 @@ export function inspectPolygon(value: unknown): PolygonCheck {
   if (!Number.isFinite(mappedAcres) || mappedAcres <= 0) {
     return { ok: false, message: "The outline is too small to map." };
   }
-  if (mappedAcres >= MAX_ACRES) {
-    return { ok: false, message: `The outline is ${mappedAcres.toFixed(3)} acres. A block must be under 100 acres.` };
+  if (mappedAcres >= maxAcres) {
+    const kind = maxAcres === MAX_ACRES ? "A block must be under 100 acres." : "A farm outline must be under 1,000 acres.";
+    return { ok: false, message: `The outline is ${mappedAcres.toFixed(3)} acres. ${kind}` };
   }
   return { ok: true, polygon, mappedAcres };
 }
@@ -126,4 +131,78 @@ export function polygonFromGeoJson(value: unknown): unknown {
 
 export function lineFromGeoJson(value: unknown): unknown {
   return polygonFromGeoJson(value);
+}
+
+function toRadians(value: number): number {
+  return (value * Math.PI) / 180;
+}
+
+export function milesBetween(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = toRadians(lat2 - lat1);
+  const dLng = toRadians(lng2 - lng1);
+  const start = toRadians(lat1);
+  const end = toRadians(lat2);
+  const chord = Math.sin(dLat / 2) ** 2 + Math.cos(start) * Math.cos(end) * Math.sin(dLng / 2) ** 2;
+  return 3958.7613 * 2 * Math.asin(Math.min(1, Math.sqrt(chord)));
+}
+
+export function outlineMilesFrom(polygon: PolygonGeometry, lat: number, lng: number): number {
+  let farthest = 0;
+  for (const [pointLng, pointLat] of polygon.coordinates[0] ?? []) {
+    farthest = Math.max(farthest, milesBetween(lat, lng, pointLat, pointLng));
+  }
+  return farthest;
+}
+
+export function squareOutline(lat: number, lng: number, acres = 40): PolygonGeometry {
+  const halfLat = 0.001807 * Math.sqrt(acres / 40);
+  const halfLng = halfLat / Math.cos(toRadians(lat));
+  const round = (value: number) => Math.round(value * 1e6) / 1e6;
+  const ring: LngLat[] = [
+    [round(lng - halfLng), round(lat - halfLat)],
+    [round(lng + halfLng), round(lat - halfLat)],
+    [round(lng + halfLng), round(lat + halfLat)],
+    [round(lng - halfLng), round(lat + halfLat)],
+    [round(lng - halfLng), round(lat - halfLat)],
+  ];
+  return { type: "Polygon", coordinates: [ring] };
+}
+
+export function outsideLocationOutline(block: PolygonGeometry, location: PolygonGeometry): boolean {
+  try {
+    return !booleanContains(location, block);
+  } catch {
+    return true;
+  }
+}
+
+export function overlapsPolygon(left: PolygonGeometry, right: PolygonGeometry): boolean {
+  try {
+    return booleanIntersects(left, right);
+  } catch {
+    return false;
+  }
+}
+
+export function suggestLocationId(
+  polygon: PolygonGeometry,
+  locations: { id: string; centerLat: number; centerLng: number }[],
+): string | null {
+  const ring = polygon.coordinates[0] ?? [];
+  if (ring.length === 0 || locations.length === 0) return null;
+  let lat = 0;
+  let lng = 0;
+  const points = ring.length > 1 ? ring.slice(0, -1) : ring;
+  for (const [pointLng, pointLat] of points) {
+    lng += pointLng;
+    lat += pointLat;
+  }
+  lat /= points.length;
+  lng /= points.length;
+  const ranked = locations
+    .map((location) => ({ id: location.id, miles: milesBetween(lat, lng, location.centerLat, location.centerLng) }))
+    .sort((a, b) => a.miles - b.miles);
+  if (ranked.length === 1) return ranked[0].id;
+  if (ranked[1].miles - ranked[0].miles >= 1) return ranked[0].id;
+  return null;
 }

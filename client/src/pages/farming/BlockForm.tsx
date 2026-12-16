@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 export type BlockDraft = {
   id: string | null;
+  locationId: string;
   code: string;
   name: string;
   crop: BlockCrop;
@@ -39,9 +40,10 @@ const cropLabels: Record<BlockCrop, string> = {
   other: "Other",
 };
 
-export function emptyBlockDraft(): BlockDraft {
+export function emptyBlockDraft(locationId = ""): BlockDraft {
   return {
     id: null,
+    locationId,
     code: "",
     name: "",
     crop: "apple",
@@ -67,6 +69,8 @@ export default function BlockForm({
   shapeMode,
   mappedAcres,
   outlineError,
+  outlineWarning,
+  locations,
   saving,
   onChange,
   onShapeMode,
@@ -82,6 +86,8 @@ export default function BlockForm({
   shapeMode: ShapeMode;
   mappedAcres: string | null;
   outlineError: string | null;
+  outlineWarning: string | null;
+  locations: { id: string; name: string; active: boolean }[];
   saving: boolean;
   onChange: (draft: BlockDraft) => void;
   onShapeMode: (mode: ShapeMode) => void;
@@ -199,6 +205,18 @@ export default function BlockForm({
         {!draft.active && <span className="text-sm text-muted-foreground">Retired</span>}
       </div>
 
+      <div className="grid gap-2">
+        <Label>Location</Label>
+        <Select value={draft.locationId || undefined} disabled={locked} onValueChange={(locationId) => onChange({ ...draft, locationId })}>
+          <SelectTrigger><SelectValue placeholder="Choose a location" /></SelectTrigger>
+          <SelectContent>
+            {locations.filter((location) => location.active || location.id === draft.locationId).map((location) => (
+              <SelectItem key={location.id} value={location.id}>{location.name}{location.active ? "" : " (retired)"}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="grid gap-2">
           <Label htmlFor="block-code">Code</Label>
@@ -266,6 +284,7 @@ export default function BlockForm({
           {mappedAcres ? `Mapped from the outline: ${mappedAcres} acres. Type over this if the planted acres are different.` : "Draw an outline, or type the acres."}
         </p>
         {outlineError && <p className="text-sm text-destructive">{outlineError}</p>}
+        {outlineWarning && <p className="text-sm text-amber-800">{outlineWarning}</p>}
       </div>
 
       {allowDrawing && canWrite && (

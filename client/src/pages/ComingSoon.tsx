@@ -51,3 +51,7 @@ export function SupportComingSoon() {
 export function AppleGameComingSoon() {
   return <ComingSoon moduleName="Apple Game" description="Interactive apple picking game for guest engagement coming soon." />;
 }
+
+export function SopComingSoon() {
+  return <ComingSoon moduleName="Standard Operating Procedures" description="Document management for SOPs, policies, and operational procedures is under construction." />;
+}

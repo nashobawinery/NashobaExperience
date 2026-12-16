@@ -30,8 +30,19 @@ export type MapBlock = {
   rows: MapRow[];
 };
 
+export type MapLocation = {
+  id: string;
+  name: string;
+  boundary: PolygonGeometry | null;
+};
+
+export type MapFocus =
+  | { lat: number; lng: number; zoom: number }
+  | { points: [number, number][] };
+
 export type BlockMapHandle = {
   getCenter: () => { lat: number; lng: number } | null;
+  getView: () => { lat: number; lng: number; zoom: number } | null;
   readEditedOutline: () => PolygonCheck | null;
 };
 
@@ -94,6 +105,22 @@ function DrawSession({
   return null;
 }
 
+function FocusMap({ focus }: { focus: MapFocus | null }) {
+  const map = useMap();
+  const key = JSON.stringify(focus);
+  useEffect(() => {
+    if (!focus) return;
+    if ("points" in focus) {
+      if (focus.points.length === 0) return;
+      if (focus.points.length === 1) map.setView(focus.points[0], 16);
+      else map.fitBounds(focus.points, { padding: [24, 24] });
+      return;
+    }
+    map.setView([focus.lat, focus.lng], focus.zoom);
+  }, [map, key]);
+  return null;
+}
+
 function RememberMap({ mapRef }: { mapRef: MutableRefObject<L.Map | null> }) {
   const map = useMap();
   useEffect(() => {
@@ -113,6 +140,11 @@ const BlockMap = forwardRef<BlockMapHandle, {
   draftBoundary: PolygonGeometry | null;
   draftLines: MapRow[];
   center: [number, number];
+  locations: MapLocation[];
+  hiddenLocationId: string | null;
+  preview: PolygonGeometry[];
+  focus: MapFocus | null;
+  outlineAcres: number;
   shapeMode: ShapeMode;
   onSelect: (id: string) => void;
   onPolygon: (value: unknown) => void;
@@ -123,6 +155,11 @@ const BlockMap = forwardRef<BlockMapHandle, {
   draftBoundary,
   draftLines,
   center,
+  locations,
+  hiddenLocationId,
+  preview,
+  focus,
+  outlineAcres,
   shapeMode,
   onSelect,
   onPolygon,
@@ -136,12 +173,18 @@ const BlockMap = forwardRef<BlockMapHandle, {
       const current = mapRef.current?.getCenter();
       return current ? { lat: current.lat, lng: current.lng } : null;
     },
+    getView() {
+      const map = mapRef.current;
+      if (!map) return null;
+      const current = map.getCenter();
+      return { lat: current.lat, lng: current.lng, zoom: Math.round(map.getZoom()) };
+    },
     readEditedOutline() {
       const layer = editingLayer.current;
       if (!layer || shapeMode !== "edit") return null;
-      return inspectPolygon(polygonFromGeoJson(layer.toGeoJSON()));
+      return inspectPolygon(polygonFromGeoJson(layer.toGeoJSON()), outlineAcres);
     },
-  }), [shapeMode]);
+  }), [shapeMode, outlineAcres]);
 
   const selectedPositions = useMemo(
     () => (draftBoundary ? positionsForPolygon(draftBoundary) : null),
@@ -184,7 +227,27 @@ const BlockMap = forwardRef<BlockMapHandle, {
           maxZoom={22}
         />
         <RememberMap mapRef={mapRef} />
+        <FocusMap focus={focus} />
         <DrawSession mode={shapeMode} onPolygon={onPolygon} onLine={onLine} />
+        {locations.map((location) => {
+          if (!location.boundary || location.id === hiddenLocationId) return null;
+          return (
+            <Polygon
+              key={`location-${location.id}`}
+              positions={positionsForPolygon(location.boundary)}
+              pathOptions={{ color: "#92400e", weight: 2, dashArray: "6 6", fillOpacity: 0.04 }}
+            >
+              <Tooltip direction="center">{location.name}</Tooltip>
+            </Polygon>
+          );
+        })}
+        {preview.map((polygon, index) => (
+          <Polygon
+            key={`preview-${index}`}
+            positions={positionsForPolygon(polygon)}
+            pathOptions={{ color: "#b45309", weight: 2, fillColor: "#f59e0b", fillOpacity: 0.2 }}
+          />
+        ))}
         {blocks.map((block) => {
           if (block.id === selectedId) return null;
           const positions = block.boundary ? positionsForPolygon(block.boundary) : null;

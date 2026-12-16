@@ -1,8 +1,20 @@
 import { Router, type Request, type Response } from "express";
+import multer from "multer";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { farmSettings } from "@shared/schema";
+import { farmLocations, farmSettings } from "@shared/schema";
 import { createBlock, listBlocks, restoreBlock, retireBlock, updateBlock } from "./farming-blocks";
+import {
+  createLocation,
+  listLocations,
+  makeBaseLocation,
+  refuseLocationDelete,
+  replaceSampleFarm,
+  retireLocation,
+  updateLocation,
+  type LocationActor,
+} from "./farming-locations";
+import { importFailure, importOutlines, previewOutlines } from "./farming-import";
 import {
   getUserPermissions,
   hasFeaturePermission,
@@ -11,6 +23,7 @@ import {
 } from "./rbac";
 
 const router = Router();
+const outlineUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 // requireModuleAccess looks up the old users table, so a platform super_admin
 // who is not in a group can be refused. These gates use the platform role first.
@@ -36,6 +49,16 @@ async function allow(req: Request, res: Response, mode: "read" | "write", featur
 
   res.status(403).json({ message: "Access denied." });
   return false;
+}
+
+function actor(req: Request): LocationActor {
+  const user = (req as { user?: { platformUserId?: unknown } }).user;
+  const userId = typeof user?.platformUserId === "string" ? user.platformUserId : null;
+  return {
+    userId,
+    ipAddress: req.ip || null,
+    userAgent: req.get("user-agent") || null,
+  };
 }
 
 function textField(value: unknown, label: string, required: boolean): { ok: true; value: string | null } | { ok: false; message: string } {
@@ -151,25 +174,16 @@ router.put("/settings", async (req, res) => {
     const body = req.body ?? {};
     const establishmentName = textField(body.establishmentName, "Establishment name", true);
     if (!establishmentName.ok) return res.status(400).json({ message: establishmentName.message });
-    const postingLocation = textField(body.postingLocation, "Posting location", false);
-    if (!postingLocation.ok) return res.status(400).json({ message: postingLocation.message });
     const insurerName = textField(body.insurerName, "Insurer", false);
     if (!insurerName.ok) return res.status(400).json({ message: insurerName.message });
     const insuranceAmount = numberField(body.insuranceAmount, "Insurance amount", 0, 999999999999.99, 2);
     if (!insuranceAmount.ok) return res.status(400).json({ message: insuranceAmount.message });
-    const mapCenterLat = numberField(body.mapCenterLat, "Map latitude", -90, 90, 6);
-    if (!mapCenterLat.ok) return res.status(400).json({ message: mapCenterLat.message });
-    const mapCenterLng = numberField(body.mapCenterLng, "Map longitude", -180, 180, 6);
-    if (!mapCenterLng.ok) return res.status(400).json({ message: mapCenterLng.message });
 
     await loadSettings();
     const [saved] = await db.update(farmSettings).set({
       establishmentName: establishmentName.value!,
-      postingLocation: postingLocation.value,
       insurerName: insurerName.value,
       insuranceAmount: insuranceAmount.value,
-      mapCenterLat: mapCenterLat.value,
-      mapCenterLng: mapCenterLng.value,
       updatedAt: new Date(),
     }).where(eq(farmSettings.id, "default")).returning();
 
@@ -177,6 +191,123 @@ router.put("/settings", async (req, res) => {
   } catch (error) {
     console.error("[Farming] settings save failed:", error);
     res.status(500).json({ message: "Could not save farming settings." });
+  }
+});
+
+function sendLocation(res: Response, saved: Awaited<ReturnType<typeof createLocation>>, created = false) {
+  if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+  res.status(created ? 201 : 200).json({ location: saved.location, ...saved.list });
+}
+
+router.get("/locations", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "blocks"))) return;
+    const listed = await listLocations();
+    if (!listed.ok) return res.status(listed.status).json({ message: listed.message });
+    res.json(listed.list);
+  } catch (error) {
+    console.error("[Farming] location list failed:", error);
+    res.status(500).json({ message: "Could not load locations." });
+  }
+});
+
+router.post("/locations", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    sendLocation(res, await createLocation(req.body), true);
+  } catch (error) {
+    console.error("[Farming] location create failed:", error);
+    res.status(500).json({ message: "Could not save the location." });
+  }
+});
+
+router.put("/locations/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    sendLocation(res, await updateLocation(req.params.id, req.body));
+  } catch (error) {
+    console.error("[Farming] location update failed:", error);
+    res.status(500).json({ message: "Could not save the location." });
+  }
+});
+
+router.post("/locations/:id/retire", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    sendLocation(res, await retireLocation(req.params.id, req.body));
+  } catch (error) {
+    console.error("[Farming] location retire failed:", error);
+    res.status(500).json({ message: "Could not retire the location." });
+  }
+});
+
+router.delete("/locations/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    const [row] = await db.select({ id: farmLocations.id, isBase: farmLocations.isBase }).from(farmLocations)
+      .where(eq(farmLocations.id, req.params.id));
+    const refused = refuseLocationDelete(req.params.id, row ? [row] : []);
+    res.status(refused.status).json({ message: refused.message });
+  } catch (error) {
+    console.error("[Farming] location delete refused:", error);
+    res.status(400).json({ message: "Locations are retired, not deleted." });
+  }
+});
+
+router.post("/locations/:id/make-base", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    sendLocation(res, await makeBaseLocation(req.params.id, req.body));
+  } catch (error) {
+    console.error("[Farming] main farm change failed:", error);
+    res.status(500).json({ message: "Could not change the main farm." });
+  }
+});
+
+router.post("/locations/:id/replace", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    sendLocation(res, await replaceSampleFarm(req.params.id, req.body, actor(req)));
+  } catch (error) {
+    console.error("[Farming] sample farm replace failed:", error);
+    res.status(500).json({ message: "Could not replace the sample farm. It was left as it was." });
+  }
+});
+
+router.post("/outlines/preview", async (req, res) => {
+  outlineUpload.single("file")(req, res, async (error) => {
+    try {
+      if (error) {
+        const tooBig = typeof error === "object" && error !== null && "code" in error && error.code === "LIMIT_FILE_SIZE";
+        return res.status(400).json({ message: tooBig ? "The file must be 5 MB or smaller." : "The file could not be read." });
+      }
+      if (!(await allow(req, res, "read", "blocks"))) return;
+      const file = req.file;
+      if (!file) return res.status(400).json({ message: "Choose a .kml or .kmz file." });
+      const preview = await previewOutlines(file.originalname || "outlines.kml", file.buffer);
+      res.json(preview);
+    } catch (failure) {
+      const known = importFailure(failure);
+      if (known) return res.status(known.status).json({ message: known.message });
+      console.error("[Farming] outline preview failed:", failure);
+      res.status(500).json({ message: "Could not read the outlines." });
+    }
+  });
+});
+
+router.post("/outlines/import", async (req, res) => {
+  try {
+    const shapes = Array.isArray(req.body?.shapes) ? req.body.shapes as { kind?: string }[] : [];
+    const needsSettings = shapes.some((shape) => shape?.kind === "location");
+    const needsBlocks = shapes.some((shape) => shape?.kind === "block") || !needsSettings;
+    if (needsBlocks && !(await allow(req, res, "write", "blocks"))) return;
+    if (needsSettings && !(await allow(req, res, "write", "settings"))) return;
+    const saved = await importOutlines(req.body);
+    if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+    res.json({ warnings: saved.warnings });
+  } catch (error) {
+    console.error("[Farming] outline import failed:", error);
+    res.status(500).json({ message: "Could not import the outlines. Nothing was saved." });
   }
 });
 

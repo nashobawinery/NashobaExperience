@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
-import { farmBlocks, farmPlantings, farmRows } from "@shared/schema";
+import { farmBlocks, farmLocations, farmPlantings, farmRows } from "@shared/schema";
 import {
   inspectLine,
   inspectPolygon,
@@ -44,6 +44,7 @@ export type BlockRecord = {
   openToPyo: boolean;
   active: boolean;
   notes: string | null;
+  locationId: string | null;
   updatedAt: string;
   rows: BlockRowRecord[];
   plantings: BlockPlantingRecord[];
@@ -63,6 +64,7 @@ type ParsedBlock = {
   plantedYear: number | null;
   openToPyo: boolean;
   notes: string | null;
+  locationId: string;
   rows: ParsedRow[];
   plantings: ParsedPlanting[];
 };
@@ -188,6 +190,9 @@ function parseBlock(body: unknown): { ok: true; value: ParsedBlock } | { ok: fal
   if (!plantedYear.ok) return plantedYear;
   const notes = optionalText(input.notes, "Notes", 4000);
   if (!notes.ok) return notes;
+  const locationId = optionalText(input.locationId, "Location", 80);
+  if (!locationId.ok) return locationId;
+  if (!locationId.value) return fail("Choose a location.");
   if (typeof input.openToPyo !== "boolean") return fail("Pick-your-own must be yes or no.");
 
   if (!Array.isArray(input.rows)) return fail("Rows could not be read.");
@@ -263,6 +268,7 @@ function parseBlock(body: unknown): { ok: true; value: ParsedBlock } | { ok: fal
       plantedYear: plantedYear.value,
       openToPyo: input.openToPyo,
       notes: notes.value,
+      locationId: locationId.value,
       rows,
       plantings,
     },
@@ -307,6 +313,7 @@ function toBlockRecord(
     openToPyo: block.openToPyo,
     active: block.active,
     notes: block.notes,
+    locationId: block.locationId,
     updatedAt: isoTime(block.updatedAt),
     rows: blockRows.map((row) => ({
       id: row.id,
@@ -452,8 +459,8 @@ async function syncChildren(
   }
 }
 
-async function applyBlock(id: string | null, parsed: ParsedBlock, expectedMs: number | null): Promise<SaveResult> {
-  return db.transaction(async (tx) => {
+async function applyBlock(tx: FarmDb, id: string | null, parsed: ParsedBlock, expectedMs: number | null): Promise<SaveResult> {
+    let currentLocationId: string | null = null;
     if (id) {
       const [locked] = await tx.select().from(farmBlocks).where(eq(farmBlocks.id, id)).for("update");
       if (!locked) return { ok: false, status: 404, message: "Block not found." };
@@ -461,6 +468,14 @@ async function applyBlock(id: string | null, parsed: ParsedBlock, expectedMs: nu
       if (expectedMs === null || storedMs === null || storedMs !== expectedMs) {
         return { ok: false, status: 409, message: CONFLICT };
       }
+      currentLocationId = locked.locationId;
+    }
+    if (!id || currentLocationId !== parsed.locationId) {
+      const [location] = await tx.select({ id: farmLocations.id, active: farmLocations.active }).from(farmLocations)
+        .where(eq(farmLocations.id, parsed.locationId))
+        .for("update");
+      if (!location) return { ok: false, status: 400, message: "Choose a location." };
+      if (!location.active) return { ok: false, status: 400, message: "That location is retired. Choose an active location." };
     }
 
     const codeKey = parsed.code.toLowerCase();
@@ -527,6 +542,7 @@ async function applyBlock(id: string | null, parsed: ParsedBlock, expectedMs: nu
       plantedYear: parsed.plantedYear,
       openToPyo: parsed.openToPyo,
       notes: parsed.notes,
+      locationId: parsed.locationId,
       updatedAt: new Date(),
     };
 
@@ -539,17 +555,22 @@ async function applyBlock(id: string | null, parsed: ParsedBlock, expectedMs: nu
     const block = await readBlock(tx, saved.id);
     if (!block) return { ok: false, status: 404, message: "Block not found." };
     return { ok: true, block };
-  });
 }
 
 export async function createBlock(body: unknown): Promise<SaveResult> {
   const parsed = parseBlock(body);
   if (!parsed.ok) return { ok: false, status: 400, message: parsed.message };
   try {
-    return await applyBlock(null, parsed.value, null);
+    return await db.transaction((tx) => applyBlock(tx, null, parsed.value, null));
   } catch (error) {
     return uniqueOrThrow(error);
   }
+}
+
+export async function saveNewBlock(tx: FarmDb, body: unknown): Promise<SaveResult> {
+  const parsed = parseBlock(body);
+  if (!parsed.ok) return { ok: false, status: 400, message: parsed.message };
+  return applyBlock(tx, null, parsed.value, null);
 }
 
 export async function updateBlock(id: string, body: unknown): Promise<SaveResult> {
@@ -558,7 +579,7 @@ export async function updateBlock(id: string, body: unknown): Promise<SaveResult
   const expected = expectedUpdatedAt(body);
   if (!expected.ok) return { ok: false, status: 400, message: expected.message };
   try {
-    return await applyBlock(id, parsed.value, expected.value);
+    return await db.transaction((tx) => applyBlock(tx, id, parsed.value, expected.value));
   } catch (error) {
     return uniqueOrThrow(error);
   }

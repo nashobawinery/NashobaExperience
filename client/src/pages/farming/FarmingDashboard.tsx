@@ -13,16 +13,18 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import FarmBlocks from "./FarmBlocks";
+import FarmLocations from "./FarmLocations";
 
 type FarmSettings = {
   id: string;
   establishmentName: string;
-  postingLocation: string | null;
   insurerName: string | null;
   insuranceAmount: string | null;
-  mapCenterLat: string | null;
-  mapCenterLng: string | null;
   updatedAt: string;
+};
+
+type LocationList = {
+  locations: { isBase: boolean; isSample: boolean; active: boolean }[];
 };
 
 const laterTabs = [
@@ -48,34 +50,29 @@ export default function FarmingDashboard() {
   const settingsQuery = useQuery<FarmSettings>({
     queryKey: ["/api/farming/settings"],
   });
+  const locationsQuery = useQuery<LocationList>({
+    queryKey: ["/api/farming/locations"],
+  });
+  const sampleInUse = locationsQuery.data?.locations.some((location) => location.isBase && location.isSample && location.active) ?? false;
 
   const [establishmentName, setEstablishmentName] = useState("");
-  const [postingLocation, setPostingLocation] = useState("");
   const [insurerName, setInsurerName] = useState("");
   const [insuranceAmount, setInsuranceAmount] = useState("");
-  const [mapCenterLat, setMapCenterLat] = useState("");
-  const [mapCenterLng, setMapCenterLng] = useState("");
 
   useEffect(() => {
     const row = settingsQuery.data;
     if (!row) return;
     setEstablishmentName(row.establishmentName);
-    setPostingLocation(blank(row.postingLocation));
     setInsurerName(blank(row.insurerName));
     setInsuranceAmount(blank(row.insuranceAmount));
-    setMapCenterLat(blank(row.mapCenterLat));
-    setMapCenterLng(blank(row.mapCenterLng));
   }, [settingsQuery.data]);
 
   const save = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("PUT", "/api/farming/settings", {
         establishmentName,
-        postingLocation: postingLocation.trim() || null,
         insurerName: insurerName.trim() || null,
         insuranceAmount: insuranceAmount.trim() || null,
-        mapCenterLat: mapCenterLat.trim() || null,
-        mapCenterLng: mapCenterLng.trim() || null,
       });
       return res.json() as Promise<FarmSettings>;
     },
@@ -110,6 +107,11 @@ export default function FarmingDashboard() {
       </header>
 
       <main className="container py-6">
+        {sampleInUse && (
+          <p className="mb-4 rounded-md border border-amber-500 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
+            SAMPLE FARM: practice only
+          </p>
+        )}
         <Tabs defaultValue="today">
           <TabsList className="flex h-auto flex-wrap justify-start">
             <TabsTrigger value="today">Today</TabsTrigger>
@@ -140,7 +142,7 @@ export default function FarmingDashboard() {
               <CardHeader>
                 <CardTitle>Settings</CardTitle>
                 <CardDescription>
-                  Establishment, where the safety sheet is posted, and the insurance copied onto each spray.
+                  Establishment and the insurance copied onto each spray. Each location has its own map center and posting place.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -171,15 +173,6 @@ export default function FarmingDashboard() {
                       />
                     </div>
                     <div className="grid gap-2">
-                      <Label htmlFor="posting-location">Safety sheet posting location</Label>
-                      <Input
-                        id="posting-location"
-                        value={postingLocation}
-                        onChange={(event) => setPostingLocation(event.target.value)}
-                        disabled={!canSave || save.isPending}
-                      />
-                    </div>
-                    <div className="grid gap-2">
                       <Label htmlFor="insurer-name">Insurer</Label>
                       <Input
                         id="insurer-name"
@@ -198,28 +191,6 @@ export default function FarmingDashboard() {
                         disabled={!canSave || save.isPending}
                       />
                     </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="grid gap-2">
-                        <Label htmlFor="map-lat">Map center latitude</Label>
-                        <Input
-                          id="map-lat"
-                          inputMode="decimal"
-                          value={mapCenterLat}
-                          onChange={(event) => setMapCenterLat(event.target.value)}
-                          disabled={!canSave || save.isPending}
-                        />
-                      </div>
-                      <div className="grid gap-2">
-                        <Label htmlFor="map-lng">Map center longitude</Label>
-                        <Input
-                          id="map-lng"
-                          inputMode="decimal"
-                          value={mapCenterLng}
-                          onChange={(event) => setMapCenterLng(event.target.value)}
-                          disabled={!canSave || save.isPending}
-                        />
-                      </div>
-                    </div>
                     {settingsQuery.data?.updatedAt && (
                       <p className="text-sm text-muted-foreground">
                         Last saved {new Date(settingsQuery.data.updatedAt).toLocaleString()}
@@ -234,6 +205,21 @@ export default function FarmingDashboard() {
                     )}
                   </form>
                 )}
+              </CardContent>
+            </Card>
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>Locations</CardTitle>
+                <CardDescription>
+                  Land that does not touch the main farm. Retire a location instead of deleting it. The main farm can only be replaced.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FarmLocations
+                  canWrite={canSave}
+                  onSaved={(title) => toast({ title })}
+                  onError={(title, error) => toast({ title, description: error.message.replace(/^\d+:\s*/, ""), variant: "destructive" })}
+                />
               </CardContent>
             </Card>
           </TabsContent>

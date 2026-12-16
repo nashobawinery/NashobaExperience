@@ -74,8 +74,8 @@ const NAV_GROUPS: { id: string; title: string; keys: string[] }[] = [
   { id: "guest", title: "Guest Experience", keys: ["tasting", "reservations", "apple_game", "experience"] },
   { id: "support", title: "Customer Support", keys: ["support"] },
   { id: "marketing", title: "Marketing", keys: ["media_center", "media_library", "rcc", "command_center"] },
-  { id: "operations", title: "Operations", keys: ["operations", "farming", "cellartraks", "b2b", "department_calendar", "compliance", "sop", "maintenance", "inventory", "staff_reporting"] },
-  { id: "staff", title: "Staff Management", keys: ["staff_dashboard", "lms", "hr"] },
+  { id: "operations", title: "Operations", keys: ["operations", "farming", "cellartraks", "b2b", "department_calendar", "compliance", "maintenance"] },
+  { id: "staff", title: "Staff Management", keys: ["staff_dashboard", "staff_reporting", "sop", "lms", "hr"] },
   { id: "finance", title: "Finance", keys: ["accounting", "reports"] },
 ];
 
@@ -88,10 +88,16 @@ function groupIdForModule(module: { moduleKey: string; moduleName: string; route
   if (name.includes("command") || route.includes("command") || name.includes("marketing") || name.includes("media")) return "marketing";
   if (name.includes("support")) return "support";
   if (name.includes("account") || name.includes("finance") || name.includes("report")) return "finance";
-  if (name.includes("staff") || name.includes("learning") || name.includes("human resource")) return "staff";
+  if (name.includes("staff") || name.includes("learning") || name.includes("human resource") || name.includes("operating procedure") || name.includes("sop")) return "staff";
   if (name.includes("cellar") || name.includes("wholesale") || name.includes("b2b") || name.includes("farm")) return "operations";
   if (name.includes("reserv") || name.includes("tasting") || name.includes("guest") || name.includes("apple")) return "guest";
   return "operations";
+}
+
+const LINKABLE_WHILE_BUILDING = new Set(["farming", "sop"]);
+
+function isHubLink(module: { moduleKey: string; status: ModuleStatus }): boolean {
+  return module.status === "active" || LINKABLE_WHILE_BUILDING.has(module.moduleKey);
 }
 
 const navHeadingClass = "px-3 mb-2 border-b border-white/30 pb-1 text-lg font-semibold text-white";
@@ -227,7 +233,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
     return rbac?.moduleAccess[moduleKey] === true;
   };
 
-  const hiddenMergedModuleKeys = new Set(["daily_reports", "procedures"]);
+  const hiddenMergedModuleKeys = new Set(["daily_reports", "procedures", "inventory"]);
 
   // Filter modules to show only those the user has access to (hide inactive and merged legacy modules)
   const accessibleModules = modules?.filter(module =>
@@ -252,13 +258,13 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
       }),
   })).filter((group) => group.modules.length > 0);
 
-  const modulesWithoutAdminSuffix = ['/command-center', '/cellartraks', '/media-center'];
+  const modulesWithoutAdminSuffix = ['/command-center', '/cellartraks', '/media-center', '/farming', '/sop'];
 
   const navigateToModule = (routePrefix: string, status: ModuleStatus, moduleKey: string) => {
     if (!hasModuleAccess(moduleKey)) {
       return;
     }
-    if (status === 'active') {
+    if (isHubLink({ moduleKey, status })) {
       const external = cellartraksHrefForModule(moduleKey);
       if (external) {
         window.location.assign(external);
@@ -395,7 +401,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
                 <div className="space-y-0.5">
                   {group.modules.map((module) => {
                     const external = cellartraksHrefForModule(module.moduleKey);
-                    const open = module.status === "active";
+                    const open = isHubLink(module);
                     return (
                       <button
                         key={module.id}
@@ -599,7 +605,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                     {group.modules.map((module) => {
                       const IconComponent = iconMap[module.icon || ''] || Package;
-                      const isClickable = module.status === 'active';
+                      const isClickable = isHubLink(module);
                       return (
                         <Card
                           key={module.id}

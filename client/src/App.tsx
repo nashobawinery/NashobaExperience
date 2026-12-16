@@ -62,6 +62,7 @@ const AccessControl = lazy(() => import("@/pages/AccessControl"));
 const ModuleManagement = lazy(() => import("@/pages/ModuleManagement"));
 const ProceduresComingSoon = lazy(() => import("@/pages/ComingSoon").then(m => ({ default: m.ProceduresComingSoon })));
 const AppleGameComingSoon = lazy(() => import("@/pages/ComingSoon").then(m => ({ default: m.AppleGameComingSoon })));
+const SopComingSoon = lazy(() => import("@/pages/ComingSoon").then(m => ({ default: m.SopComingSoon })));
 const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
 const FutureConcepts = lazy(() => import("@/pages/FutureConcepts"));
 const EnhancementRequests = lazy(() => import("@/pages/EnhancementRequests"));
@@ -733,6 +734,14 @@ function AppleGameComingSoonRoute() {
   return (
     <Suspense fallback={<PageLoader />}>
       <AppleGameComingSoon />
+    </Suspense>
+  );
+}
+
+function SopComingSoonRoute() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <SopComingSoon />
     </Suspense>
   );
 }
@@ -1561,6 +1570,8 @@ function Router() {
         <Route path="/events" component={SpecialEventsPublicRoute} />
         <Route path="/toast-connect" component={ToastConnectRoute} />
         <Route path="/apple-game" component={AppleGameComingSoonRoute} />
+        <Route path="/sop/admin" component={SopComingSoonRoute} />
+        <Route path="/sop" component={SopComingSoonRoute} />
         <Route path="/reset-password" component={ResetPasswordRoute} />
         <Route path="/unsubscribe" component={UnsubscribeRoute} />
         <Route path="/future-concepts" component={FutureConceptsRoute} />
