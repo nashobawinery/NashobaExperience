@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FarmingChangeRequest } from "@/components/EnhancementLauncher";
 import FarmBlocks from "./FarmBlocks";
+import FarmCatalog from "./FarmCatalog";
 import FarmLocations from "./FarmLocations";
 
 type FarmSettings = {
@@ -39,6 +40,15 @@ function blank(value: string | null | undefined): string {
   return value ?? "";
 }
 
+function tabFromAddress(): string {
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("tab");
+  const known = new Set(["today", "map", "sprays", "products", "compliance", "settings"]);
+  if (requested && known.has(requested)) return requested;
+  if (["fruit", "problem", "type", "group", "q"].some((key) => params.get(key))) return "products";
+  return "today";
+}
+
 export default function FarmingDashboard() {
   const { toast } = useToast();
   const { user, rbac, canEdit } = useAuth();
@@ -47,6 +57,18 @@ export default function FarmingDashboard() {
     user?.globalRole === "admin" ||
     rbac?.isGlobalAdmin === true ||
     canEdit("farming", "settings");
+  const canImportProducts =
+    user?.globalRole === "super_admin" ||
+    user?.globalRole === "admin" ||
+    rbac?.isGlobalAdmin === true ||
+    canEdit("farming", "products");
+  const [tab, setTab] = useState(tabFromAddress);
+  function chooseTab(value: string) {
+    setTab(value);
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", value);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+  }
 
   const settingsQuery = useQuery<FarmSettings>({
     queryKey: ["/api/farming/settings"],
@@ -116,7 +138,7 @@ export default function FarmingDashboard() {
             SAMPLE FARM: practice only
           </p>
         )}
-        <Tabs defaultValue="today">
+        <Tabs value={tab} onValueChange={chooseTab}>
           <TabsList className="flex h-auto flex-wrap justify-start">
             <TabsTrigger value="today">Today</TabsTrigger>
             <TabsTrigger value="map">Map</TabsTrigger>
@@ -130,15 +152,21 @@ export default function FarmingDashboard() {
             <FarmBlocks />
           </TabsContent>
 
-          {laterTabs.map((tab) => (
-            <TabsContent key={tab.id} value={tab.id}>
-              <Card>
-                <CardHeader>
-                  <CardTitle>{tab.label}</CardTitle>
-                  <CardDescription>This tab is not built yet.</CardDescription>
-                </CardHeader>
-              </Card>
-            </TabsContent>
+          {laterTabs.map((item) => (
+            item.id === "products" ? (
+              <TabsContent key={item.id} value={item.id}>
+                <FarmCatalog canImport={canImportProducts} />
+              </TabsContent>
+            ) : (
+              <TabsContent key={item.id} value={item.id}>
+                <Card>
+                  <CardHeader>
+                    <CardTitle>{item.label}</CardTitle>
+                    <CardDescription>This tab is not built yet.</CardDescription>
+                  </CardHeader>
+                </Card>
+              </TabsContent>
+            )
           ))}
 
           <TabsContent value="settings">

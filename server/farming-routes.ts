@@ -15,6 +15,7 @@ import {
   type LocationActor,
 } from "./farming-locations";
 import { importFailure, importOutlines, previewOutlines } from "./farming-import";
+import { catalogMeta, readCatalogSearch, searchCatalog, startCatalogImport } from "./farming-catalog";
 import {
   getUserPermissions,
   hasFeaturePermission,
@@ -299,6 +300,37 @@ router.post("/outlines/preview", async (req, res) => {
       res.status(500).json({ message: "Could not read the outlines." });
     }
   });
+});
+
+router.get("/catalog/meta", async (req, res) => {
+  if (!(await allow(req, res, "read", "products"))) return;
+  const search = readCatalogSearch(req.query as Record<string, unknown>);
+  if (!search.ok) return res.status(400).json({ message: search.message });
+  try {
+    res.json(await catalogMeta(search.value));
+  } catch (error) {
+    console.error("[Farming] catalog filters failed:", error);
+    res.status(500).json({ message: "Could not load the catalog filters." });
+  }
+});
+
+router.get("/catalog", async (req, res) => {
+  if (!(await allow(req, res, "read", "products"))) return;
+  const search = readCatalogSearch(req.query as Record<string, unknown>);
+  if (!search.ok) return res.status(400).json({ message: search.message });
+  try {
+    res.json(await searchCatalog(search.value));
+  } catch (error) {
+    console.error("[Farming] catalog search failed:", error);
+    res.status(500).json({ message: "Could not search the catalog." });
+  }
+});
+
+router.post("/catalog/import", async (req, res) => {
+  if (!(await allow(req, res, "write", "products"))) return;
+  const started = startCatalogImport(actor(req).userId);
+  if (!started.ok) return res.status(409).json({ message: started.message });
+  res.status(202).json({ message: "The catalog import has started." });
 });
 
 router.post("/outlines/import", async (req, res) => {

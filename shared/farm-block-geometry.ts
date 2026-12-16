@@ -3,7 +3,7 @@ import booleanContains from "@turf/boolean-contains";
 import booleanIntersects from "@turf/boolean-intersects";
 import { kinks } from "@turf/kinks";
 
-export const BLOCK_CROPS = ["apple", "grape", "peach", "pear", "plum", "cherry", "blueberry", "other"] as const;
+export const BLOCK_CROPS = ["apple", "grape", "peach", "pear", "plum", "cherry", "blueberry", "strawberry", "raspberry", "blackberry", "nectarine", "apricot", "currant", "gooseberry", "elderberry", "quince", "other"] as const;
 export type BlockCrop = (typeof BLOCK_CROPS)[number];
 
 const SQUARE_METERS_PER_ACRE = 4046.8564224;
