@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { DOMParser } from "@xmldom/xmldom";
 import { kml } from "@tmcw/togeojson";
 import { unzipSync } from "fflate";
-import type { Feature, FeatureCollection, Geometry, Position } from "geojson";
+import type { Feature, Geometry, Position } from "geojson";
 import { db } from "./db";
 import { farmBlocks, farmLocations } from "@shared/schema";
 import { saveNewBlock } from "./farming-blocks";
@@ -93,7 +93,7 @@ function polygonsOf(geometry: Geometry, name: string, shapes: { name: string; bo
   skipped.push({ name, reason: "Only polygons are imported." });
 }
 
-function featureName(feature: Feature, index: number): string {
+function featureName(feature: Feature<Geometry | null>, index: number): string {
   const raw = feature.properties && typeof feature.properties === "object" ? (feature.properties as { name?: unknown }).name : null;
   if (typeof raw === "string" && raw.trim()) return raw.trim().slice(0, 200);
   return `Shape ${index + 1}`;
@@ -106,7 +106,7 @@ function shapesFromKml(text: string, skipped: OutlinePreview["skipped"]): { name
   const document = new DOMParser({
     onError: () => undefined,
   }).parseFromString(text, "text/xml");
-  let collection: FeatureCollection;
+  let collection: ReturnType<typeof kml>;
   try {
     collection = kml(document);
   } catch {
@@ -128,7 +128,7 @@ function kmlText(bytes: Uint8Array, skipped: OutlinePreview["skipped"]): { name:
   return shapesFromKml(new TextDecoder("utf-8", { fatal: false }).decode(bytes), skipped);
 }
 
-export function readOutlineFile(filename: string, bytes: Buffer): OutlinePreview {
+export function readOutlineFile(filename: string, bytes: Buffer): { shapes: { name: string; boundary: unknown }[]; skipped: OutlinePreview["skipped"] } {
   const lower = filename.toLowerCase();
   const skipped: OutlinePreview["skipped"] = [];
   let raw: { name: string; boundary: unknown }[] = [];
@@ -160,7 +160,7 @@ export function readOutlineFile(filename: string, bytes: Buffer): OutlinePreview
     throw new ImportError(400, "Choose a .kml or .kmz file.");
   }
   if (raw.length > MAX_SHAPES) throw new ImportError(400, "A file can have at most 200 shapes.");
-  return { shapes: raw.map((shape) => ({ name: shape.name, boundary: shape.boundary, acres: "", blockAcresOk: false, suggestedLocationId: null, overlaps: [] })), skipped };
+  return { shapes: raw, skipped };
 }
 
 export async function previewOutlines(filename: string, bytes: Buffer): Promise<OutlinePreview> {
@@ -170,7 +170,6 @@ export async function previewOutlines(filename: string, bytes: Buffer): Promise<
     active: farmLocations.active,
     centerLat: farmLocations.centerLat,
     centerLng: farmLocations.centerLng,
-    boundary: farmLocations.boundary,
   }).from(farmLocations);
   const centers = locations.flatMap((location) => {
     if (!location.active || location.centerLat === null || location.centerLng === null) return [];

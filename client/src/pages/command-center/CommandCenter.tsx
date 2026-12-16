@@ -13,7 +13,7 @@ import {
   Users, BarChart3, Search, Award, Gift, Zap, Share2, Plug,
   ChevronDown, ChevronRight, LayoutDashboard, TrendingUp,
   BookOpen, Store, Check, Crosshair, MessageSquare, UserPlus,
-  UtensilsCrossed, Wand2, CalendarDays, Rocket, Gauge, Sparkles, FileText, Printer, Home
+  UtensilsCrossed, Wand2, CalendarDays, Rocket, Gauge, Sparkles, FileText, Printer, Home, LineChart
 } from "lucide-react";
 
 import { TargetingOverview, RoiProjections } from "./TargetingDashboard";
@@ -27,6 +27,7 @@ import { MarketingScorecard } from "./MarketingScorecard";
 import { QuickPromotions } from "./QuickPromotions";
 import QuickBooksSync from "./QuickBooksSync";
 import { PageDocBanner } from "@/components/PageDocBanner";
+import { GoogleAnalyticsPanel, type WebsiteReport } from "./GoogleAnalytics";
 
 import {
   WeekSelector,
@@ -130,6 +131,7 @@ const NAV_SECTIONS: NavSection[] = [
     icon: Megaphone,
     defaultOpen: false,
     items: [
+      { id: "google-analytics", label: "Google Analytics", icon: LineChart },
       { id: "sms-campaigns", label: "SMS Campaigns", icon: MessageSquare },
       { id: "campaigns", label: "Campaigns", icon: Gift },
       { id: "automations", label: "Automations", icon: Zap },
@@ -430,6 +432,17 @@ const PAGE_DOC_INFO: Record<string, DocInfo> = {
       "Multiple Toast locations can be connected for consolidated reporting.",
     ],
   },
+  "google-analytics": {
+    summary: "Google Analytics performance emails are filed here. Each report is kept, and the chart shows how visitors, time on site, and pages change from one report to the next.",
+    details: [
+      "Forward the Google Analytics performance email to support@nashobawinery.com. It leaves the support inbox and is filed here.",
+      "The trend chart uses every filed report, oldest to newest.",
+      "Page rows compare views with the previous filed report when that page appeared before.",
+    ],
+    tips: [
+      "The first report is a single point. The line appears after the next email is filed.",
+    ],
+  },
   "qb-sync": {
     summary: "Import EKOS wholesale invoices from QuickBooks — maps invoice line items to your internal product catalog and tracks payment status.",
     details: [
@@ -581,6 +594,8 @@ function CombinedDashboard({
         </Card>
       </div>
 
+      <GoogleAnalyticsSnapshot />
+
       {activeWeek?.focusStatement && (
         <Card>
           <CardContent className="p-4">
@@ -596,8 +611,40 @@ function CombinedDashboard({
   );
 }
 
+function GoogleAnalyticsSnapshot() {
+  const { data } = useQuery<WebsiteReport[]>({
+    queryKey: ["/api/rcc/website-reports"],
+  });
+  const latest = data?.[0];
+  const open = () => {
+    window.dispatchEvent(new CustomEvent("rcc-navigate", { detail: "google-analytics" }));
+  };
+
+  return (
+    <Card data-testid="google-analytics-snapshot">
+      <CardContent className="p-4 flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h3 className="text-sm font-semibold">Google Analytics</h3>
+          {latest ? (
+            <p className="text-sm text-muted-foreground mt-1">
+              {new Date(latest.periodEnd + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+              {" · "}
+              {latest.activeUsers != null ? `${latest.activeUsers.toLocaleString("en-US")} active users` : "Report filed"}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground mt-1">No performance report filed yet.</p>
+          )}
+        </div>
+        <Button variant="outline" size="sm" onClick={open} data-testid="button-open-google-analytics">
+          Open Google Analytics
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function CommandCenter() {
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
   const [activeSection, setActiveSection] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("section") || "dashboard";
@@ -620,6 +667,9 @@ export default function CommandCenter() {
       const section = (e as CustomEvent<string>).detail;
       if (section) {
         setActiveSection(section);
+        const params = new URLSearchParams(window.location.search);
+        params.set("section", section);
+        window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
         const parent = NAV_SECTIONS.find(ns => ns.items.some(i => i.id === section));
         if (parent) setExpandedSections(prev => ({ ...prev, [parent.id]: true }));
       }
@@ -627,6 +677,14 @@ export default function CommandCenter() {
     window.addEventListener("rcc-navigate", handler);
     return () => window.removeEventListener("rcc-navigate", handler);
   }, []);
+
+  useEffect(() => {
+    const section = new URLSearchParams(window.location.search).get("section");
+    if (!section) return;
+    setActiveSection(section);
+    const parent = NAV_SECTIONS.find((item) => item.items.some((nav) => nav.id === section));
+    if (parent) setExpandedSections((prev) => ({ ...prev, [parent.id]: true }));
+  }, [location]);
 
   const { data: weeks, isLoading: weeksLoading } = useQuery<RccWeek[]>({
     queryKey: ["/api/rcc/weeks"],
@@ -757,6 +815,9 @@ export default function CommandCenter() {
         break;
       case "rfm":
         sectionContent = <RfmTab />;
+        break;
+      case "google-analytics":
+        sectionContent = <GoogleAnalyticsPanel />;
         break;
       case "sms-campaigns":
         sectionContent = <SmsCampaignsTab />;
@@ -899,6 +960,9 @@ export default function CommandCenter() {
                           }`}
                           onClick={() => {
                             setActiveSection(item.id);
+                            const params = new URLSearchParams(window.location.search);
+                            params.set("section", item.id);
+                            window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
                           }}
                           data-testid={`button-nav-${item.id}`}
                         >

@@ -69,6 +69,12 @@ export function parseGoogleAnalyticsReport(
   };
 }
 
+/** Percent change from one filed report to the next. Null when the earlier value is missing or zero. */
+export function changeFromPrevious(previous: number | null, current: number | null): number | null {
+  if (previous == null || current == null || previous === 0) return null;
+  return Math.round(((current - previous) / Math.abs(previous)) * 1000) / 10;
+}
+
 export function describeWebsiteReport(report: GoogleAnalyticsReport): string {
   const parts: string[] = [];
   if (report.activeUsers != null) {

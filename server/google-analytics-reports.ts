@@ -85,7 +85,7 @@ export async function saveWebsiteReport(
   );
 }
 
-export async function listWebsiteReports(limit = 12): Promise<WebsiteReportRecord[]> {
+export async function listWebsiteReports(limit = 48): Promise<WebsiteReportRecord[]> {
   await ensureWebsiteReports();
   const result = await pool.query(
     `SELECT id,

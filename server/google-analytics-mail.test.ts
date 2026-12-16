@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseGoogleAnalyticsReport } from "./google-analytics-mail";
+import { changeFromPrevious, parseGoogleAnalyticsReport } from "./google-analytics-mail";
 
 const reportBody = `
 Your Google Analytics performance report for November 18th - December 15th
@@ -98,6 +98,13 @@ test("a january report keeps december in the prior year", () => {
   );
   assert.equal(report?.periodStart, "2026-12-18");
   assert.equal(report?.periodEnd, "2027-01-15");
+});
+
+test("trend compares a filed report with the one before it", () => {
+  assert.equal(changeFromPrevious(7300, 8000), 9.6);
+  assert.equal(changeFromPrevious(100, 50), -50);
+  assert.equal(changeFromPrevious(0, 50), null);
+  assert.equal(changeFromPrevious(null, 50), null);
 });
 
 test("ordinary support mail is ignored", () => {
