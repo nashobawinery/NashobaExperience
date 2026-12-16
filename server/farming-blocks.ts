@@ -603,6 +603,14 @@ async function setBlockActive(id: string, active: boolean, body: unknown): Promi
     if (storedMs === null || storedMs !== expected.value) {
       return { ok: false, status: 409, message: CONFLICT };
     }
+    if (active && locked.locationId) {
+      const [location] = await tx.select({ id: farmLocations.id, active: farmLocations.active }).from(farmLocations)
+        .where(eq(farmLocations.id, locked.locationId))
+        .for("update");
+      if (location && !location.active) {
+        return { ok: false, status: 400, message: "This block's location is retired. Move on with a new block on an active location." };
+      }
+    }
     await tx.update(farmBlocks).set({ active, updatedAt: new Date() }).where(eq(farmBlocks.id, id));
     const block = await readBlock(tx, id);
     if (!block) return { ok: false, status: 404, message: "Block not found." };

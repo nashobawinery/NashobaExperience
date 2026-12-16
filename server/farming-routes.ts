@@ -275,13 +275,19 @@ router.post("/locations/:id/replace", async (req, res) => {
 });
 
 router.post("/outlines/preview", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "blocks"))) return;
+  } catch (failure) {
+    console.error("[Farming] outline preview failed:", failure);
+    res.status(500).json({ message: "Could not read the outlines." });
+    return;
+  }
   outlineUpload.single("file")(req, res, async (error) => {
     try {
       if (error) {
         const tooBig = typeof error === "object" && error !== null && "code" in error && error.code === "LIMIT_FILE_SIZE";
         return res.status(400).json({ message: tooBig ? "The file must be 5 MB or smaller." : "The file could not be read." });
       }
-      if (!(await allow(req, res, "read", "blocks"))) return;
       const file = req.file;
       if (!file) return res.status(400).json({ message: "Choose a .kml or .kmz file." });
       const preview = await previewOutlines(file.originalname || "outlines.kml", file.buffer);

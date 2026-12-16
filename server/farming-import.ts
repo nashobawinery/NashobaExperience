@@ -100,7 +100,7 @@ function featureName(feature: Feature<Geometry | null>, index: number): string {
 }
 
 function shapesFromKml(text: string, skipped: OutlinePreview["skipped"]): { name: string; boundary: unknown }[] {
-  if (/DOCTYPE/i.test(text) || /ENTITY/i.test(text)) {
+  if (/<!DOCTYPE/i.test(text) || /<!ENTITY/i.test(text)) {
     throw new ImportError(400, "This file was refused because it contains DOCTYPE or ENTITY.");
   }
   const document = new DOMParser({
