@@ -464,18 +464,12 @@ export async function createInvitation(body: unknown): Promise<InviteResult & { 
   if (openDates.length === 0) throw new MusicBookingError(400, "That period has no upcoming Saturdays or Sundays");
 
   const uniqueIds = Array.from(new Set(input.musicianIds));
-  const [musicians, prior] = await Promise.all([
-    db.select().from(mediaMusicians).where(and(eq(mediaMusicians.isApproved, true), eq(mediaMusicians.isActive, true))),
-    db.select().from(mediaMusicDateRequests),
-  ]);
+  const musicians = await db.select().from(mediaMusicians).where(and(eq(mediaMusicians.isApproved, true), eq(mediaMusicians.isActive, true)));
   const byId = new Map(musicians.map((musician) => [musician.id, musician]));
-  const already = new Set(prior.filter((request) => request.emailSentAt || request.status === "approved").map((request) => request.musicianId));
   const chosen = uniqueIds.map((id) => byId.get(id));
   if (chosen.some((musician) => !musician)) throw new MusicBookingError(400, "Choose approved musicians only");
   const missingEmail = chosen.filter((musician) => musician && !musician.contactEmail?.trim()).map((musician) => musician!.name);
   if (missingEmail.length > 0) throw new MusicBookingError(400, `Add an email address for ${missingEmail.join(", ")}`);
-  const repeat = chosen.filter((musician) => musician && already.has(musician.id)).map((musician) => musician!.name);
-  if (repeat.length > 0) throw new MusicBookingError(400, `${repeat.join(", ")} already received an invitation`);
 
   const [invitation] = await db.insert(mediaMusicBookingSeasons).values({
     name: input.name,

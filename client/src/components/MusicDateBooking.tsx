@@ -122,12 +122,7 @@ export default function MusicDateBooking() {
     setSeeded(true);
   }, [data, seeded]);
 
-  const laterRound = (data?.musicians.some((musician) => musician.alreadyInvited) ?? false);
-  const eligible = (data?.musicians ?? []).filter((musician) => {
-    if (musician.booked) return false;
-    if (laterRound && musician.alreadyInvited) return false;
-    return true;
-  });
+  const eligible = data?.musicians ?? [];
   const selectableIds = eligible.filter((musician) => musician.contactEmail).map((musician) => musician.id);
 
   const refresh = () => {
@@ -208,7 +203,7 @@ export default function MusicDateBooking() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground" data-testid="text-program-defaults">
-        Each invitation uses the Pavilion program: {program}. A sent invitation moves to Sent. New stays empty so the next one can be written. Replies wait in Inbox.
+        Each invitation uses the Pavilion program: {program}. Any approved musician can be included. Days already booked in this period stay blocked on the email. A sent invitation moves to Sent, and replies wait in Inbox.
       </p>
 
       <Tabs value={panel} onValueChange={setPanel}>
@@ -261,9 +256,7 @@ export default function MusicDateBooking() {
           <div>
             <h3 className="font-semibold">New invitation</h3>
             <p className="text-sm text-muted-foreground">
-              {laterRound
-                ? "These musicians have not received an invitation yet."
-                : "Choose who receives this first email. Nobody is selected until you check them."}
+              Choose who receives this email. Nobody is selected until you check them.
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -293,16 +286,14 @@ export default function MusicDateBooking() {
                 data-testid="input-invitation-body"
               />
               <p className="text-xs text-muted-foreground">
-                {"{{name}}"} becomes the musician's name. The calendar of open Saturdays and Sundays is added after this letter.
+                {"{{name}}"} becomes the musician's name. The calendar is added after this letter. Days already booked in this period are gray and cannot be chosen.
               </p>
             </div>
           </div>
 
           {eligible.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="text-no-eligible-musicians">
-              {data.musicians.length === 0
-                ? "Approve musicians before sending an invitation."
-                : "Every approved musician has already received an invitation or is already booked."}
+              Approve musicians before sending an invitation.
             </p>
           ) : (
             <div className="space-y-2">
