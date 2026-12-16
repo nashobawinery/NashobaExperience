@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { farmSettings } from "@shared/schema";
-import { createBlock, listBlocks, retireBlock, updateBlock } from "./farming-blocks";
+import { createBlock, listBlocks, restoreBlock, retireBlock, updateBlock } from "./farming-blocks";
 import {
   getUserPermissions,
   hasFeaturePermission,
@@ -112,12 +112,24 @@ router.put("/blocks/:id", async (req, res) => {
 router.post("/blocks/:id/retire", async (req, res) => {
   try {
     if (!(await allow(req, res, "write", "blocks"))) return;
-    const saved = await retireBlock(req.params.id);
+    const saved = await retireBlock(req.params.id, req.body);
     if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
     res.json(saved.block);
   } catch (error) {
     console.error("[Farming] block retire failed:", error);
     res.status(500).json({ message: "Could not retire the block." });
+  }
+});
+
+router.post("/blocks/:id/restore", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "blocks"))) return;
+    const saved = await restoreBlock(req.params.id, req.body);
+    if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+    res.json(saved.block);
+  } catch (error) {
+    console.error("[Farming] block restore failed:", error);
+    res.status(500).json({ message: "Could not restore the block." });
   }
 });
 

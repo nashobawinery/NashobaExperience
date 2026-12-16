@@ -21,8 +21,9 @@ export type BlockDraft = {
   acresFollowsMap: boolean;
   boundary: PolygonGeometry | null;
   active: boolean;
-  rows: { rowLabel: string; line: LineGeometry | null }[];
-  plantings: { variety: string; plantCount: string; rowLabel: string }[];
+  updatedAt: string | null;
+  rows: { id: string | null; rowLabel: string; line: LineGeometry | null }[];
+  plantings: { id: string | null; variety: string; plantCount: string; rowLabel: string }[];
 };
 
 export type ShapeMode = "none" | "polygon" | "edit" | "line";
@@ -53,6 +54,7 @@ export function emptyBlockDraft(): BlockDraft {
     acresFollowsMap: true,
     boundary: null,
     active: true,
+    updatedAt: null,
     rows: [],
     plantings: [],
   };
@@ -72,6 +74,7 @@ export default function BlockForm({
   onFinishOutline,
   onSave,
   onRetire,
+  onRestore,
 }: {
   draft: BlockDraft;
   canWrite: boolean;
@@ -84,8 +87,9 @@ export default function BlockForm({
   onShapeMode: (mode: ShapeMode) => void;
   onDrawLine: (rowLabel: string) => void;
   onFinishOutline: () => void;
-  onSave: () => void;
+  onSave: (draft: BlockDraft) => void;
   onRetire: () => void;
+  onRestore: () => void;
 }) {
   const locked = !canWrite || saving;
   const [rowFrom, setRowFrom] = useState("1");
@@ -118,14 +122,26 @@ export default function BlockForm({
       setRowError("Enter a row range such as 1 to 24.");
       return;
     }
-    setRowError("");
-    const kept = new Map(draft.rows.map((row) => [row.rowLabel, row.line]));
-    const rows = [];
     const labels = new Set<string>();
+    for (let number = start; number <= end; number += 1) labels.add(String(number));
+    const dropped = draft.rows.filter((row) => !labels.has(row.rowLabel));
+    const listed = dropped.filter((row) => row.line || draft.plantings.some((planting) => planting.rowLabel === row.rowLabel));
+    if (listed.length > 0) {
+      const details = listed.map((row) => {
+        const varieties = draft.plantings.filter((planting) => planting.rowLabel === row.rowLabel).map((planting) => planting.variety);
+        const parts = [row.line ? "line" : null, ...varieties].filter((part): part is string => Boolean(part));
+        return `Row ${row.rowLabel}: ${parts.join(", ")}`;
+      });
+      const confirmed = window.confirm(`These rows have a line or a variety and will be dropped:\n\n${details.join("\n")}\n\nVarieties on those rows move to the whole block. Lines on those rows are removed.\n\nContinue?`);
+      if (!confirmed) return;
+    }
+    setRowError("");
+    const kept = new Map(draft.rows.map((row) => [row.rowLabel, row]));
+    const rows: BlockDraft["rows"] = [];
     for (let number = start; number <= end; number += 1) {
       const rowLabel = String(number);
-      labels.add(rowLabel);
-      rows.push({ rowLabel, line: kept.get(rowLabel) ?? null });
+      const existing = kept.get(rowLabel);
+      rows.push({ id: existing?.id ?? null, rowLabel, line: existing?.line ?? null });
     }
     onChange({
       ...draft,
@@ -141,7 +157,7 @@ export default function BlockForm({
     if (!name) return;
     onChange({
       ...draft,
-      plantings: [...draft.plantings, { variety: name, plantCount, rowLabel: plantingRow === "block" ? "" : plantingRow }],
+      plantings: [...draft.plantings, { id: null, variety: name, plantCount, rowLabel: plantingRow === "block" ? "" : plantingRow }],
     });
     setVariety("");
     setPlantCount("");
@@ -149,12 +165,33 @@ export default function BlockForm({
 
   const linesDrawn = draft.rows.filter((row) => row.line).map((row) => row.rowLabel);
 
+  function draftForSave(): BlockDraft {
+    const name = variety.trim();
+    if (!name) return draft;
+    return {
+      ...draft,
+      plantings: [...draft.plantings, {
+        id: null,
+        variety: name,
+        plantCount,
+        rowLabel: plantingRow === "block" ? "" : plantingRow,
+      }],
+    };
+  }
+
   return (
     <form
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canWrite) onSave();
+        if (!canWrite) return;
+        const next = draftForSave();
+        if (next !== draft) {
+          onChange(next);
+          setVariety("");
+          setPlantCount("");
+        }
+        onSave(next);
       }}
     >
       <div className="flex items-center justify-between gap-2">
@@ -349,6 +386,9 @@ export default function BlockForm({
           <Button type="submit" disabled={saving}>{saving ? "Saving..." : "Save block"}</Button>
           {draft.id && draft.active && (
             <Button type="button" variant="outline" disabled={saving} onClick={onRetire}>Retire block</Button>
+          )}
+          {draft.id && !draft.active && (
+            <Button type="button" variant="outline" disabled={saving} onClick={onRestore}>Restore block</Button>
           )}
         </div>
       )}

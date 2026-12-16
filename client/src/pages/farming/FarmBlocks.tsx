@@ -43,8 +43,9 @@ type BlockRecord = {
   openToPyo: boolean;
   active: boolean;
   notes: string | null;
-  rows: { rowLabel: string; line: LineGeometry | null }[];
-  plantings: { variety: string; plantCount: number | null; rowLabel: string | null }[];
+  updatedAt: string;
+  rows: { id: string; rowLabel: string; line: LineGeometry | null }[];
+  plantings: { id: string; variety: string; plantCount: number | null; rowLabel: string | null; removedOn: string | null }[];
 };
 
 function cropOf(value: string): BlockCrop {
@@ -68,8 +69,10 @@ function toDraft(block: BlockRecord): BlockDraft {
     acresFollowsMap: mapped != null && mapped === stated,
     boundary: block.boundary,
     active: block.active,
-    rows: block.rows.map((row) => ({ rowLabel: row.rowLabel, line: row.line })),
-    plantings: block.plantings.map((planting) => ({
+    updatedAt: block.updatedAt,
+    rows: block.rows.map((row) => ({ id: row.id, rowLabel: row.rowLabel, line: row.line })),
+    plantings: block.plantings.filter((planting) => !planting.removedOn).map((planting) => ({
+      id: planting.id,
       variety: planting.variety,
       plantCount: planting.plantCount == null ? "" : String(planting.plantCount),
       rowLabel: planting.rowLabel ?? "",
@@ -99,8 +102,10 @@ function blockPayload(draft: BlockDraft) {
     notes: draft.notes.trim() || null,
     acres: draft.acres.trim() || null,
     boundary: draft.boundary,
-    rows: draft.rows,
+    updatedAt: draft.updatedAt,
+    rows: draft.rows.map((row) => ({ id: row.id, rowLabel: row.rowLabel, line: row.line })),
     plantings: draft.plantings.filter((planting) => planting.variety.trim()).map((planting) => ({
+      id: planting.id,
       variety: planting.variety.trim(),
       plantCount: planting.plantCount.trim() || null,
       rowLabel: planting.rowLabel || null,
@@ -141,16 +146,20 @@ export default function FarmBlocks() {
     setDraft(next);
   }
 
-  function currentDraft(): BlockDraft | null | false {
-    if (!draft) return null;
-    if (shapeMode !== "edit") return draft;
+  function outlined(base: BlockDraft): BlockDraft | false {
+    if (shapeMode !== "edit") return base;
     const checked = mapRef.current?.readEditedOutline();
     if (checked && !checked.ok) {
       toast({ title: "Outline needs another look", description: checked.message, variant: "destructive" });
       return false;
     }
-    if (checked?.ok) return withBoundary(draft, checked.polygon, checked.mappedAcres);
-    return draft;
+    if (checked?.ok) return withBoundary(base, checked.polygon, checked.mappedAcres);
+    return base;
+  }
+
+  function currentDraft(): BlockDraft | null | false {
+    if (!draft) return null;
+    return outlined(draft);
   }
 
   function confirmLeave(current: BlockDraft | null) {
@@ -257,8 +266,8 @@ export default function FarmBlocks() {
   });
 
   const retire = useMutation({
-    mutationFn: async (id: string) => {
-      const response = await apiRequest("POST", `/api/farming/blocks/${id}/retire`);
+    mutationFn: async (stamp: { id: string; updatedAt: string | null }) => {
+      const response = await apiRequest("POST", `/api/farming/blocks/${stamp.id}/retire`, { updatedAt: stamp.updatedAt });
       return response.json() as Promise<BlockRecord>;
     },
     onSuccess: (block) => {
@@ -270,6 +279,23 @@ export default function FarmBlocks() {
     },
     onError: (error: Error) => {
       toast({ title: "Could not retire the block", description: error.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
+    },
+  });
+
+  const restore = useMutation({
+    mutationFn: async (stamp: { id: string; updatedAt: string | null }) => {
+      const response = await apiRequest("POST", `/api/farming/blocks/${stamp.id}/restore`, { updatedAt: stamp.updatedAt });
+      return response.json() as Promise<BlockRecord>;
+    },
+    onSuccess: (block) => {
+      queryClient.setQueryData<BlockRecord[]>(["/api/farming/blocks"], (current) => putBlockInList(current, block));
+      const next = toDraft(block);
+      savedDraft.current = JSON.stringify(next);
+      setDraft(next);
+      toast({ title: "Block restored" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Could not restore the block", description: error.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
     },
   });
 
@@ -297,9 +323,11 @@ export default function FarmBlocks() {
     },
   });
 
-  async function save() {
-    const next = currentDraft();
-    if (!next) return;
+  async function save(proposed?: BlockDraft) {
+    const base = proposed ?? draft;
+    if (!base) return;
+    const next = outlined(base);
+    if (next === false) return;
     if (next.boundary) {
       const checked = inspectPolygon(next.boundary);
       if (!checked.ok) {
@@ -394,7 +422,7 @@ export default function FarmBlocks() {
                 shapeMode={shapeMode}
                 mappedAcres={outline?.ok ? outline.mappedAcres.toFixed(3) : null}
                 outlineError={outline && !outline.ok ? outline.message : null}
-                saving={saveBlock.isPending || retire.isPending}
+                saving={saveBlock.isPending || retire.isPending || restore.isPending}
                 onChange={setDraft}
                 onShapeMode={setShapeMode}
                 onDrawLine={(rowLabel) => {
@@ -402,11 +430,16 @@ export default function FarmBlocks() {
                   setShapeMode("line");
                 }}
                 onFinishOutline={finishOutline}
-                onSave={() => void save()}
+                onSave={(next) => void save(next)}
                 onRetire={() => {
                   if (!draft.id) return;
                   if (!window.confirm(`Retire ${draft.code || "this block"}? The record stays, and the block is no longer active.`)) return;
-                  retire.mutate(draft.id);
+                  retire.mutate({ id: draft.id, updatedAt: draft.updatedAt });
+                }}
+                onRestore={() => {
+                  if (!draft.id) return;
+                  if (!window.confirm(`Restore ${draft.code || "this block"}? The block becomes active again.`)) return;
+                  restore.mutate({ id: draft.id, updatedAt: draft.updatedAt });
                 }}
               />
             ) : (
