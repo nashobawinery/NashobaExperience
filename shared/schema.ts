@@ -6414,6 +6414,9 @@ export const mediaMusicBookingSeasons = pgTable("media_music_booking_seasons", {
   endTime: varchar("end_time", { length: 10 }).notNull().default("16:00"),
   feeCents: integer("fee_cents").notNull().default(25000),
   isActive: boolean("is_active").notNull().default(true),
+  emailSubject: varchar("email_subject", { length: 255 }),
+  emailBody: text("email_body"),
+  sentAt: timestamp("sent_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

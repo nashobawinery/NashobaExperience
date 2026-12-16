@@ -27,6 +27,7 @@ type PublicDatePick = {
     daysLabel: string;
   };
   dates: DateSlot[];
+  letter?: string;
 };
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -186,16 +187,20 @@ export default function MusicDatePick() {
           <>
             <Card>
               <CardContent className="p-5 space-y-3 text-sm leading-relaxed">
-                <p>Hi {data.musicianName},</p>
-                <p>
-                  We have enjoyed your performances at Nashoba Valley Winery, and we would be delighted to welcome you back for this winter's program.
-                </p>
-                <p>
-                  Performances are in the {season.location} on {season.daysLabel}, {formatMonthDay(season.startDate)} through {formatMonthDay(season.endDate)}, from {formatTime12(season.startTime)} to {formatTime12(season.endTime)}. The fee is {formatFee(season.feeCents)}.
-                </p>
-                <p>
-                  Highlight every date you are available. We will assign one of the dates you choose.
-                </p>
+                {data.letter ? (
+                  <p className="whitespace-pre-wrap" data-testid="text-invitation-letter">{data.letter}</p>
+                ) : (
+                  <>
+                    <p>Hi {data.musicianName},</p>
+                    <p>
+                      We have enjoyed your performances at Nashoba Valley Winery, and we would be delighted to welcome you back.
+                    </p>
+                    <p>
+                      Performances are in the {season.location} on {season.daysLabel}, {formatMonthDay(season.startDate)} through {formatMonthDay(season.endDate)}, from {formatTime12(season.startTime)} to {formatTime12(season.endTime)}. The fee is {formatFee(season.feeCents)}.
+                    </p>
+                    <p>Highlight every date you are available. We will assign one of the dates you choose.</p>
+                  </>
+                )}
                 {data.status === "declined" && (
                   <p className="text-muted-foreground">Your last dates were not assigned. Highlight a new set if you are still available.</p>
                 )}

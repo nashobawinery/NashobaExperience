@@ -16,9 +16,11 @@ import {
   approveDateRequest,
   declineDateRequest,
   ensureMusicianPickLink,
+  createInvitation,
   getBookingOverview,
   getPublicDatePick,
   inviteMusicians,
+  reopenDateRequestForEvent,
   MusicBookingError,
   submitPublicDatePick,
   updateBookingSeason,
@@ -113,6 +115,7 @@ router.put("/api/media/music-events/:id", requireAuth, async (req: Request, res:
 router.delete("/api/media/music-events/:id", requireAuth, async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id);
+    await reopenDateRequestForEvent(id);
     await db.delete(mediaMusicEvents).where(eq(mediaMusicEvents.id, id));
     res.json({ success: true });
   } catch (error: any) {
@@ -150,7 +153,7 @@ router.put("/api/media/musician-submissions/:id", requireAuth, async (req: Reque
       .returning();
 
     if (status === "approved") {
-      const [created] = await db.insert(mediaMusicians).values({
+      await db.insert(mediaMusicians).values({
         name: existing.musicianName,
         genre: existing.genre,
         bio: existing.bio,
@@ -159,15 +162,7 @@ router.put("/api/media/musician-submissions/:id", requireAuth, async (req: Reque
         contactPhone: existing.contactPhone,
         isApproved: true,
         isActive: true,
-      }).returning();
-      try {
-        const inviteResult = await inviteMusicians([created.id]);
-        if (inviteResult.failed.length > 0 || inviteResult.skipped.length > 0) {
-          console.error("[music-booking] Date email was not sent after approval:", inviteResult);
-        }
-      } catch (inviteError) {
-        console.error("[music-booking] Could not email new musician for dates:", inviteError);
-      }
+      });
     }
 
     res.json(submission);
@@ -316,6 +311,14 @@ router.get("/api/media/music-booking", requireAuth, async (_req: Request, res: R
 router.put("/api/media/music-booking/season", requireAuth, async (req: Request, res: Response) => {
   try {
     res.json(await updateBookingSeason(req.body));
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/media/music-booking/invitations", requireAuth, async (req: Request, res: Response) => {
+  try {
+    res.json(await createInvitation(req.body));
   } catch (error) {
     sendBookingError(res, error);
   }
