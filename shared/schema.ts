@@ -6402,6 +6402,44 @@ export const insertMusicDayBannerSchema = createInsertSchema(mediaMusicDayBanner
 export type InsertMusicDayBanner = z.infer<typeof insertMusicDayBannerSchema>;
 export type MusicDayBanner = typeof mediaMusicDayBanners.$inferSelect;
 
+/** One Pavilion booking season. Musicians pick several weekends; staff assigns one. */
+export const mediaMusicBookingSeasons = pgTable("media_music_booking_seasons", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 255 }).notNull(),
+  startDate: varchar("start_date", { length: 10 }).notNull(),
+  endDate: varchar("end_date", { length: 10 }).notNull(),
+  daysOfWeek: varchar("days_of_week", { length: 20 }).notNull().default("0,6"),
+  location: varchar("location", { length: 255 }).notNull().default("Pavilion"),
+  startTime: varchar("start_time", { length: 10 }).notNull().default("13:00"),
+  endTime: varchar("end_time", { length: 10 }).notNull().default("16:00"),
+  feeCents: integer("fee_cents").notNull().default(25000),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const mediaMusicDateRequests = pgTable("media_music_date_requests", {
+  id: serial("id").primaryKey(),
+  seasonId: integer("season_id").notNull().references(() => mediaMusicBookingSeasons.id, { onDelete: "cascade" }),
+  musicianId: integer("musician_id").notNull().references(() => mediaMusicians.id, { onDelete: "cascade" }),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  preferredDates: text("preferred_dates").notNull().default("[]"),
+  status: varchar("status", { length: 20 }).notNull().default("invited"),
+  selectedDate: varchar("selected_date", { length: 10 }),
+  musicEventId: integer("music_event_id").references(() => mediaMusicEvents.id, { onDelete: "set null" }),
+  emailSentAt: timestamp("email_sent_at"),
+  submittedAt: timestamp("submitted_at"),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewNotes: text("review_notes"),
+  licensingAcknowledged: boolean("licensing_acknowledged").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("media_music_date_requests_season_musician").on(table.seasonId, table.musicianId),
+  index("idx_media_music_date_requests_status").on(table.status),
+]);
+
+export type MusicBookingSeason = typeof mediaMusicBookingSeasons.$inferSelect;
+export type MusicDateRequest = typeof mediaMusicDateRequests.$inferSelect;
+
 /** Optional per-day labels on the public Special Events calendar (`/events`). */
 export const mediaSpecialEventsDayBanners = pgTable("media_special_events_day_banners", {
   id: serial("id").primaryKey(),

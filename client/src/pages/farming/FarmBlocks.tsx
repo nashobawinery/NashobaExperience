@@ -230,6 +230,7 @@ export default function FarmBlocks() {
   const [focus, setFocus] = useState<MapFocus | null>(null);
   const [addressNote, setAddressNote] = useState("");
   const [fromAddress, setFromAddress] = useState(false);
+  const [openingAddress, setOpeningAddress] = useState(false);
   const focusToken = useRef(0);
   const [draft, setDraft] = useState<BlockDraft | null>(null);
   const [shapeMode, setShapeMode] = useState<ShapeMode>("none");
@@ -297,7 +298,7 @@ export default function FarmBlocks() {
     if (!draft?.boundary) return null;
     const location = locations.find((item) => item.id === draft.locationId);
     const notes: string[] = [];
-    if (location?.boundary && outsideLocationOutline(draft.boundary, location.boundary)) {
+    if (location?.boundary && !isStarterMap(location) && outsideLocationOutline(draft.boundary, location.boundary)) {
       notes.push("This block is partly or fully outside the location outline.");
     }
     const overlaps = blocks.filter((block) => block.active && block.id !== draft.id && block.boundary && overlapsPolygon(draft.boundary!, block.boundary));
@@ -308,7 +309,7 @@ export default function FarmBlocks() {
     if (!pendingDraw) return null;
     const location = locations.find((item) => item.id === place);
     const notes: string[] = [];
-    if (location?.boundary && outsideLocationOutline(pendingDraw.boundary, location.boundary)) {
+    if (location?.boundary && !isStarterMap(location) && outsideLocationOutline(pendingDraw.boundary, location.boundary)) {
       notes.push("This block is partly or fully outside the location outline.");
     }
     const overlaps = blocks.filter((block) => block.active && block.boundary && overlapsPolygon(pendingDraw.boundary, block.boundary));
@@ -400,7 +401,7 @@ export default function FarmBlocks() {
   }
 
   function startNew() {
-    if (drawSavingRef.current) return;
+    if (openingAddress || drawSavingRef.current) return;
     if (!confirmLeaveShape()) return;
     if (drawingBlocks || pendingDraw) stopBlockDrawing();
     const current = currentDraft();
@@ -440,10 +441,15 @@ export default function FarmBlocks() {
     const token = focusToken.current + 1;
     focusToken.current = token;
     if (!mapIsUnset(location, blockList, next)) {
+      setOpeningAddress(false);
       setAddressNote("");
       applyFocus(focusFor(location, blockList, locationList, next), next);
       return;
     }
+    if (drawingBlocks || pendingDraw) stopBlockDrawing();
+    setOutlineOpen(false);
+    setShapeMode("none");
+    setOpeningAddress(true);
     setPlace(next);
     setFarmPicked(true);
     setAddressNote(`Opening ${location.name} from its address.`);
@@ -455,11 +461,13 @@ export default function FarmBlocks() {
       const response = await apiRequest("GET", `/api/farming/locations/${location.id}/address-point`);
       const point = await response.json() as { lat: number; lng: number };
       if (focusToken.current !== token) return;
+      setOpeningAddress(false);
       applyFocus({ lat: point.lat, lng: point.lng, zoom: 16 }, location.id);
       setFromAddress(true);
       setAddressNote("Shown from the address. The map center is not saved.");
     } catch (error) {
       if (focusToken.current !== token) return;
+      setOpeningAddress(false);
       applyFocus(boltonFocus(), location.id);
       setAddressNote(message(error as Error) || "This address could not be placed, so the map opens near Bolton.");
     }
@@ -629,7 +637,7 @@ export default function FarmBlocks() {
   }
 
   function startDrawBlocks() {
-    if (!selectedLocation?.active || !canWrite("blocks")) return;
+    if (openingAddress || !selectedLocation?.active || !canWrite("blocks")) return;
     if (drawingBlocks || pendingDraw || drawSavingRef.current) return;
     const current = currentDraft();
     if (current === false) return;
@@ -708,6 +716,7 @@ export default function FarmBlocks() {
   }
 
   function toggleOutline() {
+    if (openingAddress) return;
     if (outlineOpen) {
       if (outlineJob === "location") {
         const boundary = currentLocationBoundary();
@@ -973,7 +982,7 @@ export default function FarmBlocks() {
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" className="min-h-11" variant={view === "map" ? "default" : "outline"} onClick={() => showView("map")}>Map</Button>
         <Button type="button" className="min-h-11" variant={view === "list" ? "default" : "outline"} onClick={() => showView("list")}>List</Button>
-        <Button type="button" className="min-h-11" variant="outline" onClick={startNew} disabled={!canWrite("blocks")}>New block</Button>
+        <Button type="button" className="min-h-11" variant="outline" onClick={startNew} disabled={!canWrite("blocks") || openingAddress}>New block</Button>
         <div className="flex items-center gap-2">
           <Checkbox id="show-retired" checked={showRetired} onCheckedChange={(checked) => setShowRetired(checked === true)} />
           <Label htmlFor="show-retired">Show retired</Label>
@@ -982,7 +991,7 @@ export default function FarmBlocks() {
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="grid gap-3">
-            {view === "map" && addressNote && <p className="text-sm">{addressNote}</p>}
+            {view === "map" && addressNote && !openingAddress && <p className="text-sm">{addressNote}</p>}
             {view === "map" && openedAt.current && (
               <>
                 {(canWrite("blocks") || drawnCount > 0) && (
@@ -991,7 +1000,7 @@ export default function FarmBlocks() {
                     <Button
                       type="button"
                       className="h-12 min-h-11 bg-green-700 px-6 text-base font-semibold text-white hover:bg-green-800"
-                      disabled={drawSaving || drawingBlocks || pendingDraw !== null}
+                      disabled={openingAddress || drawSaving || drawingBlocks || pendingDraw !== null}
                       onClick={startDrawBlocks}
                     >
                       Draw blocks
@@ -1004,6 +1013,7 @@ export default function FarmBlocks() {
                   )}
                 </div>
                 )}
+                <div className="relative">
                 <BlockMap
                   ref={mapRef}
                   blocks={visible}
@@ -1013,13 +1023,13 @@ export default function FarmBlocks() {
                   center={openedAt.current}
                   locations={mapLocations}
                   selectedLocationId={farmPicked && selectedLocation ? selectedLocation.id : null}
-                  onSelectLocation={(id) => selectFarm(id)}
+                  onSelectLocation={(id) => { if (!openingAddress) selectFarm(id); }}
                   hiddenLocationId={outlineJob === "location" || fromAddress ? place : null}
                   preview={preview}
                   focus={focus}
                   outlineAcres={outlineJob ? FARM_OUTLINE_ACRES : 100}
-                  shapeMode={shapeMode}
-                  blockDrawing={drawingBlocks}
+                  shapeMode={openingAddress ? "none" : shapeMode}
+                  blockDrawing={drawingBlocks && !openingAddress}
                   drawNonce={drawNonce}
                   draftLabel={pendingDraw?.code || draft?.code || null}
                   overlay={
@@ -1038,13 +1048,19 @@ export default function FarmBlocks() {
                       />
                     ) : null
                   }
-                  onSelect={selectBlock}
-                  onPolygon={applyPolygon}
-                  onLine={applyLine}
+                  onSelect={(id) => { if (!openingAddress) selectBlock(id); }}
+                  onPolygon={(value) => { if (!openingAddress) applyPolygon(value); }}
+                  onLine={(value) => { if (!openingAddress) applyLine(value); }}
                 />
+                {openingAddress && (
+                  <div className="absolute inset-0 z-[1200] grid place-items-center bg-background/75 px-6 text-center">
+                    <p className="text-sm font-medium">Opening {selectedLocation?.name ?? "this location"} from its address.</p>
+                  </div>
+                )}
+                </div>
                 {canWrite("settings") && selectedLocation && (
                   <div className="grid gap-2">
-                    <Button type="button" variant="outline" className="min-h-11 w-fit" onClick={toggleOutline}>Farm outline</Button>
+                    <Button type="button" variant="outline" className="min-h-11 w-fit" onClick={toggleOutline} disabled={openingAddress}>Farm outline</Button>
                     {outlineOpen && (
                       <div className="flex flex-wrap gap-2">
                         <Button type="button" variant="outline" className="min-h-11" disabled={saveCenter.isPending} onClick={() => saveCenter.mutate()}>

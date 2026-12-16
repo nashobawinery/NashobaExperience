@@ -34,11 +34,13 @@ import {
   Printer,
   ArrowRight,
   Eye,
+  CalendarCheck,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import type { Musician, MusicEvent, MusicianSubmission } from "@shared/schema";
 import EventFlyerPrinter from "./EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
+import MusicDateBooking, { type MusicBookingOverview } from "@/components/MusicDateBooking";
 
 function formatTime12(time24: string | null | undefined): string {
   if (!time24) return "";
@@ -51,6 +53,10 @@ function formatTime12(time24: string | null | undefined): string {
 
 export default function MusicManager() {
   const [activeTab, setActiveTab] = useState("musicians");
+  const { data: bookingOverview } = useQuery<MusicBookingOverview>({
+    queryKey: ["/api/media/music-booking"],
+  });
+  const queueCount = bookingOverview?.musicians.filter((musician) => musician.request?.status === "submitted").length ?? 0;
 
   return (
     <div className="space-y-6">
@@ -68,12 +74,17 @@ export default function MusicManager() {
             <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span className="flex items-center gap-1">
               <CheckCircle className="w-3.5 h-3.5" />
-              Approve in <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("submissions")}>Submissions</button> — added to Musicians automatically
+              Approve in <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("submissions")}>Submissions</button> — they are emailed to pick dates
+            </span>
+            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span className="flex items-center gap-1">
+              <CalendarCheck className="w-3.5 h-3.5" />
+              Annie assigns one date in <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("queue")}>Date Queue</button>
             </span>
             <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span className="flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5" />
-              Book dates in <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Schedule</button>
+              It is booked on the <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Schedule</button>
             </span>
             <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span className="flex items-center gap-1">
@@ -85,9 +96,13 @@ export default function MusicManager() {
       </Card>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid grid-cols-5 w-full max-w-3xl">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 h-auto w-full max-w-5xl">
           <TabsTrigger value="musicians" className="flex items-center gap-2" data-testid="tab-musicians">
             <Users className="h-4 w-4" /> Musicians
+          </TabsTrigger>
+          <TabsTrigger value="queue" className="flex items-center gap-2" data-testid="tab-date-queue">
+            <CalendarCheck className="h-4 w-4" /> Date Queue
+            {queueCount > 0 && <Badge variant="default" className="ml-1">{queueCount}</Badge>}
           </TabsTrigger>
           <TabsTrigger value="schedule" className="flex items-center gap-2" data-testid="tab-schedule">
             <Calendar className="h-4 w-4" /> Schedule
@@ -105,6 +120,10 @@ export default function MusicManager() {
 
         <TabsContent value="musicians" className="mt-6">
           <MusiciansPanel />
+        </TabsContent>
+
+        <TabsContent value="queue" className="mt-6">
+          <MusicDateBooking />
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-6">

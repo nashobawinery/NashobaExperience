@@ -1,0 +1,779 @@
+import { randomBytes } from "crypto";
+import { and, asc, eq, gte, lte } from "drizzle-orm";
+import { z } from "zod";
+import {
+  mediaMusicBookingSeasons,
+  mediaMusicDateRequests,
+  mediaMusicEvents,
+  mediaMusicians,
+  type MusicBookingSeason,
+  type MusicDateRequest,
+} from "@shared/schema";
+import { db } from "./db";
+import { generateBrandedEmailFooter, generateBrandedEmailHeader, sendEmail } from "./email";
+
+const DAY_NAMES = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
+export class MusicBookingError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type BookingDateSlot = {
+  date: string;
+  taken: boolean;
+  takenBy: string | null;
+  past: boolean;
+};
+
+export type BookingRequestView = {
+  id: number;
+  status: string;
+  preferredDates: string[];
+  selectedDate: string | null;
+  emailSentAt: string | null;
+  submittedAt: string | null;
+  reviewNotes: string | null;
+  licensingAcknowledged: boolean;
+  pickUrl: string;
+  musicEventId: number | null;
+};
+
+export type BookingMusicianView = {
+  id: number;
+  name: string;
+  genre: string | null;
+  contactEmail: string | null;
+  scheduledDate: string | null;
+  request: BookingRequestView | null;
+};
+
+export type BookingOverview = {
+  season: {
+    id: number;
+    name: string;
+    startDate: string;
+    endDate: string;
+    daysOfWeek: string;
+    location: string;
+    startTime: string;
+    endTime: string;
+    feeCents: number;
+    daysLabel: string;
+  };
+  dates: BookingDateSlot[];
+  musicians: BookingMusicianView[];
+};
+
+type SeasonEvent = {
+  id: number;
+  eventDate: string;
+  musicianId: number | null;
+  title: string;
+  musicianName: string | null;
+};
+
+function appBaseUrl(): string {
+  if (process.env.NODE_ENV === "production") return "https://nashobawinery.org";
+  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
+  const port = process.env.PORT || "5000";
+  return `http://localhost:${port}`;
+}
+
+export function listWeekendDates(startDate: string, endDate: string, daysOfWeek: string): string[] {
+  const days = parseDays(daysOfWeek);
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const [ey, em, ed] = endDate.split("-").map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return [];
+  const cursor = new Date(sy, sm - 1, sd);
+  const last = new Date(ey, em - 1, ed);
+  const dates: string[] = [];
+  while (cursor <= last) {
+    if (days.includes(cursor.getDay())) dates.push(formatYmd(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return dates;
+}
+
+function parseDays(daysOfWeek: string): number[] {
+  const days = daysOfWeek
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+  return days.length > 0 ? days : [0, 6];
+}
+
+function formatYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function todayYmd(): string {
+  return formatYmd(new Date());
+}
+
+export function formatLongDate(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+export function formatMonthDayYear(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+export function formatTime12(time24: string): string {
+  const [hRaw, mRaw] = time24.split(":");
+  const hour = Number(hRaw);
+  const minutes = mRaw ?? "00";
+  const ampm = hour >= 12 ? "PM" : "AM";
+  const hour12 = hour % 12 || 12;
+  return `${hour12}:${minutes} ${ampm}`;
+}
+
+export function formatFee(cents: number): string {
+  const dollars = cents / 100;
+  return Number.isInteger(dollars) ? `$${dollars.toFixed(0)}` : `$${dollars.toFixed(2)}`;
+}
+
+export function daysLabel(daysOfWeek: string): string {
+  const days = parseDays(daysOfWeek);
+  if (days.length === 2 && days.includes(0) && days.includes(6)) return "Saturdays and Sundays";
+  const names = days.map((day) => DAY_NAMES[day]);
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function parsePreferredDates(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((value): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value));
+  } catch {
+    return [];
+  }
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function iso(value: Date | null | undefined): string | null {
+  return value ? value.toISOString() : null;
+}
+
+async function activeSeason(): Promise<MusicBookingSeason> {
+  const rows = await db.select().from(mediaMusicBookingSeasons).orderBy(asc(mediaMusicBookingSeasons.id));
+  const season = rows.find((row) => row.isActive) || rows[0];
+  if (!season) throw new MusicBookingError(500, "Pavilion booking season is not set up");
+  return season;
+}
+
+async function seasonEvents(season: MusicBookingSeason): Promise<SeasonEvent[]> {
+  return db
+    .select({
+      id: mediaMusicEvents.id,
+      eventDate: mediaMusicEvents.eventDate,
+      musicianId: mediaMusicEvents.musicianId,
+      title: mediaMusicEvents.title,
+      musicianName: mediaMusicians.name,
+    })
+    .from(mediaMusicEvents)
+    .leftJoin(mediaMusicians, eq(mediaMusicEvents.musicianId, mediaMusicians.id))
+    .where(
+      and(
+        eq(mediaMusicEvents.isActive, true),
+        gte(mediaMusicEvents.eventDate, season.startDate),
+        lte(mediaMusicEvents.eventDate, season.endDate),
+      ),
+    );
+}
+
+function slotList(season: MusicBookingSeason, events: SeasonEvent[]): BookingDateSlot[] {
+  const today = todayYmd();
+  const takenBy = new Map<string, string>();
+  for (const event of events) {
+    const name = event.musicianName || event.title;
+    const prev = takenBy.get(event.eventDate);
+    takenBy.set(event.eventDate, prev ? `${prev}, ${name}` : name);
+  }
+  return listWeekendDates(season.startDate, season.endDate, season.daysOfWeek).map((date) => ({
+    date,
+    taken: takenBy.has(date),
+    takenBy: takenBy.get(date) || null,
+    past: date < today,
+  }));
+}
+
+function scheduledDates(events: SeasonEvent[]): Map<number, string> {
+  const scheduled = new Map<number, string>();
+  for (const event of events) {
+    if (!event.musicianId) continue;
+    const prev = scheduled.get(event.musicianId);
+    if (!prev || event.eventDate < prev) scheduled.set(event.musicianId, event.eventDate);
+  }
+  return scheduled;
+}
+
+function requestView(request: MusicDateRequest): BookingRequestView {
+  return {
+    id: request.id,
+    status: request.status,
+    preferredDates: parsePreferredDates(request.preferredDates),
+    selectedDate: request.selectedDate,
+    emailSentAt: iso(request.emailSentAt),
+    submittedAt: iso(request.submittedAt),
+    reviewNotes: request.reviewNotes,
+    licensingAcknowledged: request.licensingAcknowledged,
+    pickUrl: `${appBaseUrl()}/music/dates/${request.token}`,
+    musicEventId: request.musicEventId,
+  };
+}
+
+export async function getBookingOverview(): Promise<BookingOverview> {
+  const season = await activeSeason();
+  const [musicians, requests, events] = await Promise.all([
+    db.select().from(mediaMusicians).where(and(eq(mediaMusicians.isApproved, true), eq(mediaMusicians.isActive, true))).orderBy(asc(mediaMusicians.name)),
+    db.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.seasonId, season.id)),
+    seasonEvents(season),
+  ]);
+  const requestByMusician = new Map(requests.map((request) => [request.musicianId, request]));
+  const scheduled = scheduledDates(events);
+  return {
+    season: {
+      id: season.id,
+      name: season.name,
+      startDate: season.startDate,
+      endDate: season.endDate,
+      daysOfWeek: season.daysOfWeek,
+      location: season.location,
+      startTime: season.startTime,
+      endTime: season.endTime,
+      feeCents: season.feeCents,
+      daysLabel: daysLabel(season.daysOfWeek),
+    },
+    dates: slotList(season, events),
+    musicians: musicians.map((musician) => {
+      const request = requestByMusician.get(musician.id);
+      return {
+        id: musician.id,
+        name: musician.name,
+        genre: musician.genre,
+        contactEmail: musician.contactEmail,
+        scheduledDate: scheduled.get(musician.id) || null,
+        request: request ? requestView(request) : null,
+      };
+    }),
+  };
+}
+
+const seasonUpdateSchema = z.object({
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  startTime: z.string(),
+  endTime: z.string(),
+  location: z.string().trim().min(1).max(255),
+  feeDollars: z.number().positive().max(10000),
+});
+
+function normalizeTime(value: string): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec(value.trim());
+  if (!match) throw new MusicBookingError(400, "Enter a start and end time");
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) throw new MusicBookingError(400, "Enter a valid time");
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+export async function updateBookingSeason(body: unknown): Promise<BookingOverview> {
+  const parsed = seasonUpdateSchema.safeParse(body);
+  if (!parsed.success) throw new MusicBookingError(400, "Check the season dates, times, location, and fee");
+  const input = parsed.data;
+  if (input.startDate > input.endDate) throw new MusicBookingError(400, "The start date must be on or before the end date");
+  const startTime = normalizeTime(input.startTime);
+  const endTime = normalizeTime(input.endTime);
+  if (endTime <= startTime) throw new MusicBookingError(400, "The end time must be after the start time");
+  const season = await activeSeason();
+  await db
+    .update(mediaMusicBookingSeasons)
+    .set({
+      startDate: input.startDate,
+      endDate: input.endDate,
+      startTime,
+      endTime,
+      location: input.location,
+      feeCents: Math.round(input.feeDollars * 100),
+    })
+    .where(eq(mediaMusicBookingSeasons.id, season.id));
+  return getBookingOverview();
+}
+
+export type InviteResult = {
+  sent: { musicianId: number; name: string }[];
+  failed: { musicianId: number; name: string; error: string }[];
+  skipped: { musicianId: number; name: string; reason: string }[];
+};
+
+export async function ensureMusicianPickLink(musicianId: number): Promise<string> {
+  const overview = await getBookingOverview();
+  const musician = overview.musicians.find((row) => row.id === musicianId);
+  if (!musician) throw new MusicBookingError(404, "Musician not found");
+  if (musician.scheduledDate || musician.request?.status === "approved") {
+    throw new MusicBookingError(400, "This musician is already booked for this season");
+  }
+  if (musician.request) return musician.request.pickUrl;
+  if (!overview.dates.some((slot) => !slot.past && !slot.taken)) {
+    throw new MusicBookingError(400, "There are no open Pavilion dates left in this season");
+  }
+  const request = await ensureInvite(overview.season.id, musicianId);
+  return `${appBaseUrl()}/music/dates/${request.token}`;
+}
+
+export async function inviteMusicians(musicianIds: number[]): Promise<InviteResult> {
+  const uniqueIds = Array.from(new Set(musicianIds.filter((id) => Number.isInteger(id) && id > 0)));
+  if (uniqueIds.length === 0) throw new MusicBookingError(400, "Select at least one musician");
+  const overview = await getBookingOverview();
+  const openDates = overview.dates.filter((slot) => !slot.past && !slot.taken);
+  if (openDates.length === 0) {
+    throw new MusicBookingError(400, "There are no open Pavilion dates left in this season");
+  }
+  const byId = new Map(overview.musicians.map((musician) => [musician.id, musician]));
+  const result: InviteResult = { sent: [], failed: [], skipped: [] };
+
+  for (const musicianId of uniqueIds) {
+    const musician = byId.get(musicianId);
+    if (!musician) {
+      result.skipped.push({ musicianId, name: `Musician ${musicianId}`, reason: "Musician is not an approved active musician" });
+      continue;
+    }
+    if (musician.scheduledDate || musician.request?.status === "approved") {
+      result.skipped.push({ musicianId, name: musician.name, reason: "Already booked for this season" });
+      continue;
+    }
+    const email = musician.contactEmail?.trim();
+    if (!email) {
+      result.skipped.push({ musicianId, name: musician.name, reason: "No email address" });
+      continue;
+    }
+
+    try {
+      const request = await ensureInvite(overview.season.id, musicianId, musician.request?.id);
+      await sendInviteEmail(musician.name, email, request.token, overview.season);
+      await db
+        .update(mediaMusicDateRequests)
+        .set({ emailSentAt: new Date() })
+        .where(eq(mediaMusicDateRequests.id, request.id));
+      result.sent.push({ musicianId, name: musician.name });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Email failed";
+      result.failed.push({ musicianId, name: musician.name, error: message });
+    }
+  }
+
+  return result;
+}
+
+async function ensureInvite(seasonId: number, musicianId: number, existingId?: number): Promise<MusicDateRequest> {
+  if (existingId) {
+    const [existing] = await db.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.id, existingId));
+    if (existing && existing.status !== "approved") return existing;
+  }
+  const [created] = await db
+    .insert(mediaMusicDateRequests)
+    .values({
+      seasonId,
+      musicianId,
+      token: randomBytes(24).toString("hex"),
+      preferredDates: "[]",
+      status: "invited",
+    })
+    .returning();
+  return created;
+}
+
+type SeasonOffer = BookingOverview["season"];
+
+function offerLines(season: SeasonOffer): { range: string; when: string; fee: string } {
+  return {
+    range: `${formatMonthDayYear(season.startDate)} through ${formatMonthDayYear(season.endDate)}`,
+    when: `${formatTime12(season.startTime)} to ${formatTime12(season.endTime)}`,
+    fee: formatFee(season.feeCents),
+  };
+}
+
+async function takenDateSet(season: SeasonOffer): Promise<Set<string>> {
+  const rows = await db
+    .select({ eventDate: mediaMusicEvents.eventDate })
+    .from(mediaMusicEvents)
+    .where(
+      and(
+        eq(mediaMusicEvents.isActive, true),
+        gte(mediaMusicEvents.eventDate, season.startDate),
+        lte(mediaMusicEvents.eventDate, season.endDate),
+      ),
+    );
+  return new Set(rows.map((row) => row.eventDate));
+}
+
+function emailCalendarHtml(season: SeasonOffer, link: string, taken: Set<string>): string {
+  const weekends = new Set(listWeekendDates(season.startDate, season.endDate, season.daysOfWeek));
+  const today = todayYmd();
+  const [startYear, startMonth] = season.startDate.split("-").map(Number);
+  const [endYear, endMonth] = season.endDate.split("-").map(Number);
+  const months: { year: number; month: number }[] = [];
+  let year = startYear;
+  let month = startMonth;
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    months.push({ year, month });
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+
+  return months.map(({ year: y, month: m }) => {
+    const first = new Date(y, m - 1, 1);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const cells: string[] = [];
+    for (let i = 0; i < first.getDay(); i++) cells.push("<td></td>");
+    for (let day = 1; day <= daysInMonth; day++) {
+      const date = `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const open = weekends.has(date) && date >= today && !taken.has(date);
+      const booked = weekends.has(date) && taken.has(date);
+      if (open) {
+        cells.push(`<td style="padding:3px;"><a href="${link}" style="display:block;background:#5C2535;color:#F5F5F0;text-align:center;text-decoration:none;border-radius:4px;padding:6px 0;font-weight:600;">${day}</a></td>`);
+      } else if (booked) {
+        cells.push(`<td style="padding:3px;color:#999;text-align:center;font-size:12px;">${day}</td>`);
+      } else {
+        cells.push(`<td style="padding:3px;color:#bbb;text-align:center;">${day}</td>`);
+      }
+    }
+    while (cells.length % 7 !== 0) cells.push("<td></td>");
+    const rows: string[] = [];
+    for (let i = 0; i < cells.length; i += 7) rows.push(`<tr>${cells.slice(i, i + 7).join("")}</tr>`);
+    const title = new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    return `<p style="margin:18px 0 6px;font-weight:600;">${title}</p>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:420px;font-size:13px;">
+  <tr style="color:#666;">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((label) => `<th style="padding:4px 0;font-weight:500;">${label}</th>`).join("")}</tr>
+  ${rows.join("")}
+</table>`;
+  }).join("");
+}
+
+async function sendInviteEmail(name: string, email: string, token: string, season: SeasonOffer): Promise<void> {
+  const link = `${appBaseUrl()}/music/dates/${token}`;
+  const offer = offerLines(season);
+  const safeName = escapeHtml(name);
+  const taken = await takenDateSet(season);
+  const subject = "An invitation to this winter's music program";
+  const text = [
+    `Hi ${name},`,
+    "",
+    "We have enjoyed your performances at Nashoba Valley Winery, and we would be delighted to welcome you back for this winter's program.",
+    "",
+    `The performances are in the ${season.location} on ${season.daysLabel}, ${offer.range}, from ${offer.when}. The fee is ${offer.fee}.`,
+    "",
+    "Please open the calendar and highlight every date you are available. We will assign one of the dates you choose.",
+    "",
+    link,
+    "",
+    "Our music policy: Nashoba Valley Winery is licensed by BMI and ASCAP. Please play only music licensed by BMI or ASCAP, including original music you wrote. We are not licensed for SESAC.",
+    "",
+    "By submitting your dates, you agree that you will song-check every song you intend to play that day, and that you will refrain from taking requests unless you are absolutely sure the song and artist are licensed by BMI or ASCAP.",
+    "",
+    "Search ASCAP: https://www.ascap.com/repertory",
+    "Search BMI: https://repertoire.bmi.com/",
+  ].join("\n");
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#F5F5F0;">
+  ${generateBrandedEmailHeader("This winter's music program", "An invitation to play")}
+  <div style="padding:28px 24px;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;color:#333;background:#ffffff;line-height:1.5;">
+    <p style="margin:0 0 16px;">Hi ${safeName},</p>
+    <p style="margin:0 0 16px;">We have enjoyed your performances at Nashoba Valley Winery, and we would be delighted to welcome you back for this winter's program.</p>
+    <p style="margin:0 0 16px;">Performances are in the <strong>${escapeHtml(season.location)}</strong> on ${escapeHtml(season.daysLabel)}, ${escapeHtml(offer.range)}, from ${escapeHtml(offer.when)}. The fee is ${escapeHtml(offer.fee)}. Highlight every date you are available on the calendar. We will assign one of the dates you choose.</p>
+    <p style="margin:0 0 8px;">
+      <a href="${link}" style="display:inline-block;background:#5C2535;color:#F5F5F0;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:600;">Open the calendar</a>
+    </p>
+    <p style="margin:8px 0 0;font-size:13px;color:#666;">Days in burgundy are still open. On the calendar, highlight every day you can play and submit them.</p>
+    ${emailCalendarHtml(season, link, taken)}
+    <div style="margin:22px 0 0;padding:16px 18px;background:#F5F5F0;border-radius:8px;">
+      <p style="margin:0 0 8px;font-weight:600;">Our music policy</p>
+      <p style="margin:0 0 8px;">Nashoba Valley Winery is licensed by BMI and ASCAP. Please play only music licensed by BMI or ASCAP. Original music you wrote is welcome. We are not licensed for SESAC, so please do not perform SESAC-only songs.</p>
+      <p style="margin:0 0 8px;">By submitting your dates, you agree that you will song-check every song you intend to play that day, and that you will refrain from taking requests unless you are absolutely sure the song and artist are licensed by BMI or ASCAP.</p>
+      <p style="margin:0;font-size:13px;">
+        <a href="https://www.ascap.com/repertory" style="color:#5C2535;">Search ASCAP</a>
+        &nbsp;·&nbsp;
+        <a href="https://repertoire.bmi.com/" style="color:#5C2535;">Search BMI</a>
+      </p>
+    </div>
+  </div>
+  ${generateBrandedEmailFooter(true)}
+</body>
+</html>`;
+  await sendEmail(email, subject, html, text);
+}
+
+async function sendConfirmationEmail(
+  name: string,
+  email: string,
+  selectedDate: string,
+  season: MusicBookingSeason,
+): Promise<void> {
+  const when = formatLongDate(selectedDate);
+  const time = `${formatTime12(season.startTime)} to ${formatTime12(season.endTime)}`;
+  const fee = formatFee(season.feeCents);
+  const subject = "You're booked at Nashoba Valley Winery";
+  const text = [
+    `Hi ${name},`,
+    "",
+    "You are booked to play at Nashoba Valley Winery.",
+    "",
+    when,
+    time,
+    season.location,
+    `Fee: ${fee}`,
+    "",
+    "This date is on our music schedule.",
+    "",
+    "Please song-check every song you intend to play, and refrain from taking requests unless you are absolutely sure the song and artist are licensed by BMI or ASCAP.",
+  ].join("\n");
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#F5F5F0;">
+  ${generateBrandedEmailHeader("You're booked", season.location)}
+  <div style="padding:28px 24px;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;color:#333;background:#ffffff;">
+    <p style="margin:0 0 16px;">Hi ${escapeHtml(name)},</p>
+    <p style="margin:0 0 16px;">You are booked to play at Nashoba Valley Winery.</p>
+    <div style="margin:0 0 18px;padding:16px 18px;background:#F5F5F0;border-radius:8px;">
+      <p style="margin:0 0 6px;"><strong>${escapeHtml(when)}</strong></p>
+      <p style="margin:0 0 6px;">${escapeHtml(time)}</p>
+      <p style="margin:0 0 6px;">${escapeHtml(season.location)}</p>
+      <p style="margin:0;">Fee: ${escapeHtml(fee)}</p>
+    </div>
+    <p style="margin:0 0 12px;">This date is on our music schedule.</p>
+    <p style="margin:0;">Please song-check every song you intend to play, and refrain from taking requests unless you are absolutely sure the song and artist are licensed by BMI or ASCAP.</p>
+  </div>
+  ${generateBrandedEmailFooter(true)}
+</body>
+</html>`;
+  await sendEmail(email, subject, html, text);
+}
+
+export async function approveDateRequest(requestId: number, selectedDate: string): Promise<{ emailSent: boolean; emailError?: string }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
+    throw new MusicBookingError(400, "Choose a date");
+  }
+
+  const booked = await db.transaction(async (tx) => {
+    const [request] = await tx.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.id, requestId));
+    if (!request) throw new MusicBookingError(404, "Date request not found");
+    if (request.status === "approved") throw new MusicBookingError(400, "This musician is already booked");
+    if (request.status !== "submitted") throw new MusicBookingError(400, "This musician has not submitted dates yet");
+    const preferred = parsePreferredDates(request.preferredDates);
+    if (!preferred.includes(selectedDate)) {
+      throw new MusicBookingError(400, "Choose one of the dates this musician submitted");
+    }
+
+    const [season] = await tx.select().from(mediaMusicBookingSeasons).where(eq(mediaMusicBookingSeasons.id, request.seasonId));
+    if (!season) throw new MusicBookingError(400, "Booking season not found");
+    const open = listWeekendDates(season.startDate, season.endDate, season.daysOfWeek);
+    if (!open.includes(selectedDate)) throw new MusicBookingError(400, "That date is not a Pavilion weekend in this season");
+    if (selectedDate < todayYmd()) throw new MusicBookingError(400, "That date has already passed");
+
+    const events = await tx
+      .select({
+        id: mediaMusicEvents.id,
+        eventDate: mediaMusicEvents.eventDate,
+        musicianId: mediaMusicEvents.musicianId,
+        title: mediaMusicEvents.title,
+      })
+      .from(mediaMusicEvents)
+      .where(
+        and(
+          eq(mediaMusicEvents.isActive, true),
+          gte(mediaMusicEvents.eventDate, season.startDate),
+          lte(mediaMusicEvents.eventDate, season.endDate),
+        ),
+      );
+    if (events.some((event) => event.eventDate === selectedDate)) {
+      throw new MusicBookingError(409, "That date is already booked");
+    }
+    if (events.some((event) => event.musicianId === request.musicianId)) {
+      throw new MusicBookingError(409, "This musician is already on the schedule for this season");
+    }
+
+    const [musician] = await tx.select().from(mediaMusicians).where(eq(mediaMusicians.id, request.musicianId));
+    if (!musician) throw new MusicBookingError(400, "Musician not found");
+
+    const [event] = await tx
+      .insert(mediaMusicEvents)
+      .values({
+        musicianId: musician.id,
+        title: `${musician.name} Live`.slice(0, 255),
+        eventDate: selectedDate,
+        startTime: season.startTime,
+        endTime: season.endTime,
+        location: season.location,
+        isActive: true,
+        isFeatured: false,
+      })
+      .returning();
+
+    await tx
+      .update(mediaMusicDateRequests)
+      .set({
+        status: "approved",
+        selectedDate,
+        musicEventId: event.id,
+        reviewedAt: new Date(),
+      })
+      .where(eq(mediaMusicDateRequests.id, request.id));
+
+    return { musician, season, selectedDate };
+  });
+
+  const email = booked.musician.contactEmail?.trim();
+  if (!email) return { emailSent: false, emailError: "Musician has no email address" };
+  try {
+    await sendConfirmationEmail(booked.musician.name, email, booked.selectedDate, booked.season);
+    return { emailSent: true };
+  } catch (error) {
+    return { emailSent: false, emailError: error instanceof Error ? error.message : "Email failed" };
+  }
+}
+
+export async function declineDateRequest(requestId: number, reviewNotes?: string): Promise<void> {
+  const [request] = await db.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.id, requestId));
+  if (!request) throw new MusicBookingError(404, "Date request not found");
+  if (request.status === "approved") throw new MusicBookingError(400, "This date is already booked");
+  if (request.status !== "submitted" && request.status !== "invited") {
+    throw new MusicBookingError(400, "This request is not waiting for review");
+  }
+  await db
+    .update(mediaMusicDateRequests)
+    .set({
+      status: "declined",
+      reviewedAt: new Date(),
+      reviewNotes: reviewNotes?.trim() || null,
+      selectedDate: null,
+    })
+    .where(eq(mediaMusicDateRequests.id, request.id));
+}
+
+export type PublicDatePick = {
+  musicianName: string;
+  status: string;
+  selectedDate: string | null;
+  preferredDates: string[];
+  season: {
+    location: string;
+    startTime: string;
+    endTime: string;
+    feeCents: number;
+    startDate: string;
+    endDate: string;
+    daysLabel: string;
+  };
+  dates: { date: string; taken: boolean }[];
+  licensingAcknowledged: boolean;
+};
+
+export async function getPublicDatePick(token: string): Promise<PublicDatePick> {
+  const loaded = await loadByToken(token);
+  const slots = slotList(loaded.season, loaded.events);
+  return {
+    musicianName: loaded.musician.name,
+    status: loaded.request.status,
+    selectedDate: loaded.request.selectedDate,
+    preferredDates: parsePreferredDates(loaded.request.preferredDates),
+    season: {
+      location: loaded.season.location,
+      startTime: loaded.season.startTime,
+      endTime: loaded.season.endTime,
+      feeCents: loaded.season.feeCents,
+      startDate: loaded.season.startDate,
+      endDate: loaded.season.endDate,
+      daysLabel: daysLabel(loaded.season.daysOfWeek),
+    },
+    dates: slots.filter((slot) => !slot.past).map((slot) => ({ date: slot.date, taken: slot.taken })),
+    licensingAcknowledged: loaded.request.licensingAcknowledged,
+  };
+}
+
+export async function submitPublicDatePick(token: string, dates: string[], licensingAcknowledged: boolean): Promise<PublicDatePick> {
+  if (!licensingAcknowledged) {
+    throw new MusicBookingError(400, "Please agree to song-check your music and to the BMI and ASCAP policy");
+  }
+  const unique = Array.from(new Set(dates));
+  if (unique.length === 0) throw new MusicBookingError(400, "Pick at least one date");
+  if (unique.length > 40 || unique.some((date) => !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+    throw new MusicBookingError(400, "Pick dates from the list");
+  }
+
+  const loaded = await loadByToken(token);
+  if (loaded.request.status === "approved") {
+    throw new MusicBookingError(400, "A date has already been booked for you");
+  }
+  const today = todayYmd();
+  const open = new Set(listWeekendDates(loaded.season.startDate, loaded.season.endDate, loaded.season.daysOfWeek));
+  const taken = new Set(slotList(loaded.season, loaded.events).filter((slot) => slot.taken).map((slot) => slot.date));
+  const blocked = unique.filter((date) => !open.has(date) || date < today || taken.has(date));
+  if (blocked.length > 0) {
+    throw new MusicBookingError(400, `These dates are not open: ${blocked.map(formatLongDate).join(", ")}`);
+  }
+  if (loaded.events.some((event) => event.musicianId === loaded.musician.id)) {
+    throw new MusicBookingError(400, "You are already booked for this season");
+  }
+
+  await db
+    .update(mediaMusicDateRequests)
+    .set({
+      preferredDates: JSON.stringify(unique.slice().sort()),
+      status: "submitted",
+      submittedAt: new Date(),
+      selectedDate: null,
+      reviewNotes: null,
+      reviewedAt: null,
+      licensingAcknowledged: true,
+    })
+    .where(eq(mediaMusicDateRequests.id, loaded.request.id));
+
+  return getPublicDatePick(token);
+}
+
+async function loadByToken(token: string): Promise<{
+  request: MusicDateRequest;
+  musician: typeof mediaMusicians.$inferSelect;
+  season: MusicBookingSeason;
+  events: SeasonEvent[];
+}> {
+  if (!/^[a-f0-9]{32,64}$/i.test(token)) throw new MusicBookingError(404, "This date link is not valid");
+  const [request] = await db.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.token, token));
+  if (!request) throw new MusicBookingError(404, "This date link is not valid");
+  const [musician] = await db.select().from(mediaMusicians).where(eq(mediaMusicians.id, request.musicianId));
+  const [season] = await db.select().from(mediaMusicBookingSeasons).where(eq(mediaMusicBookingSeasons.id, request.seasonId));
+  if (!musician || !season) throw new MusicBookingError(404, "This date link is not valid");
+  const events = await seasonEvents(season);
+  return { request, musician, season, events };
+}

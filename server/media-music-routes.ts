@@ -12,6 +12,17 @@ import {
   insertMusicDayBannerSchema,
 } from "@shared/schema";
 import { mediaEventVisibilityCutoffYmd } from "./special-calendar";
+import {
+  approveDateRequest,
+  declineDateRequest,
+  ensureMusicianPickLink,
+  getBookingOverview,
+  getPublicDatePick,
+  inviteMusicians,
+  MusicBookingError,
+  submitPublicDatePick,
+  updateBookingSeason,
+} from "./music-booking";
 
 const router = Router();
 
@@ -139,7 +150,7 @@ router.put("/api/media/musician-submissions/:id", requireAuth, async (req: Reque
       .returning();
 
     if (status === "approved") {
-      await db.insert(mediaMusicians).values({
+      const [created] = await db.insert(mediaMusicians).values({
         name: existing.musicianName,
         genre: existing.genre,
         bio: existing.bio,
@@ -148,7 +159,15 @@ router.put("/api/media/musician-submissions/:id", requireAuth, async (req: Reque
         contactPhone: existing.contactPhone,
         isApproved: true,
         isActive: true,
-      });
+      }).returning();
+      try {
+        const inviteResult = await inviteMusicians([created.id]);
+        if (inviteResult.failed.length > 0 || inviteResult.skipped.length > 0) {
+          console.error("[music-booking] Date email was not sent after approval:", inviteResult);
+        }
+      } catch (inviteError) {
+        console.error("[music-booking] Could not email new musician for dates:", inviteError);
+      }
     }
 
     res.json(submission);
@@ -275,6 +294,86 @@ router.get("/api/public/music-day-banners", async (_req: Request, res: Response)
     res.json(rows);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+function sendBookingError(res: Response, error: unknown) {
+  if (error instanceof MusicBookingError) {
+    return res.status(error.status).json({ error: error.message });
+  }
+  const message = error instanceof Error ? error.message : "Request failed";
+  return res.status(500).json({ error: message });
+}
+
+router.get("/api/media/music-booking", requireAuth, async (_req: Request, res: Response) => {
+  try {
+    res.json(await getBookingOverview());
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.put("/api/media/music-booking/season", requireAuth, async (req: Request, res: Response) => {
+  try {
+    res.json(await updateBookingSeason(req.body));
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/media/music-booking/invites", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const musicianIds = Array.isArray(req.body?.musicianIds) ? req.body.musicianIds.map(Number) : [];
+    res.json(await inviteMusicians(musicianIds));
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/media/music-booking/link", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const musicianId = Number(req.body?.musicianId);
+    const pickUrl = await ensureMusicianPickLink(musicianId);
+    res.json({ pickUrl });
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/media/music-booking/requests/:id/approve", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const result = await approveDateRequest(id, String(req.body?.selectedDate || ""));
+    res.json(result);
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/media/music-booking/requests/:id/decline", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    await declineDateRequest(id, typeof req.body?.reviewNotes === "string" ? req.body.reviewNotes : undefined);
+    res.json({ success: true });
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.get("/api/public/music-date-pick/:token", async (req: Request, res: Response) => {
+  try {
+    res.json(await getPublicDatePick(req.params.token));
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/public/music-date-pick/:token", async (req: Request, res: Response) => {
+  try {
+    const dates = Array.isArray(req.body?.dates) ? req.body.dates.map(String) : [];
+    res.json(await submitPublicDatePick(req.params.token, dates, req.body?.licensingAcknowledged === true));
+  } catch (error) {
+    sendBookingError(res, error);
   }
 });
 

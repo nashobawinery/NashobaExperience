@@ -158,6 +158,7 @@ const MediaLibraryPage = lazy(() => import("@/pages/MediaLibraryPage"));
 
 // Lazy load Music Calendar public page
 const MusicCalendar = lazy(() => import("@/pages/MusicCalendar"));
+const MusicDatePick = lazy(() => import("@/pages/MusicDatePick"));
 const FoodTruckCalendar = lazy(() => import("@/pages/FoodTruckCalendar"));
 
 // Lazy load Reservations module - Customer facing
@@ -705,6 +706,10 @@ function MediaLibraryRoute() {
 
 function MusicCalendarRoute() {
   return <Suspense fallback={<PageLoader />}><MusicCalendar /></Suspense>;
+}
+
+function MusicDatePickRoute() {
+  return <Suspense fallback={<PageLoader />}><MusicDatePick /></Suspense>;
 }
 
 function FoodTruckCalendarRoute() {
@@ -1560,6 +1565,7 @@ function Router() {
         <Route path="/boomerang/admin" component={BoomerangDashboardRoute} />
         <Route path="/command-center" component={CommandCenterRoute} />
         <Route path="/cellartraks" component={CellarTraksRoute} />
+        <Route path="/music/dates/:token" component={MusicDatePickRoute} />
         <Route path="/music" component={MusicCalendarRoute} />
         <Route path="/food-trucks" component={FoodTruckCalendarRoute} />
         <Route path="/media-center" component={MediaCenterRoute} />

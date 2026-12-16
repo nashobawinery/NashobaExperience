@@ -79,6 +79,7 @@ import { describeWebsiteReport, isGoogleAnalyticsPerformanceReport, parseGoogleA
 import { listWebsiteReports, prepareWebsiteReports, saveWebsiteReport } from "./google-analytics-reports";
 import farmingRouter from "./farming-routes";
 import { ensureMediaDayBannerTables } from "./ensure-media-day-banner-tables";
+import { ensureMusicBookingTables } from "./ensure-music-booking";
 import { z } from "zod";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
 import OpenAI from "openai";
@@ -147,6 +148,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
     await ensureMediaDayBannerTables();
   } catch (err) {
     console.error("[DB] ensureMediaDayBannerTables failed:", err);
+    throw err;
+  }
+
+  try {
+    await ensureMusicBookingTables();
+  } catch (err) {
+    console.error("[DB] ensureMusicBookingTables failed:", err);
     throw err;
   }
 
