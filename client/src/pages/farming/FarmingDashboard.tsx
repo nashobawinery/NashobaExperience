@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import FarmBlocks from "./FarmBlocks";
 
 type FarmSettings = {
   id: string;
@@ -26,7 +27,6 @@ type FarmSettings = {
 
 const laterTabs = [
   { id: "today", label: "Today" },
-  { id: "map", label: "Map" },
   { id: "sprays", label: "Sprays" },
   { id: "products", label: "Products" },
   { id: "compliance", label: "Compliance" },
@@ -112,11 +112,17 @@ export default function FarmingDashboard() {
       <main className="container py-6">
         <Tabs defaultValue="today">
           <TabsList className="flex h-auto flex-wrap justify-start">
-            {laterTabs.map((tab) => (
+            <TabsTrigger value="today">Today</TabsTrigger>
+            <TabsTrigger value="map">Map</TabsTrigger>
+            {laterTabs.filter((tab) => tab.id !== "today").map((tab) => (
               <TabsTrigger key={tab.id} value={tab.id}>{tab.label}</TabsTrigger>
             ))}
             <TabsTrigger value="settings">Settings</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="map">
+            <FarmBlocks />
+          </TabsContent>
 
           {laterTabs.map((tab) => (
             <TabsContent key={tab.id} value={tab.id}>

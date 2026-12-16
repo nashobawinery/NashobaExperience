@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { farmSettings } from "@shared/schema";
+import { createBlock, listBlocks, retireBlock, updateBlock } from "./farming-blocks";
 import {
   getUserPermissions,
   hasFeaturePermission,
@@ -73,6 +74,52 @@ async function loadSettings() {
   const [created] = await db.insert(farmSettings).values({ id: "default" }).returning();
   return created;
 }
+
+router.get("/blocks", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "blocks"))) return;
+    res.json(await listBlocks());
+  } catch (error) {
+    console.error("[Farming] block list failed:", error);
+    res.status(500).json({ message: "Could not load blocks." });
+  }
+});
+
+router.post("/blocks", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "blocks"))) return;
+    const saved = await createBlock(req.body);
+    if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+    res.status(201).json(saved.block);
+  } catch (error) {
+    console.error("[Farming] block create failed:", error);
+    res.status(500).json({ message: "Could not save the block." });
+  }
+});
+
+router.put("/blocks/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "blocks"))) return;
+    const saved = await updateBlock(req.params.id, req.body);
+    if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+    res.json(saved.block);
+  } catch (error) {
+    console.error("[Farming] block update failed:", error);
+    res.status(500).json({ message: "Could not save the block." });
+  }
+});
+
+router.post("/blocks/:id/retire", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "blocks"))) return;
+    const saved = await retireBlock(req.params.id);
+    if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+    res.json(saved.block);
+  } catch (error) {
+    console.error("[Farming] block retire failed:", error);
+    res.status(500).json({ message: "Could not retire the block." });
+  }
+});
 
 router.get("/settings", async (req, res) => {
   try {
