@@ -6787,6 +6787,16 @@ export const farmProducts = pgTable("farm_products", {
   restrictedUse: boolean("restricted_use").notNull().default(false),
   stockUnit: varchar("stock_unit", { length: 20 }).notNull(),
   unitCost: numeric("unit_cost", { precision: 12, scale: 4 }),
+  unitCostAsOf: date("unit_cost_as_of"),
+  unitCostSource: varchar("unit_cost_source", { length: 200 }),
+  ppe: text("ppe"),
+  pollinatorWarning: text("pollinator_warning"),
+  fieldSignsRequired: boolean("field_signs_required"),
+  stateRegistrationStatus: varchar("state_registration_status", { length: 20 }),
+  stateRegistrationExpires: date("state_registration_expires"),
+  stateRestrictedUse: boolean("state_restricted_use"),
+  stateCheckedBy: varchar("state_checked_by"),
+  stateCheckedAt: timestamp("state_checked_at", farmTz),
   labelDocumentId: varchar("label_document_id").references(() => farmDocuments.id),
   sdsDocumentId: varchar("sds_document_id").references(() => farmDocuments.id),
   labelVerifiedBy: varchar("label_verified_by"),
@@ -6814,8 +6824,10 @@ export const farmProductUses = pgTable("farm_product_uses", {
   maxApplicationsPerSeason: integer("max_applications_per_season"),
   maxAmountPerAcrePerSeason: numeric("max_amount_per_acre_per_season", { precision: 12, scale: 4 }),
   labelNotes: text("label_notes"),
+  labelEvidence: jsonb("label_evidence").notNull().default(sql`'{}'::jsonb`),
 }, (table) => [
   unique("uq_farm_product_use").on(table.productId, table.crop),
+  index("idx_farm_use_targets").using("gin", table.targets),
   check("ck_farm_use_rates", sql`${table.rateMin} IS NULL OR ${table.rateMax} IS NULL OR ${table.rateMin} <= ${table.rateMax}`),
   check("ck_farm_use_intervals", sql`COALESCE(${table.reiHours}, 0) >= 0 AND COALESCE(${table.phiDays}, 0) >= 0`),
 ]);
@@ -6938,6 +6950,40 @@ export const farmWpsPostings = pgTable("farm_wps_postings", {
   retainUntil: date("retain_until"),
   removedAt: timestamp("removed_at", farmTz),
 });
+
+export const farmCatalogImports = pgTable("farm_catalog_imports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  startedAt: timestamp("started_at", farmTz).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", farmTz),
+  status: varchar("status", { length: 20 }).notNull().default("running"),
+  productCount: integer("product_count"),
+  message: text("message"),
+  startedBy: varchar("started_by"),
+}, (table) => [
+  check("ck_farm_catalog_import_status", sql`${table.status} IN ('running', 'completed', 'failed')`),
+]);
+
+export const farmCatalogProducts = pgTable("farm_catalog_products", {
+  epaRegNo: varchar("epa_reg_no", { length: 40 }).primaryKey(),
+  name: text("name").notNull(),
+  otherNames: text("other_names").array().notNull().default(sql`'{}'::text[]`),
+  productType: varchar("product_type", { length: 30 }).notNull(),
+  activeIngredients: jsonb("active_ingredients").notNull().default(sql`'[]'::jsonb`),
+  signalWord: varchar("signal_word", { length: 30 }),
+  restrictedUse: boolean("restricted_use"),
+  epaStatus: varchar("epa_status", { length: 40 }).notNull(),
+  crops: text("crops").array().notNull().default(sql`'{}'::text[]`),
+  commonInGuides: text("common_in_guides").array().notNull().default(sql`'{}'::text[]`),
+  importId: varchar("import_id").notNull().references(() => farmCatalogImports.id, { onDelete: "restrict" }),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+  problems: text("problems").array().notNull().default(sql`'{}'::text[]`),
+  epaPests: text("epa_pests").array().notNull().default(sql`'{}'::text[]`),
+  resistanceGroups: text("resistance_groups").array().notNull().default(sql`'{}'::text[]`),
+}, (table) => [
+  index("idx_farm_catalog_crops").using("gin", table.crops),
+  index("idx_farm_catalog_problems").using("gin", table.problems),
+  index("idx_farm_catalog_groups").using("gin", table.resistanceGroups),
+]);
 
 export const insertFarmSettingsSchema = createInsertSchema(farmSettings).omit({ updatedAt: true });
 export const insertFarmLocationSchema = createInsertSchema(farmLocations).omit({ id: true, createdAt: true, updatedAt: true });

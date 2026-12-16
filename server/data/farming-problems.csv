@@ -1,0 +1,94 @@
+key,problem,kind,crops,other_words
+angular_leaf_spot,Angular leaf spot,disease,strawberry,xanthomonas
+anthracnose,Anthracnose,disease,blackberry; blueberry; grape; raspberry; strawberry,colletotrichum; elsinoe
+apple_scab,Apple scab,disease,apple,scab
+bacterial_canker,Bacterial canker,disease,apricot; cherry; nectarine; peach; plum,pseudomonas
+bacterial_spot,Bacterial spot,disease,apricot; cherry; nectarine; peach; plum,xanthomonas
+bitter_rot,Bitter rot,disease,apple,colletotrichum
+black_knot,Black knot,disease,cherry; plum,apiosporina
+black_rot,Black rot,disease,apple; grape,botryosphaeria; frogeye leaf spot; guignardia
+botrytis_bunch_rot,Botrytis bunch rot,disease,grape,botrytis; gray mold
+brown_rot,Brown rot,disease,apricot; cherry; nectarine; peach; plum,blossom blight; monilinia
+cane_blight,Cane blight,disease,blackberry; raspberry,leptosphaeria
+cedar_apple_rust,Cedar apple rust,disease,apple,rust
+cherry_leaf_spot,Cherry leaf spot,disease,cherry,blumeriella; leaf spot
+downy_mildew,Downy mildew,disease,grape,plasmopara
+fabraea_leaf_spot,Fabraea leaf spot,disease,pear,leaf spot
+fire_blight,Fire blight,disease,apple; pear; quince,erwinia
+gray_mold,Gray mold,disease,blackberry; blueberry; raspberry; strawberry,botrytis
+late_leaf_rust,Late leaf rust,disease,blackberry; raspberry,rust
+leaf_spot,Leaf spot,disease,currant; gooseberry; strawberry,anthracnose; mycosphaerella
+leather_rot,Leather rot,disease,strawberry,phytophthora
+mummy_berry,Mummy berry,disease,blueberry,monilinia
+orange_rust,Orange rust,disease,blackberry; raspberry,rust
+peach_leaf_curl,Peach leaf curl,disease,nectarine; peach,leaf curl; taphrina
+peach_scab,Peach scab,disease,nectarine; peach,scab
+pear_scab,Pear scab,disease,pear,scab
+phomopsis_cane_and_leaf_spot,Phomopsis cane and leaf spot,disease,grape,phomopsis
+phomopsis_twig_blight,Phomopsis twig blight,disease,blueberry,phomopsis
+phytophthora_root_rot,Phytophthora root rot,disease,blackberry; blueberry; raspberry,phytophthora
+powdery_mildew,Powdery mildew,disease,apple; blackberry; cherry; currant; gooseberry; grape; pear; quince; raspberry; strawberry,erysiphe; mildew; uncinula
+red_stele,Red stele,disease,strawberry,phytophthora
+rhizopus_rot,Rhizopus rot,disease,nectarine; peach,rhizopus
+ripe_rot,Ripe rot,disease,grape,colletotrichum
+sooty_blotch_and_flyspeck,Sooty blotch and flyspeck,disease,apple,flyspeck; sooty blotch
+spur_blight,Spur blight,disease,blackberry; raspberry,didymella
+white_pine_blister_rust,White pine blister rust,disease,currant; gooseberry,rust
+white_rot,White rot,disease,apple,bot rot
+apple_maggot,Apple maggot,insect or mite,apple,
+black_cherry_aphid,Black cherry aphid,insect or mite,cherry,aphid
+blueberry_aphid,Blueberry aphid,insect or mite,blueberry,aphid
+blueberry_maggot,Blueberry maggot,insect or mite,blueberry,
+brown_marmorated_stink_bug,Brown marmorated stink bug,insect or mite,apple; apricot; cherry; nectarine; peach; pear; plum,stink bug
+cherry_fruit_fly,Cherry fruit fly,insect or mite,cherry,fruit fly
+cherry_fruitworm,Cherry fruitworm,insect or mite,blueberry,fruitworm
+codling_moth,Codling moth,insect or mite,apple; pear,
+cranberry_fruitworm,Cranberry fruitworm,insect or mite,blueberry,fruitworm
+currant_aphid,Currant aphid,insect or mite,currant; gooseberry,aphid
+cyclamen_mite,Cyclamen mite,insect or mite,strawberry,
+dogwood_borer,Dogwood borer,insect or mite,apple,borer
+european_apple_sawfly,European apple sawfly,insect or mite,apple,sawfly
+european_red_mite,European red mite,insect or mite,apple; apricot; cherry; grape; nectarine; peach; pear; plum,mite
+grape_berry_moth,Grape berry moth,insect or mite,grape,
+grape_flea_beetle,Grape flea beetle,insect or mite,grape,flea beetle
+grape_leafhopper,Grape leafhopper,insect or mite,grape,leafhopper
+grape_phylloxera,Grape phylloxera,insect or mite,grape,phylloxera
+green_apple_aphid,Green apple aphid,insect or mite,apple,aphid
+green_peach_aphid,Green peach aphid,insect or mite,apricot; cherry; nectarine; peach; plum,aphid
+imported_currantworm,Imported currantworm,insect or mite,currant; gooseberry,currantworm
+japanese_beetle,Japanese beetle,insect or mite,apple; blackberry; blueberry; cherry; grape; peach; plum; raspberry,
+lesser_peachtree_borer,Lesser peachtree borer,insect or mite,apricot; cherry; nectarine; peach; plum,borer
+obliquebanded_leafroller,Obliquebanded leafroller,insect or mite,apple,leafroller
+oriental_fruit_moth,Oriental fruit moth,insect or mite,apple; apricot; cherry; nectarine; peach; pear; plum,
+peachtree_borer,Peachtree borer,insect or mite,apricot; cherry; nectarine; peach; plum,borer
+pear_psylla,Pear psylla,insect or mite,pear,psylla
+pear_rust_mite,Pear rust mite,insect or mite,pear,rust mite
+plum_curculio,Plum curculio,insect or mite,apple; apricot; cherry; nectarine; peach; pear; plum,curculio
+potato_leafhopper,Potato leafhopper,insect or mite,apple; grape; strawberry,leafhopper
+raspberry_cane_borer,Raspberry cane borer,insect or mite,blackberry; raspberry,cane borer
+raspberry_fruitworm,Raspberry fruitworm,insect or mite,blackberry; raspberry,fruitworm
+redbanded_leafroller,Redbanded leafroller,insect or mite,apple,leafroller
+root_weevil,Root weevil,insect or mite,strawberry,black vine weevil
+rose_chafer,Rose chafer,insect or mite,grape,
+rosy_apple_aphid,Rosy apple aphid,insect or mite,apple,aphid
+roundheaded_appletree_borer,Roundheaded appletree borer,insect or mite,apple,borer
+san_jose_scale,San Jose scale,insect or mite,apple; pear,scale
+sap_beetle,Sap beetle,insect or mite,strawberry,
+slugs,Slugs,insect or mite,strawberry,slug
+spittlebug,Spittlebug,insect or mite,strawberry,
+spotted_lanternfly,Spotted lanternfly,insect or mite,grape,lanternfly
+spotted_tentiform_leafminer,Spotted tentiform leafminer,insect or mite,apple,leafminer
+spotted_wing_drosophila,Spotted wing drosophila,insect or mite,blackberry; blueberry; cherry; elderberry; grape; raspberry; strawberry,drosophila
+strawberry_bud_weevil,Strawberry bud weevil,insect or mite,strawberry,clipper
+tarnished_plant_bug,Tarnished plant bug,insect or mite,apple; apricot; blackberry; cherry; nectarine; peach; pear; plum; raspberry; strawberry,lygus; plant bug
+two_spotted_spider_mite,Two-spotted spider mite,insect or mite,apple; apricot; blackberry; cherry; nectarine; peach; pear; plum; raspberry; strawberry,spider mite
+white_apple_leafhopper,White apple leafhopper,insect or mite,apple,leafhopper
+winter_moth,Winter moth,insect or mite,apple; blueberry,
+woolly_apple_aphid,Woolly apple aphid,insect or mite,apple,aphid
+annual_broadleaf_weeds,Annual broadleaf weeds,weed,all,lambsquarters; pigweed; ragweed
+annual_grasses,Annual grasses,weed,all,crabgrass; foxtail
+perennial_broadleaf_weeds,Perennial broadleaf weeds,weed,all,dandelion; dock; thistle
+perennial_grasses,Perennial grasses,weed,all,orchardgrass; quackgrass
+poison_ivy,Poison ivy,weed,all,
+woody_vines_and_brush,Woody vines and brush,weed,all,bittersweet; bramble; virginia creeper
+yellow_nutsedge,Yellow nutsedge,weed,all,nutsedge
