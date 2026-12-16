@@ -6696,11 +6696,41 @@ export const farmDocuments = pgTable("farm_documents", {
   check("ck_farm_document_kind", sql`${table.kind} IN ('label', 'sds', 'photo', 'other')`),
 ]);
 
+export const farmLocations = pgTable("farm_locations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name", { length: 120 }).notNull(),
+  address: varchar("address", { length: 200 }),
+  town: varchar("town", { length: 100 }),
+  state: varchar("state", { length: 2 }),
+  zip: varchar("zip", { length: 10 }),
+  centerLat: numeric("center_lat", { precision: 9, scale: 6 }),
+  centerLng: numeric("center_lng", { precision: 9, scale: 6 }),
+  mapZoom: integer("map_zoom"),
+  postingLocation: varchar("posting_location"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  boundary: jsonb("boundary"),
+  mappedAcres: numeric("mapped_acres", { precision: 8, scale: 3 }),
+  isSample: boolean("is_sample").notNull().default(false),
+  isBase: boolean("is_base").notNull().default(false),
+  replacedById: varchar("replaced_by_id").references((): AnyPgColumn => farmLocations.id, { onDelete: "restrict" }),
+  active: boolean("active").notNull().default(true),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("uq_farm_location_name").on(sql`lower(${table.name})`),
+  uniqueIndex("uq_farm_location_one_base").on(table.isBase).where(sql`${table.isBase}`),
+  check("ck_farm_location_center", sql`(${table.centerLat} IS NULL) = (${table.centerLng} IS NULL)`),
+  check("ck_farm_location_zoom", sql`${table.mapZoom} IS NULL OR ${table.mapZoom} BETWEEN 1 AND 22`),
+  check("ck_farm_location_base_active", sql`NOT ${table.isBase} OR ${table.active}`),
+]);
+
 export const farmBlocks = pgTable("farm_blocks", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   code: varchar("code", { length: 20 }).notNull().unique(),
   name: varchar("name").notNull(),
   crop: varchar("crop", { length: 30 }).notNull(),
+  locationId: varchar("location_id").references(() => farmLocations.id, { onDelete: "restrict" }),
   parentBlockId: varchar("parent_block_id").references((): AnyPgColumn => farmBlocks.id, { onDelete: "restrict" }),
   boundary: jsonb("boundary"),
   mappedAcres: numeric("mapped_acres", { precision: 8, scale: 3 }),
@@ -6715,6 +6745,7 @@ export const farmBlocks = pgTable("farm_blocks", {
   updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
 }, (table) => [
   check("ck_farm_block_acres", sql`${table.acres} > 0`),
+  index("idx_farm_blocks_location").on(table.locationId),
 ]);
 
 export const farmRows = pgTable("farm_rows", {
@@ -6842,6 +6873,7 @@ export const farmSprays = pgTable("farm_sprays", {
   amendsSprayId: varchar("amends_spray_id").references((): AnyPgColumn => farmSprays.id),
   amendmentReason: text("amendment_reason"),
   imported: boolean("imported").notNull().default(false),
+  isPractice: boolean("is_practice").notNull().default(false),
   voidReason: text("void_reason"),
   voidedAt: timestamp("voided_at", farmTz),
   createdById: varchar("created_by_id"),
@@ -6908,6 +6940,7 @@ export const farmWpsPostings = pgTable("farm_wps_postings", {
 });
 
 export const insertFarmSettingsSchema = createInsertSchema(farmSettings).omit({ updatedAt: true });
+export const insertFarmLocationSchema = createInsertSchema(farmLocations).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertFarmDocumentSchema = createInsertSchema(farmDocuments).omit({ id: true, createdAt: true });
 export const insertFarmBlockSchema = createInsertSchema(farmBlocks).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertFarmRowSchema = createInsertSchema(farmRows).omit({ id: true });
@@ -6923,6 +6956,8 @@ export const insertFarmWpsPostingSchema = createInsertSchema(farmWpsPostings).om
 
 export type FarmSettings = typeof farmSettings.$inferSelect;
 export type InsertFarmSettings = z.infer<typeof insertFarmSettingsSchema>;
+export type FarmLocation = typeof farmLocations.$inferSelect;
+export type InsertFarmLocation = z.infer<typeof insertFarmLocationSchema>;
 export type FarmDocument = typeof farmDocuments.$inferSelect;
 export type InsertFarmDocument = z.infer<typeof insertFarmDocumentSchema>;
 export type FarmBlock = typeof farmBlocks.$inferSelect;
