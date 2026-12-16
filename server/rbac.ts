@@ -1263,6 +1263,7 @@ export async function seedPlatformModules(): Promise<void> {
     { moduleKey: 'farming', featureKey: 'sprays', featureName: 'Sprays', description: 'Spray records and amendments', sortOrder: 3 },
     { moduleKey: 'farming', featureKey: 'compliance', featureName: 'Compliance', description: 'Worker protection postings and inspector records', sortOrder: 4 },
     { moduleKey: 'farming', featureKey: 'settings', featureName: 'Settings', description: 'Establishment, insurance, and map settings', sortOrder: 5 },
+    { moduleKey: 'farming', featureKey: 'scouting', featureName: 'Scouting', description: 'Scout reports and general season emails', sortOrder: 6 },
   ];
 
   for (const feature of defaultFeatures) {

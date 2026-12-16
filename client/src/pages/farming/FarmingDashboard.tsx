@@ -16,6 +16,7 @@ import { FarmingChangeRequest } from "@/components/EnhancementLauncher";
 import FarmBlocks from "./FarmBlocks";
 import FarmCatalog from "./FarmCatalog";
 import FarmLocations from "./FarmLocations";
+import Scouting from "./Scouting";
 
 type FarmSettings = {
   id: string;
@@ -43,7 +44,7 @@ function blank(value: string | null | undefined): string {
 function tabFromAddress(): string {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get("tab");
-  const known = new Set(["today", "map", "sprays", "products", "compliance", "settings"]);
+  const known = new Set(["today", "map", "scouting", "sprays", "products", "compliance", "settings"]);
   if (requested && known.has(requested)) return requested;
   if (["fruit", "problem", "type", "group", "q"].some((key) => params.get(key))) return "products";
   return "today";
@@ -62,6 +63,11 @@ export default function FarmingDashboard() {
     user?.globalRole === "admin" ||
     rbac?.isGlobalAdmin === true ||
     canEdit("farming", "products");
+  const canWriteScouting =
+    user?.globalRole === "super_admin" ||
+    user?.globalRole === "admin" ||
+    rbac?.isGlobalAdmin === true ||
+    canEdit("farming", "scouting");
   const [tab, setTab] = useState(tabFromAddress);
   function chooseTab(value: string) {
     setTab(value);
@@ -142,6 +148,7 @@ export default function FarmingDashboard() {
           <TabsList className="flex h-auto flex-wrap justify-start">
             <TabsTrigger value="today">Today</TabsTrigger>
             <TabsTrigger value="map">Map</TabsTrigger>
+            <TabsTrigger value="scouting">Scouting</TabsTrigger>
             {laterTabs.filter((tab) => tab.id !== "today").map((tab) => (
               <TabsTrigger key={tab.id} value={tab.id}>{tab.label}</TabsTrigger>
             ))}
@@ -150,6 +157,10 @@ export default function FarmingDashboard() {
 
           <TabsContent value="map">
             <FarmBlocks />
+          </TabsContent>
+
+          <TabsContent value="scouting">
+            <Scouting canWrite={canWriteScouting} />
           </TabsContent>
 
           {laterTabs.map((item) => (

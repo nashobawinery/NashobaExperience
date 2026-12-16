@@ -31,6 +31,7 @@ async function run() {
   await runSqlFile("018_farming_locations.sql");
   await runSqlFile("019_farming_product_catalog.sql");
   await runSqlFile("020_farming_product_search.sql");
+  await runSqlFile("021_farming_scouting.sql");
   await clearAbandonedCatalogImports();
   scheduleWeeklyCatalogImport();
 }

@@ -17,6 +17,26 @@ import {
 import { importFailure, importOutlines, previewOutlines } from "./farming-import";
 import { catalogMeta, readCatalogSearch, searchCatalog, startCatalogImport } from "./farming-catalog";
 import {
+  chooseFindingBlock,
+  confirmGeneralList,
+  confirmReport,
+  createOrchardReport,
+  draftFindings,
+  getReport,
+  importScoutingEmails,
+  listProblems,
+  listReports,
+  listScouts,
+  previewScoutingImport,
+  readHandwriting,
+  readScoutDocument,
+  reorderPages,
+  replaceReport,
+  saveReportText,
+  saveScout,
+  setFindingStatus,
+} from "./farming-scouting";
+import {
   getUserPermissions,
   hasFeaturePermission,
   hasModuleAccess,
@@ -25,6 +45,8 @@ import {
 
 const router = Router();
 const outlineUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const scoutPages = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 20 } });
+const scoutImport = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 
 // requireModuleAccess looks up the old users table, so a platform super_admin
 // who is not in a group can be refused. These gates use the platform role first.
@@ -346,6 +368,245 @@ router.post("/outlines/import", async (req, res) => {
   } catch (error) {
     console.error("[Farming] outline import failed:", error);
     res.status(500).json({ message: "Could not import the outlines. Nothing was saved." });
+  }
+});
+
+function scoutResult(res: Response, saved: { ok: true } | { ok: false; status: number; message: string }, created = false) {
+  if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+  res.status(created ? 201 : 200).json(saved);
+}
+
+function uploadError(error: unknown, limit: string) {
+  const tooBig = typeof error === "object" && error !== null && "code" in error && error.code === "LIMIT_FILE_SIZE";
+  const tooMany = typeof error === "object" && error !== null && "code" in error && error.code === "LIMIT_FILE_COUNT";
+  if (tooBig || tooMany) return limit;
+  return "The file could not be read.";
+}
+
+router.get("/scouting/scouts", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "scouting"))) return;
+    res.json(await listScouts());
+  } catch (error) {
+    console.error("[Farming] scout list failed");
+    res.status(500).json({ message: "Could not load scouts." });
+  }
+});
+
+router.post("/scouting/scouts", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await saveScout(null, req.body ?? {}), true);
+  } catch (error) {
+    console.error("[Farming] scout save failed");
+    res.status(500).json({ message: "Could not save the scout." });
+  }
+});
+
+router.put("/scouting/scouts/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await saveScout(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] scout save failed");
+    res.status(500).json({ message: "Could not save the scout." });
+  }
+});
+
+router.get("/scouting/problems", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "scouting"))) return;
+    res.json(listProblems());
+  } catch (error) {
+    console.error("[Farming] scouting problems failed");
+    res.status(500).json({ message: "Could not load problems." });
+  }
+});
+
+router.get("/scouting/reports", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "scouting"))) return;
+    const listed = await listReports(req.query as Record<string, unknown>);
+    if (!listed.ok) return res.status(listed.status).json({ message: listed.message });
+    res.json(listed);
+  } catch (error) {
+    console.error("[Farming] scouting list failed");
+    res.status(500).json({ message: "Could not load scouting reports." });
+  }
+});
+
+router.get("/scouting/reports/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "scouting"))) return;
+    const report = await getReport(req.params.id);
+    if (!report.ok) return res.status(report.status).json({ message: report.message });
+    res.json(report);
+  } catch (error) {
+    console.error("[Farming] scouting report failed");
+    res.status(500).json({ message: "Could not open that report." });
+  }
+});
+
+router.get("/scouting/documents/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "scouting"))) return;
+    const page = await readScoutDocument(req.params.id);
+    if (!page.ok) return res.status(page.status).json({ message: page.message });
+    const filename = page.filename.replace(/[\r\n"]/g, "");
+    res.setHeader("Content-Type", page.mimeType);
+    res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(page.content);
+  } catch (error) {
+    console.error("[Farming] scouting page failed");
+    res.status(500).json({ message: "Could not open that page." });
+  }
+});
+
+router.post("/scouting/reports", async (req, res) => {
+  if (!(await allow(req, res, "write", "scouting"))) return;
+  scoutPages.array("pages", 20)(req, res, async (error) => {
+    try {
+      if (error) return res.status(400).json({ message: uploadError(error, "Each page must be 15 MB or smaller, and a report can have at most 20 pages.") });
+      const saved = await createOrchardReport(req.body ?? {}, req.files as { originalname: string; buffer: Buffer }[] ?? [], actor(req));
+      if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+      res.status(201).json(saved);
+    } catch (failure) {
+      console.error("[Farming] scouting report save failed");
+      res.status(500).json({ message: "Could not save the report." });
+    }
+  });
+});
+
+router.put("/scouting/reports/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await saveReportText(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] scouting text save failed");
+    res.status(500).json({ message: "Could not save the report." });
+  }
+});
+
+router.post("/scouting/reports/:id/pages", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await reorderPages(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] scouting page order failed");
+    res.status(500).json({ message: "Could not reorder the pages." });
+  }
+});
+
+router.post("/scouting/reports/:id/read", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await readHandwriting(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] scouting reading failed");
+    res.status(500).json({ message: "Could not read the pages." });
+  }
+});
+
+router.post("/scouting/reports/:id/findings", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await draftFindings(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] scouting findings failed");
+    res.status(500).json({ message: "Could not draft findings." });
+  }
+});
+
+router.post("/scouting/reports/:id/confirm", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await confirmReport(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] scouting confirm failed");
+    res.status(500).json({ message: "Could not confirm the report." });
+  }
+});
+
+router.post("/scouting/reports/:id/replace", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await replaceReport(req.params.id, req.body ?? {}, actor(req)), true);
+  } catch (error) {
+    console.error("[Farming] scouting replace failed");
+    res.status(500).json({ message: "Could not correct the report." });
+  }
+});
+
+router.post("/scouting/findings/:id/confirm", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await setFindingStatus(req.params.id, req.body ?? {}, actor(req), "confirmed"));
+  } catch (error) {
+    console.error("[Farming] scouting finding confirm failed");
+    res.status(500).json({ message: "Could not confirm the finding." });
+  }
+});
+
+router.post("/scouting/findings/:id/dismiss", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await setFindingStatus(req.params.id, req.body ?? {}, actor(req), "dismissed"));
+  } catch (error) {
+    console.error("[Farming] scouting finding dismiss failed");
+    res.status(500).json({ message: "Could not dismiss the finding." });
+  }
+});
+
+router.put("/scouting/findings/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await chooseFindingBlock(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] scouting block match failed");
+    res.status(500).json({ message: "Could not match the block." });
+  }
+});
+
+router.post("/scouting/import/preview", async (req, res) => {
+  if (!(await allow(req, res, "write", "scouting"))) return;
+  scoutImport.single("file")(req, res, async (error) => {
+    try {
+      if (error) return res.status(400).json({ message: uploadError(error, "The file must be 5 MB or smaller.") });
+      if (!req.file) return res.status(400).json({ message: "Choose the JSON file." });
+      const preview = await previewScoutingImport(req.file.buffer);
+      if (!preview.ok) return res.status(preview.status).json({ message: preview.message });
+      res.json(preview);
+    } catch (failure) {
+      console.error("[Farming] scouting import preview failed");
+      res.status(500).json({ message: "Could not read that file." });
+    }
+  });
+});
+
+router.post("/scouting/import", async (req, res) => {
+  if (!(await allow(req, res, "write", "scouting"))) return;
+  scoutImport.single("file")(req, res, async (error) => {
+    try {
+      if (error) return res.status(400).json({ message: uploadError(error, "The file must be 5 MB or smaller.") });
+      if (!req.file) return res.status(400).json({ message: "Choose the JSON file." });
+      const saved = await importScoutingEmails(req.file.buffer, actor(req));
+      if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+      res.json(saved);
+    } catch (failure) {
+      console.error("[Farming] scouting import failed");
+      res.status(500).json({ message: "Could not import the emails. Nothing was saved." });
+    }
+  });
+});
+
+router.post("/scouting/confirm-all", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await confirmGeneralList(req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] scouting confirm all failed");
+    res.status(500).json({ message: "Could not confirm the emails." });
   }
 });
 

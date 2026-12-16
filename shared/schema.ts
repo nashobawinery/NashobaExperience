@@ -6985,6 +6985,86 @@ export const farmCatalogProducts = pgTable("farm_catalog_products", {
   index("idx_farm_catalog_groups").using("gin", table.resistanceGroups),
 ]);
 
+export const farmScouts = pgTable("farm_scouts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name", { length: 120 }).notNull(),
+  company: varchar("company", { length: 160 }),
+  emails: text("emails").array().notNull().default(sql`'{}'::text[]`),
+  phone: varchar("phone", { length: 40 }),
+  active: boolean("active").notNull().default(true),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("uq_farm_scout_name").on(sql`lower(${table.name})`),
+]);
+
+export const farmScoutReports = pgTable("farm_scout_reports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  scoutId: varchar("scout_id").references(() => farmScouts.id, { onDelete: "restrict" }),
+  kind: varchar("kind", { length: 20 }).notNull(),
+  source: varchar("source", { length: 20 }).notNull(),
+  title: varchar("title", { length: 300 }).notNull(),
+  reportDate: date("report_date").notNull(),
+  sentAt: timestamp("sent_at", farmTz),
+  messageId: varchar("message_id", { length: 500 }),
+  locationId: varchar("location_id").references(() => farmLocations.id, { onDelete: "restrict" }),
+  bodyText: text("body_text"),
+  aiText: text("ai_text"),
+  importNote: text("import_note"),
+  status: varchar("status", { length: 20 }).notNull().default("draft"),
+  confirmedBy: varchar("confirmed_by"),
+  confirmedAt: timestamp("confirmed_at", farmTz),
+  replacesId: varchar("replaces_id").references((): AnyPgColumn => farmScoutReports.id, { onDelete: "restrict" }),
+  changeReason: text("change_reason"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("uq_farm_scout_report_message").on(table.messageId).where(sql`${table.messageId} IS NOT NULL`),
+  index("idx_farm_scout_reports_date").on(table.reportDate),
+  check("ck_farm_scout_report_kind", sql`${table.kind} IN ('farm', 'general')`),
+  check("ck_farm_scout_report_source", sql`${table.source} IN ('email', 'upload', 'typed')`),
+  check("ck_farm_scout_report_status", sql`${table.status} IN ('draft', 'confirmed', 'replaced')`),
+  check("ck_farm_scout_report_confirmed", sql`${table.status} <> 'confirmed' OR (${table.confirmedAt} IS NOT NULL AND ${table.bodyText} IS NOT NULL AND (${table.kind} = 'general' OR ${table.locationId} IS NOT NULL))`),
+]);
+
+export const farmScoutReportPages = pgTable("farm_scout_report_pages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  reportId: varchar("report_id").notNull().references(() => farmScoutReports.id, { onDelete: "restrict" }),
+  documentId: varchar("document_id").notNull().references(() => farmDocuments.id, { onDelete: "restrict" }),
+  pageNumber: integer("page_number").notNull(),
+}, (table) => [
+  unique("uq_farm_scout_page").on(table.reportId, table.pageNumber),
+  check("ck_farm_scout_page", sql`${table.pageNumber} >= 1`),
+]);
+
+export const farmScoutFindings = pgTable("farm_scout_findings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  reportId: varchar("report_id").notNull().references(() => farmScoutReports.id, { onDelete: "restrict" }),
+  blockId: varchar("block_id").references(() => farmBlocks.id, { onDelete: "restrict" }),
+  blockAsWritten: varchar("block_as_written", { length: 200 }),
+  crop: varchar("crop", { length: 30 }),
+  problemKey: varchar("problem_key", { length: 80 }),
+  problemText: varchar("problem_text", { length: 200 }),
+  amountSeen: varchar("amount_seen", { length: 200 }),
+  growthStage: varchar("growth_stage", { length: 120 }),
+  advice: text("advice"),
+  quote: text("quote").notNull(),
+  aiVersion: jsonb("ai_version"),
+  status: varchar("status", { length: 20 }).notNull().default("draft"),
+  confirmedBy: varchar("confirmed_by"),
+  confirmedAt: timestamp("confirmed_at", farmTz),
+  createdAt: timestamp("created_at", farmTz).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", farmTz).notNull().defaultNow(),
+}, (table) => [
+  index("idx_farm_scout_findings_report").on(table.reportId),
+  index("idx_farm_scout_findings_block").on(table.blockId),
+  check("ck_farm_scout_finding_status", sql`${table.status} IN ('draft', 'confirmed', 'dismissed')`),
+  check("ck_farm_scout_finding_problem", sql`${table.problemKey} IS NOT NULL OR ${table.problemText} IS NOT NULL`),
+  check("ck_farm_scout_finding_confirmed", sql`${table.status} <> 'confirmed' OR ${table.confirmedAt} IS NOT NULL`),
+]);
+
 export const insertFarmSettingsSchema = createInsertSchema(farmSettings).omit({ updatedAt: true });
 export const insertFarmLocationSchema = createInsertSchema(farmLocations).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertFarmDocumentSchema = createInsertSchema(farmDocuments).omit({ id: true, createdAt: true });
@@ -7028,3 +7108,7 @@ export type FarmSprayBlock = typeof farmSprayBlocks.$inferSelect;
 export type InsertFarmSprayBlock = z.infer<typeof insertFarmSprayBlockSchema>;
 export type FarmWpsPosting = typeof farmWpsPostings.$inferSelect;
 export type InsertFarmWpsPosting = z.infer<typeof insertFarmWpsPostingSchema>;
+export type FarmScout = typeof farmScouts.$inferSelect;
+export type FarmScoutReport = typeof farmScoutReports.$inferSelect;
+export type FarmScoutReportPage = typeof farmScoutReportPages.$inferSelect;
+export type FarmScoutFinding = typeof farmScoutFindings.$inferSelect;
