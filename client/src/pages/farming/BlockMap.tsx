@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, type MutableRefObject } from "react";
+import { Fragment, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import { MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -44,7 +44,31 @@ export type BlockMapHandle = {
   getCenter: () => { lat: number; lng: number } | null;
   getView: () => { lat: number; lng: number; zoom: number } | null;
   readEditedOutline: () => PolygonCheck | null;
+  undoLastCorner: () => void;
+  hasUnfinishedCorners: () => boolean;
 };
+
+type CornerDraw = {
+  _enabled?: boolean;
+  _markers?: unknown[];
+  _removeLastVertex?: () => void;
+};
+
+function polygonDrawer(map: L.Map): CornerDraw | null {
+  const draw = map.pm?.Draw as { Polygon?: CornerDraw } | undefined;
+  return draw?.Polygon ?? null;
+}
+
+function polygonDrawOptions(blockDrawing: boolean) {
+  return {
+    allowSelfIntersection: false,
+    snappable: true,
+    snapDistance: 25,
+    tooltips: !blockDrawing,
+    continueDrawing: false,
+    pathOptions: { color: "#166534", fillColor: "#166534", fillOpacity: 0.35 },
+  };
+}
 
 function positionsForPolygon(polygon: PolygonGeometry): [number, number][][] {
   return polygon.coordinates.map((ring) => {
@@ -61,10 +85,14 @@ function positionsForLine(line: LineGeometry): [number, number][] {
 
 function DrawSession({
   mode,
+  blockDrawing,
+  drawNonce,
   onPolygon,
   onLine,
 }: {
   mode: ShapeMode;
+  blockDrawing: boolean;
+  drawNonce: number;
   onPolygon: (value: unknown) => void;
   onLine: (value: unknown) => void;
 }) {
@@ -89,18 +117,14 @@ function DrawSession({
   useEffect(() => {
     map.pm.disableDraw();
     if (mode === "polygon") {
-      map.pm.enableDraw("Polygon", {
-        allowSelfIntersection: false,
-        snappable: true,
-        pathOptions: { color: "#166534", fillColor: "#166534", fillOpacity: 0.35 },
-      });
+      map.pm.enableDraw("Polygon", polygonDrawOptions(blockDrawing));
     } else if (mode === "line") {
       map.pm.enableDraw("Line", {
         snappable: true,
         pathOptions: { color: "#1d4ed8", weight: 3 },
       });
     }
-  }, [map, mode]);
+  }, [map, mode, blockDrawing, drawNonce]);
 
   return null;
 }
@@ -141,11 +165,17 @@ const BlockMap = forwardRef<BlockMapHandle, {
   draftLines: MapRow[];
   center: [number, number];
   locations: MapLocation[];
+  selectedLocationId: string | null;
+  onSelectLocation: (id: string) => void;
   hiddenLocationId: string | null;
   preview: PolygonGeometry[];
   focus: MapFocus | null;
   outlineAcres: number;
   shapeMode: ShapeMode;
+  blockDrawing: boolean;
+  drawNonce: number;
+  draftLabel: string | null;
+  overlay: ReactNode;
   onSelect: (id: string) => void;
   onPolygon: (value: unknown) => void;
   onLine: (value: unknown) => void;
@@ -156,11 +186,17 @@ const BlockMap = forwardRef<BlockMapHandle, {
   draftLines,
   center,
   locations,
+  selectedLocationId,
+  onSelectLocation,
   hiddenLocationId,
   preview,
   focus,
   outlineAcres,
   shapeMode,
+  blockDrawing,
+  drawNonce,
+  draftLabel,
+  overlay,
   onSelect,
   onPolygon,
   onLine,
@@ -184,6 +220,21 @@ const BlockMap = forwardRef<BlockMapHandle, {
       if (!layer || shapeMode !== "edit") return null;
       return inspectPolygon(polygonFromGeoJson(layer.toGeoJSON()), outlineAcres);
     },
+    undoLastCorner() {
+      const map = mapRef.current;
+      if (!map) return;
+      const draw = polygonDrawer(map);
+      const count = draw?._markers?.length ?? 0;
+      if (!draw?._removeLastVertex || count === 0) return;
+      draw._removeLastVertex();
+      if (count <= 1) map.pm.enableDraw("Polygon", polygonDrawOptions(true));
+    },
+    hasUnfinishedCorners() {
+      const map = mapRef.current;
+      if (!map) return false;
+      const draw = polygonDrawer(map);
+      return Boolean(draw?._enabled && (draw._markers?.length ?? 0) > 0);
+    },
   }), [shapeMode, outlineAcres]);
 
   const selectedPositions = useMemo(
@@ -206,7 +257,7 @@ const BlockMap = forwardRef<BlockMapHandle, {
   }, [shapeMode, selectedPositions]);
 
   return (
-    <div className="relative h-[560px] overflow-hidden rounded-md border">
+    <div className={`relative h-[560px] overflow-hidden rounded-md border ${shapeMode !== "none" ? "farm-draw-touch" : ""}`}>
       <style>{`
         .farm-block-label {
           background: rgba(0, 0, 0, 0.55);
@@ -218,6 +269,11 @@ const BlockMap = forwardRef<BlockMapHandle, {
           padding: 1px 6px;
         }
         .farm-block-label::before { display: none; }
+        .farm-draw-touch .marker-icon {
+          width: 36px !important;
+          height: 36px !important;
+          margin: -18px 0 0 -18px !important;
+        }
       `}</style>
       <MapContainer center={center} zoom={16} maxZoom={22} className="h-full w-full" scrollWheelZoom>
         <TileLayer
@@ -228,14 +284,21 @@ const BlockMap = forwardRef<BlockMapHandle, {
         />
         <RememberMap mapRef={mapRef} />
         <FocusMap focus={focus} />
-        <DrawSession mode={shapeMode} onPolygon={onPolygon} onLine={onLine} />
+        <DrawSession mode={shapeMode} blockDrawing={blockDrawing} drawNonce={drawNonce} onPolygon={onPolygon} onLine={onLine} />
         {locations.map((location) => {
           if (!location.boundary || location.id === hiddenLocationId) return null;
           return (
             <Polygon
               key={`location-${location.id}`}
               positions={positionsForPolygon(location.boundary)}
-              pathOptions={{ color: "#92400e", weight: 2, dashArray: "6 6", fillOpacity: 0.04 }}
+              pathOptions={{
+                color: "#92400e",
+                weight: location.id === selectedLocationId ? 4 : 2,
+                dashArray: "6 6",
+                fillColor: "#92400e",
+                fillOpacity: location.id === selectedLocationId ? 0.14 : 0.04,
+              }}
+              eventHandlers={{ click: () => { if (shapeMode === "none") onSelectLocation(location.id); } }}
             >
               <Tooltip direction="center">{location.name}</Tooltip>
             </Polygon>
@@ -287,10 +350,11 @@ const BlockMap = forwardRef<BlockMapHandle, {
             }}
             ref={(layer) => { editingLayer.current = layer; }}
           >
-            <Tooltip permanent direction="center" className="farm-block-label">{selectedBlock?.code ?? "New"}</Tooltip>
+            <Tooltip permanent direction="center" className="farm-block-label">{selectedBlock?.code ?? draftLabel ?? "New"}</Tooltip>
           </Polygon>
         )}
       </MapContainer>
+      {overlay ? <div className="pointer-events-none absolute inset-0 z-[1100]">{overlay}</div> : null}
     </div>
   );
 });

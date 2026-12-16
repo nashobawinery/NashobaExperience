@@ -27,6 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import BlockForm, { emptyBlockDraft, type BlockDraft, type ShapeMode } from "./BlockForm";
 import BlockMap, { BOLTON_MASSACHUSETTS, type BlockMapHandle, type MapFocus } from "./BlockMap";
+import { DrawBlockCard, DrawHint, drawnSummary, latestSavedCode, nextBlockCode, type DrawBlockFields } from "./DrawBlocks";
 import OutlineImport from "./OutlineImport";
 import type { FarmLocation, LocationList } from "./FarmLocations";
 
@@ -190,7 +191,8 @@ export default function FarmBlocks() {
   const blocksQuery = useQuery<BlockRecord[]>({ queryKey: ["/api/farming/blocks"] });
   const [view, setView] = useState<"map" | "list">("map");
   const [showRetired, setShowRetired] = useState(false);
-  const [place, setPlace] = useState("all");
+  const [place, setPlace] = useState("");
+  const [farmPicked, setFarmPicked] = useState(false);
   const [focus, setFocus] = useState<MapFocus | null>(null);
   const [draft, setDraft] = useState<BlockDraft | null>(null);
   const [shapeMode, setShapeMode] = useState<ShapeMode>("none");
@@ -199,12 +201,27 @@ export default function FarmBlocks() {
   const [placeDraft, setPlaceDraft] = useState<PlaceDraft | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [preview, setPreview] = useState<PolygonGeometry[]>([]);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [drawingBlocks, setDrawingBlocks] = useState(false);
+  const [drawNonce, setDrawNonce] = useState(0);
+  const [pendingDraw, setPendingDraw] = useState<DrawBlockFields | null>(null);
+  const [drawSaving, setDrawSaving] = useState(false);
+  const [drawnCount, setDrawnCount] = useState(0);
+  const [drawnAcres, setDrawnAcres] = useState(0);
+  const [rememberedCrop, setRememberedCrop] = useState<BlockCrop | null>(null);
   const savedDraft = useRef("");
   const lineTarget = useRef("");
   const farConfirmed = useRef("");
   const mapRef = useRef<BlockMapHandle>(null);
+  const drawSavingRef = useRef(false);
+  const drawingBlocksRef = useRef(false);
+  const pendingDrawRef = useRef<DrawBlockFields | null>(null);
+  const drawCodeRef = useRef("A1");
+  const drawNameRef = useRef("");
+  const drawCropRef = useRef<BlockCrop>("apple");
+  pendingDrawRef.current = pendingDraw;
+  drawingBlocksRef.current = drawingBlocks;
   const openedAt = useRef<[number, number] | null>(null);
-  const placed = useRef(false);
 
   const locations = locationsQuery.data?.locations ?? [];
   const blocks = blocksQuery.data ?? [];
@@ -212,16 +229,31 @@ export default function FarmBlocks() {
   const sample = locations.find((location) => location.isBase && location.isSample && location.active);
 
   useEffect(() => {
-    if (placed.current || !locationsQuery.data) return;
-    placed.current = true;
-    const base = locationsQuery.data.locations.find((location) => location.isBase && location.active)
-      ?? locationsQuery.data.locations.find((location) => location.active);
-    if (!base) return;
-    setPlace(base.id);
-    setFocus(focusFor(base, [], locationsQuery.data.locations, base.id));
-    if (base.centerLat && base.centerLng) openedAt.current = [Number(base.centerLat), Number(base.centerLng)];
-    else openedAt.current = BOLTON_MASSACHUSETTS;
-  }, [locationsQuery.data]);
+    if (!drawingBlocks && !pendingDraw) return;
+    const onLeave = (event: BeforeUnloadEvent) => {
+      const unsaved = pendingDrawRef.current || (drawingBlocksRef.current && mapRef.current?.hasUnfinishedCorners());
+      if (!unsaved) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const onClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const tab = target.closest("[role='tab']");
+      if (!tab || tab.getAttribute("data-state") === "active") return;
+      const unsaved = pendingDrawRef.current || (drawingBlocksRef.current && mapRef.current?.hasUnfinishedCorners());
+      if (!unsaved) return;
+      if (window.confirm("Leave this shape without saving?")) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    window.addEventListener("beforeunload", onLeave);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onLeave);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [drawingBlocks, pendingDraw]);
 
   const outline = useMemo(() => (draft?.boundary ? inspectPolygon(draft.boundary) : null), [draft?.boundary]);
   const outlineWarning = useMemo(() => {
@@ -235,6 +267,23 @@ export default function FarmBlocks() {
     if (overlaps.length > 0) notes.push(`This outline overlaps ${overlaps.map((block) => block.code).join(", ")}.`);
     return notes.length > 0 ? notes.join(" ") : null;
   }, [blocks, draft, locations]);
+  const drawWarning = useMemo(() => {
+    if (!pendingDraw) return null;
+    const location = locations.find((item) => item.id === place);
+    const notes: string[] = [];
+    if (location?.boundary && outsideLocationOutline(pendingDraw.boundary, location.boundary)) {
+      notes.push("This block is partly or fully outside the location outline.");
+    }
+    const overlaps = blocks.filter((block) => block.active && block.boundary && overlapsPolygon(pendingDraw.boundary, block.boundary));
+    if (overlaps.length > 0) notes.push(`This outline overlaps ${overlaps.map((block) => block.code).join(", ")}.`);
+    if (
+      location?.centerLat && location.centerLng
+      && outlineMilesFrom(pendingDraw.boundary, Number(location.centerLat), Number(location.centerLng)) > FAR_OUTLINE_MILES
+    ) {
+      notes.push(`This outline is more than 5 miles from ${location.name}'s saved center.`);
+    }
+    return notes.length > 0 ? notes.join(" ") : null;
+  }, [blocks, locations, pendingDraw, place]);
 
   function remember(next: BlockDraft | null) {
     savedDraft.current = next ? JSON.stringify(next) : "";
@@ -280,7 +329,26 @@ export default function FarmBlocks() {
       ?? "";
   }
 
+  function hasUnsavedShape(): boolean {
+    if (pendingDrawRef.current) return true;
+    return drawingBlocks && (mapRef.current?.hasUnfinishedCorners() ?? false);
+  }
+
+  function confirmLeaveShape(): boolean {
+    if (!hasUnsavedShape()) return true;
+    return window.confirm("Leave this shape without saving?");
+  }
+
+  function stopBlockDrawing() {
+    setPendingDraw(null);
+    setDrawingBlocks(false);
+    setShapeMode("none");
+  }
+
   function selectBlock(id: string) {
+    if (drawSavingRef.current) return;
+    if (!confirmLeaveShape()) return;
+    if (drawingBlocks || pendingDraw) stopBlockDrawing();
     const current = currentDraft();
     if (current === false) return;
     if (!confirmLeave(current)) {
@@ -295,6 +363,9 @@ export default function FarmBlocks() {
   }
 
   function startNew() {
+    if (drawSavingRef.current) return;
+    if (!confirmLeaveShape()) return;
+    if (drawingBlocks || pendingDraw) stopBlockDrawing();
     const current = currentDraft();
     if (current === false) return;
     if (!confirmLeave(current)) {
@@ -307,6 +378,9 @@ export default function FarmBlocks() {
   }
 
   function showView(next: "map" | "list") {
+    if (drawSavingRef.current) return;
+    if (!confirmLeaveShape()) return;
+    if (drawingBlocks || pendingDraw) stopBlockDrawing();
     const current = currentDraft();
     if (current === false) return;
     if (current) setDraft(current);
@@ -314,21 +388,82 @@ export default function FarmBlocks() {
     setView(next);
   }
 
-  function choosePlace(next: string) {
+  function showPlace(next: string, locationList = locations, blockList = blocks) {
+    const location = locationList.find((item) => item.id === next);
+    const nextFocus = focusFor(location, blockList, locationList, next);
+    if ("lat" in nextFocus) openedAt.current = [nextFocus.lat, nextFocus.lng];
+    else if (nextFocus.points[0]) openedAt.current = nextFocus.points[0];
+    else openedAt.current = BOLTON_MASSACHUSETTS;
+    setFocus(nextFocus);
     setPlace(next);
-    const location = locations.find((item) => item.id === next);
-    setFocus(focusFor(location, blocks, locations, next));
+    setFarmPicked(next !== "all" && next !== "none");
+  }
+
+  function choosePlace(next: string) {
+    if (next === place || drawSavingRef.current) return;
+    if (!confirmLeaveShape()) return;
+    if (drawingBlocks || pendingDraw) stopBlockDrawing();
+    const current = currentDraft();
+    if (current === false) return;
+    if (!confirmLeave(current)) {
+      keepEditedDraft(current);
+      return;
+    }
+    setDrawnCount(0);
+    setDrawnAcres(0);
+    setDraft(null);
+    savedDraft.current = "";
+    setShapeMode("none");
+    showPlace(next);
+  }
+
+  function selectFarm(id?: string) {
+    if (id && place === "all" && id !== place) {
+      choosePlace(id);
+      return;
+    }
+    if (!selectedLocation || drawSavingRef.current) return;
+    if (!confirmLeaveShape()) return;
+    if (drawingBlocks || pendingDraw) stopBlockDrawing();
+    const current = currentDraft();
+    if (current === false) return;
+    if (!confirmLeave(current)) {
+      keepEditedDraft(current);
+      return;
+    }
+    setShapeMode("none");
+    setOutlineJob(null);
+    setDraft(null);
+    savedDraft.current = "";
+    setFarmPicked(true);
   }
 
   function applyPolygon(value: unknown) {
-    const checked = inspectPolygon(polygonFromGeoJson(value), outlineJob ? FARM_OUTLINE_ACRES : 100);
-    setShapeMode("none");
+    const forLocation = outlineJob !== null;
+    const forBlocks = drawingBlocks;
+    const checked = inspectPolygon(polygonFromGeoJson(value), forLocation ? FARM_OUTLINE_ACRES : 100);
     if (!checked.ok) {
       toast({ title: "Outline not saved", description: checked.message, variant: "destructive" });
+      if (forBlocks) setDrawNonce((nonce) => nonce + 1);
+      else setShapeMode("none");
       return;
     }
-    if (outlineJob) {
+    setShapeMode("none");
+    if (forLocation) {
       setLocationBoundary(checked.polygon);
+      return;
+    }
+    if (forBlocks) {
+      setDrawingBlocks(false);
+      setPendingDraw({
+        code: drawCodeRef.current,
+        name: drawNameRef.current,
+        crop: drawCropRef.current,
+        acres: checked.mappedAcres,
+        boundary: checked.polygon,
+        error: "",
+      });
+      drawNameRef.current = "";
       return;
     }
     setDraft((current) => (current ? withBoundary(current, checked.polygon, checked.mappedAcres) : current));
@@ -400,6 +535,126 @@ export default function FarmBlocks() {
     const accepted = window.confirm(`This outline is more than 5 miles from ${location.name}'s saved center. Save it on this location anyway?`);
     if (accepted) farConfirmed.current = key;
     return accepted;
+  }
+
+  function codesForSuggestion(extra: string | null): string[] {
+    const codes = blocks.map((block) => block.code);
+    if (extra && !codes.some((code) => code.toLowerCase() === extra.toLowerCase())) codes.push(extra);
+    return codes;
+  }
+
+  function cropForDraw(): BlockCrop {
+    if (rememberedCrop) return rememberedCrop;
+    const ordered = [...blocks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return ordered[0] ? cropOf(ordered[0].crop) : "apple";
+  }
+
+  function beginBlockDrawing(after: string | null, crop: BlockCrop, name = "") {
+    drawCodeRef.current = nextBlockCode(codesForSuggestion(after), after ?? latestSavedCode(blocks));
+    drawCropRef.current = crop;
+    drawNameRef.current = name;
+    setOutlineJob(null);
+    setPlaceDraft(null);
+    setLocationBoundary(null);
+    setOutlineOpen(false);
+    setShapeMode("polygon");
+    setDrawingBlocks(true);
+    setDrawNonce((nonce) => nonce + 1);
+  }
+
+  function startDrawBlocks() {
+    if (!selectedLocation?.active || !canWrite("blocks")) return;
+    if (drawingBlocks || pendingDraw || drawSavingRef.current) return;
+    const current = currentDraft();
+    if (current === false) return;
+    if (!confirmLeave(current)) {
+      keepEditedDraft(current);
+      return;
+    }
+    if (outlineJob && !window.confirm("Leave this outline without saving?")) return;
+    setDraft(null);
+    savedDraft.current = "";
+    setShowImport(false);
+    beginBlockDrawing(null, cropForDraw());
+  }
+
+  function stopDrawingCorners() {
+    if (drawSavingRef.current) return;
+    setDrawingBlocks(false);
+    setShapeMode("none");
+  }
+
+  function redrawPending() {
+    if (!pendingDraw || drawSavingRef.current) return;
+    const { code, name, crop } = pendingDraw;
+    setPendingDraw(null);
+    beginBlockDrawing(null, crop, name);
+    drawCodeRef.current = code;
+    drawNameRef.current = name;
+    drawCropRef.current = crop;
+  }
+
+  async function saveDrawn(andContinue: boolean) {
+    if (drawSavingRef.current || !pendingDraw) return;
+    const code = pendingDraw.code.trim();
+    if (!code) {
+      setPendingDraw({ ...pendingDraw, error: "Enter a code." });
+      return;
+    }
+    const location = locations.find((item) => item.id === place);
+    if (pendingDraw.boundary && !confirmFar(pendingDraw.boundary, location)) return;
+    const name = pendingDraw.name.trim() || code;
+    const next = {
+      ...emptyBlockDraft(place),
+      code,
+      name,
+      crop: pendingDraw.crop,
+      acres: pendingDraw.acres.toFixed(3),
+      acresFollowsMap: true,
+      boundary: pendingDraw.boundary,
+    };
+    drawSavingRef.current = true;
+    setDrawSaving(true);
+    try {
+      const response = await apiRequest("POST", "/api/farming/blocks", blockPayload(next));
+      const block = await response.json() as BlockRecord;
+      queryClient.setQueryData<BlockRecord[]>(["/api/farming/blocks"], (current) => putBlockInList(current, block));
+      queryClient.invalidateQueries({ queryKey: ["/api/farming/locations"] });
+      const acres = Number(block.acres);
+      const savedAcres = Number.isFinite(acres) ? acres : pendingDraw.acres;
+      const savedCrop = cropOf(block.crop);
+      setDrawnCount((count) => count + 1);
+      setDrawnAcres((total) => total + savedAcres);
+      setRememberedCrop(savedCrop);
+      setPendingDraw(null);
+      toast({ title: "Block saved" });
+      if (andContinue) beginBlockDrawing(block.code, savedCrop);
+      else {
+        setDrawingBlocks(false);
+        setShapeMode("none");
+      }
+    } catch (error) {
+      setPendingDraw((current) => (current ? { ...current, error: message(error as Error) } : current));
+    } finally {
+      drawSavingRef.current = false;
+      setDrawSaving(false);
+    }
+  }
+
+  function toggleOutline() {
+    if (outlineOpen) {
+      if (outlineJob === "location") {
+        const boundary = currentLocationBoundary();
+        if (boundary === false) return;
+        if (shapeMode === "polygon") setShapeMode("none");
+      }
+      setOutlineOpen(false);
+      return;
+    }
+    if (drawSavingRef.current) return;
+    if (!confirmLeaveShape()) return;
+    if (drawingBlocks || pendingDraw) stopBlockDrawing();
+    setOutlineOpen(true);
   }
 
   const saveBlock = useMutation({
@@ -523,7 +778,7 @@ export default function FarmBlocks() {
       setPlaceDraft(null);
       setOutlineJob(null);
       setLocationBoundary(null);
-      setPlace(saved.location.id);
+      showPlace(saved.location.id, saved.locations);
       toast({ title: "Location added" });
     },
     onError: (error: Error) => {
@@ -560,7 +815,7 @@ export default function FarmBlocks() {
       setOutlineJob(null);
       setLocationBoundary(null);
       setDraft(null);
-      setPlace(saved.location.id);
+      showPlace(saved.location.id, saved.locations);
       toast({ title: "Sample farm replaced" });
     },
     onError: (error: Error) => {
@@ -587,15 +842,6 @@ export default function FarmBlocks() {
     saveBlock.mutate(next);
   }
 
-  if (!openedAt.current && locationsQuery.data) {
-    const base = locationsQuery.data.locations.find((location) => location.isBase);
-    const lat = Number(base?.centerLat);
-    const lng = Number(base?.centerLng);
-    openedAt.current = base?.centerLat && base.centerLng && Number.isFinite(lat) && Number.isFinite(lng)
-      ? [lat, lng]
-      : BOLTON_MASSACHUSETTS;
-  }
-
   const visible = blocks.filter((block) => {
     if (!showRetired && !block.active && block.id !== draft?.id) return false;
     if (place === "all") return true;
@@ -605,7 +851,10 @@ export default function FarmBlocks() {
   const activeBlocks = blocks.filter((block) => block.active);
   const farmAcres = activeBlocks.reduce((sum, block) => sum + Number(block.acres || 0), 0);
   const unplaced = blocks.filter((block) => !block.locationId);
-  const shownBoundary = outlineJob ? locationBoundary : draft?.boundary ?? null;
+  const shownBoundary = outlineJob ? locationBoundary : pendingDraw?.boundary ?? (drawingBlocks ? null : draft?.boundary ?? null);
+  const canDrawBlocks = canWrite("blocks") && Boolean(selectedLocation?.active);
+  const mapLocations = place === "all" ? locations : selectedLocation ? [selectedLocation] : [];
+  const locationBlocks = selectedLocation ? blocks.filter((block) => block.locationId === selectedLocation.id && (showRetired || block.active)) : [];
   const practiceSprays = locationsQuery.data?.practiceSprayCount ?? 0;
 
   function placeFields(next: PlaceDraft, onChange: (value: PlaceDraft) => void) {
@@ -626,35 +875,26 @@ export default function FarmBlocks() {
 
   return (
     <div className="grid gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant={view === "map" ? "default" : "outline"} onClick={() => showView("map")}>Map</Button>
-        <Button type="button" variant={view === "list" ? "default" : "outline"} onClick={() => showView("list")}>List</Button>
-        <Button type="button" variant="outline" onClick={startNew} disabled={!canWrite("blocks")}>New block</Button>
-        <div className="flex items-center gap-2">
-          <Checkbox id="show-retired" checked={showRetired} onCheckedChange={(checked) => setShowRetired(checked === true)} />
-          <Label htmlFor="show-retired">Show retired</Label>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="grid gap-1">
-          <Label>Location</Label>
-          <Select value={place} onValueChange={choosePlace}>
-            <SelectTrigger className="w-64"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All locations</SelectItem>
-              <SelectItem value="none">Needs a location ({unplaced.length})</SelectItem>
-              {locations.map((location) => (
-                <SelectItem key={location.id} value={location.id}>
-                  {location.name}{location.active ? "" : " (retired)"}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+      <div className="grid gap-1">
+        <Label>Location</Label>
+        <Select value={place || undefined} onValueChange={choosePlace}>
+          <SelectTrigger className="h-11 w-full max-w-md"><SelectValue placeholder="Choose a location" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All locations</SelectItem>
+            <SelectItem value="none">Needs a location ({unplaced.length})</SelectItem>
+            {locations.map((location) => (
+              <SelectItem key={location.id} value={location.id}>
+                {location.name}{location.active ? "" : " (retired)"}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <p className="text-sm text-muted-foreground">
-          Whole farm: {activeBlocks.length} active blocks, {farmAcres.toFixed(3)} acres.
-          {selectedLocation ? ` ${selectedLocation.name}: ${selectedLocation.activeBlockCount} active blocks, ${selectedLocation.mappedAcres ?? "no"} mapped acres.` : ""}
+          {selectedLocation
+            ? `${selectedLocation.name}: ${selectedLocation.activeBlockCount} active blocks, ${selectedLocation.mappedAcres ?? "no"} mapped acres. Whole farm: ${activeBlocks.length} active blocks, ${farmAcres.toFixed(3)} acres.`
+            : place === "all"
+              ? `Whole farm: ${activeBlocks.length} active blocks, ${farmAcres.toFixed(3)} acres.`
+              : "Choose a location to load its map. Then select that farm and its blocks."}
         </p>
       </div>
 
@@ -662,70 +902,126 @@ export default function FarmBlocks() {
         <Skeleton className="h-[560px] w-full" />
       ) : blocksQuery.error || locationsQuery.error ? (
         <p className="text-sm text-destructive">{message((blocksQuery.error || locationsQuery.error) as Error)}</p>
-      ) : (
+      ) : !place ? null : (
+        <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" className="min-h-11" variant={view === "map" ? "default" : "outline"} onClick={() => showView("map")}>Map</Button>
+        <Button type="button" className="min-h-11" variant={view === "list" ? "default" : "outline"} onClick={() => showView("list")}>List</Button>
+        <Button type="button" className="min-h-11" variant="outline" onClick={startNew} disabled={!canWrite("blocks")}>New block</Button>
+        <div className="flex items-center gap-2">
+          <Checkbox id="show-retired" checked={showRetired} onCheckedChange={(checked) => setShowRetired(checked === true)} />
+          <Label htmlFor="show-retired">Show retired</Label>
+        </div>
+      </div>
+
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="grid gap-3">
             {view === "map" && openedAt.current && (
               <>
+                {(canWrite("blocks") || drawnCount > 0) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {canDrawBlocks ? (
+                    <Button
+                      type="button"
+                      className="h-12 min-h-11 bg-green-700 px-6 text-base font-semibold text-white hover:bg-green-800"
+                      disabled={drawSaving || drawingBlocks || pendingDraw !== null}
+                      onClick={startDrawBlocks}
+                    >
+                      Draw blocks
+                    </Button>
+                  ) : canWrite("blocks") ? (
+                    <p className="text-sm font-medium">Choose a location to draw blocks</p>
+                  ) : null}
+                  {drawnCount > 0 && (
+                    <p className="text-sm font-medium">{drawnSummary(drawnCount, drawnAcres)}</p>
+                  )}
+                </div>
+                )}
                 <BlockMap
                   ref={mapRef}
                   blocks={visible}
-                  selectedId={outlineJob ? null : draft?.id ?? null}
+                  selectedId={outlineJob || drawingBlocks || pendingDraw ? null : draft?.id ?? null}
                   draftBoundary={shownBoundary}
-                  draftLines={outlineJob ? [] : draft?.rows ?? []}
+                  draftLines={outlineJob || drawingBlocks || pendingDraw ? [] : draft?.rows ?? []}
                   center={openedAt.current}
-                  locations={locations}
+                  locations={mapLocations}
+                  selectedLocationId={farmPicked && selectedLocation ? selectedLocation.id : null}
+                  onSelectLocation={(id) => selectFarm(id)}
                   hiddenLocationId={outlineJob === "location" ? place : null}
                   preview={preview}
                   focus={focus}
                   outlineAcres={outlineJob ? FARM_OUTLINE_ACRES : 100}
                   shapeMode={shapeMode}
+                  blockDrawing={drawingBlocks}
+                  drawNonce={drawNonce}
+                  draftLabel={pendingDraw?.code || draft?.code || null}
+                  overlay={
+                    drawingBlocks && !pendingDraw ? (
+                      <DrawHint onUndo={() => mapRef.current?.undoLastCorner()} onStop={stopDrawingCorners} />
+                    ) : pendingDraw ? (
+                      <DrawBlockCard
+                        draft={pendingDraw}
+                        warning={drawWarning}
+                        saving={drawSaving}
+                        onChange={setPendingDraw}
+                        onSaveNext={() => void saveDrawn(true)}
+                        onSaveStop={() => void saveDrawn(false)}
+                        onRedraw={redrawPending}
+                        onDiscard={stopBlockDrawing}
+                      />
+                    ) : null
+                  }
                   onSelect={selectBlock}
                   onPolygon={applyPolygon}
                   onLine={applyLine}
                 />
                 {canWrite("settings") && selectedLocation && (
-                  <Button type="button" variant="outline" disabled={saveCenter.isPending} onClick={() => saveCenter.mutate()}>
-                    {saveCenter.isPending ? "Saving..." : `Use this view for ${selectedLocation.name}`}
-                  </Button>
-                )}
-                {canWrite("settings") && selectedLocation && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="button" variant="outline" onClick={() => { setOutlineJob("location"); setLocationBoundary(null); setShapeMode("polygon"); }}>Draw location outline</Button>
-                    <Button type="button" variant="outline" onClick={() => { setOutlineJob("location"); startSquare(); }}>Start with a square</Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={!locationBoundary && !selectedLocation.boundary}
-                      onClick={() => {
-                        const next = locationBoundary ?? selectedLocation.boundary;
-                        if (!next) return;
-                        setOutlineJob("location");
-                        setLocationBoundary(next);
-                        setShapeMode("edit");
-                      }}
-                    >
-                      Drag corners
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={!locationBoundary || outlineJob !== "location" || saveOutline.isPending}
-                      onClick={() => {
-                        const boundary = currentLocationBoundary();
-                        if (boundary === false || !boundary || !confirmFar(boundary, selectedLocation)) return;
-                        saveOutline.mutate(boundary);
-                      }}
-                    >
-                      Save location outline
-                    </Button>
+                  <div className="grid gap-2">
+                    <Button type="button" variant="outline" className="min-h-11 w-fit" onClick={toggleOutline}>Farm outline</Button>
+                    {outlineOpen && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="button" variant="outline" className="min-h-11" disabled={saveCenter.isPending} onClick={() => saveCenter.mutate()}>
+                          {saveCenter.isPending ? "Saving..." : "Use this view"}
+                        </Button>
+                        <Button type="button" variant="outline" className="min-h-11" onClick={() => { setOutlineJob("location"); setLocationBoundary(null); setShapeMode("polygon"); }}>Draw outline</Button>
+                        <Button type="button" variant="outline" className="min-h-11" onClick={() => { setOutlineJob("location"); startSquare(); }}>Start with a square</Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="min-h-11"
+                          disabled={!locationBoundary && !selectedLocation.boundary}
+                          onClick={() => {
+                            const next = locationBoundary ?? selectedLocation.boundary;
+                            if (!next) return;
+                            setOutlineJob("location");
+                            setLocationBoundary(next);
+                            setShapeMode("edit");
+                          }}
+                        >
+                          Drag corners
+                        </Button>
+                        <Button
+                          type="button"
+                          className="min-h-11"
+                          disabled={!locationBoundary || outlineJob !== "location" || saveOutline.isPending}
+                          onClick={() => {
+                            const boundary = currentLocationBoundary();
+                            if (boundary === false || !boundary || !confirmFar(boundary, selectedLocation)) return;
+                            saveOutline.mutate(boundary);
+                          }}
+                        >
+                          Save outline
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
                 {canWrite("settings") && (
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" variant="outline" onClick={() => { setShowImport((current) => !current); setPreview([]); }}>Import outlines</Button>
-                    <Button type="button" variant="outline" onClick={() => { setOutlineJob("new-location"); setPlaceDraft(emptyPlace()); setLocationBoundary(null); }}>Add another location</Button>
+                    <Button type="button" variant="outline" className="min-h-11" onClick={() => { setShowImport((current) => !current); setPreview([]); }}>Import outlines</Button>
+                    <Button type="button" variant="outline" className="min-h-11" onClick={() => { setOutlineJob("new-location"); setPlaceDraft(emptyPlace()); setLocationBoundary(null); }}>Add another location</Button>
                     {sample && (
-                      <Button type="button" variant="outline" onClick={() => { setOutlineJob("replace"); setPlaceDraft(emptyPlace()); setLocationBoundary(null); setShapeMode("none"); }}>Replace sample farm</Button>
+                      <Button type="button" variant="outline" className="min-h-11" onClick={() => { setOutlineJob("replace"); setPlaceDraft(emptyPlace()); setLocationBoundary(null); setShapeMode("none"); }}>Replace sample farm</Button>
                     )}
                   </div>
                 )}
@@ -744,10 +1040,10 @@ export default function FarmBlocks() {
                     <p className="text-sm font-medium">{outlineJob === "replace" ? "Replace sample farm" : "Add another location"}</p>
                     {placeFields(placeDraft, setPlaceDraft)}
                     <div className="flex flex-wrap gap-2">
-                      <Button type="button" variant="outline" onClick={() => setShapeMode("polygon")}>Draw outline</Button>
-                      <Button type="button" variant="outline" onClick={startSquare}>Start with a square</Button>
-                      <Button type="button" variant="outline" disabled={!locationBoundary} onClick={() => setShapeMode("edit")}>Drag corners</Button>
-                      {shapeMode === "edit" && <Button type="button" onClick={finishOutline}>Finish outline</Button>}
+                      <Button type="button" variant="outline" className="min-h-11" onClick={() => setShapeMode("polygon")}>Draw outline</Button>
+                      <Button type="button" variant="outline" className="min-h-11" onClick={startSquare}>Start with a square</Button>
+                      <Button type="button" variant="outline" className="min-h-11" disabled={!locationBoundary} onClick={() => setShapeMode("edit")}>Drag corners</Button>
+                      {shapeMode === "edit" && <Button type="button" className="min-h-11" onClick={finishOutline}>Finish outline</Button>}
                     </div>
                     <p className="text-sm text-muted-foreground">
                       {locationBoundary ? "Outline ready." : "Draw the outline, import one, or start with a square and drag the corners."}
@@ -862,12 +1158,17 @@ export default function FarmBlocks() {
             ) : (
               <p className="text-sm text-muted-foreground">
                 {view === "map"
-                  ? "Choose a location, then a block, or start a new one and draw its outline. A location with no saved center opens near Bolton."
+                  ? selectedLocation && farmPicked
+                    ? `${selectedLocation.name} is selected. ${locationBlocks.length} ${locationBlocks.length === 1 ? "block" : "blocks"}. Click a block to open it.`
+                    : place === "none"
+                      ? "These blocks need a location. Click a block to open it."
+                      : "Click a farm outline or a block. A location with no saved center opens near Bolton."
                   : "Choose a block, or start a new one. The list can enter everything except the drawing."}
               </p>
             )}
           </div>
         </div>
+        </>
       )}
     </div>
   );

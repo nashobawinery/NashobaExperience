@@ -37,8 +37,21 @@ const cropLabels: Record<BlockCrop, string> = {
   plum: "Plum",
   cherry: "Cherry",
   blueberry: "Blueberry",
+  strawberry: "Strawberry",
+  raspberry: "Raspberry",
+  blackberry: "Blackberry",
+  nectarine: "Nectarine",
+  apricot: "Apricot",
+  currant: "Currant",
+  gooseberry: "Gooseberry",
+  elderberry: "Elderberry",
+  quince: "Quince",
   other: "Other",
 };
+
+export function blockCropLabel(crop: BlockCrop): string {
+  return cropLabels[crop];
+}
 
 export function emptyBlockDraft(locationId = ""): BlockDraft {
   return {
@@ -228,13 +241,29 @@ export default function BlockForm({
         </div>
       </div>
 
+      {allowDrawing && canWrite && (
+        <div className="grid gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => onShapeMode("polygon")}>Draw outline</Button>
+            <Button type="button" variant="outline" className="min-h-11" disabled={!draft.boundary} onClick={() => onShapeMode("edit")}>Edit outline</Button>
+            <Button type="button" variant="outline" className="min-h-11" disabled={!draft.boundary} onClick={() => onChange({ ...draft, boundary: null })}>Clear outline</Button>
+            {shapeMode === "edit" && <Button type="button" className="min-h-11" onClick={onFinishOutline}>Finish outline</Button>}
+            {shapeMode !== "none" && shapeMode !== "edit" && (
+              <Button type="button" variant="ghost" className="min-h-11" onClick={() => onShapeMode("none")}>Cancel drawing</Button>
+            )}
+          </div>
+          {shapeMode === "polygon" && <p className="text-sm text-muted-foreground">Click the corners on the photo. Click the first corner again to close the block.</p>}
+          {shapeMode === "edit" && <p className="text-sm text-muted-foreground">Drag the corners, then choose Finish outline.</p>}
+        </div>
+      )}
+
       <div className="grid gap-2">
         <Label>Crop</Label>
         <Select value={draft.crop} disabled={locked} onValueChange={(crop: BlockCrop) => onChange({ ...draft, crop })}>
           <SelectTrigger><SelectValue /></SelectTrigger>
           <SelectContent>
             {BLOCK_CROPS.map((crop) => (
-              <SelectItem key={crop} value={crop}>{cropLabels[crop]}</SelectItem>
+              <SelectItem key={crop} value={crop}>{blockCropLabel(crop)}</SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -287,20 +316,6 @@ export default function BlockForm({
         {outlineWarning && <p className="text-sm text-amber-800">{outlineWarning}</p>}
       </div>
 
-      {allowDrawing && canWrite && (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => onShapeMode("polygon")}>Draw outline</Button>
-          <Button type="button" variant="outline" disabled={!draft.boundary} onClick={() => onShapeMode("edit")}>Edit outline</Button>
-          <Button type="button" variant="outline" disabled={!draft.boundary} onClick={() => onChange({ ...draft, boundary: null })}>Clear outline</Button>
-          {shapeMode === "edit" && <Button type="button" onClick={onFinishOutline}>Finish outline</Button>}
-          {shapeMode !== "none" && shapeMode !== "edit" && (
-            <Button type="button" variant="ghost" onClick={() => onShapeMode("none")}>Cancel drawing</Button>
-          )}
-        </div>
-      )}
-      {allowDrawing && shapeMode === "polygon" && <p className="text-sm text-muted-foreground">Click the corners on the photo. Click the first corner again to close the block.</p>}
-      {allowDrawing && shapeMode === "edit" && <p className="text-sm text-muted-foreground">Drag the corners, then choose Finish outline.</p>}
-
       <div className="grid gap-2">
         <Label>Rows</Label>
         <div className="flex flex-wrap items-end gap-2">
@@ -312,7 +327,7 @@ export default function BlockForm({
             <span className="text-xs text-muted-foreground">To</span>
             <Input className="w-20" inputMode="numeric" value={rowTo} disabled={locked} onChange={(event) => setRowTo(event.target.value)} />
           </div>
-          <Button type="button" variant="outline" disabled={locked} onClick={setRows}>Set rows</Button>
+          <Button type="button" variant="outline" className="min-h-11" disabled={locked} onClick={setRows}>Set rows</Button>
         </div>
         {rowError && <p className="text-sm text-destructive">{rowError}</p>}
         <p className="text-sm text-muted-foreground">
@@ -329,10 +344,11 @@ export default function BlockForm({
                 ))}
               </SelectContent>
             </Select>
-            <Button type="button" variant="outline" disabled={!lineRow} onClick={() => onDrawLine(lineRow)}>Draw line</Button>
+            <Button type="button" variant="outline" className="min-h-11" disabled={!lineRow} onClick={() => onDrawLine(lineRow)}>Draw line</Button>
             <Button
               type="button"
               variant="outline"
+              className="min-h-11"
               disabled={!lineRow}
               onClick={() => onChange({
                 ...draft,
@@ -363,7 +379,7 @@ export default function BlockForm({
                   <Button
                     type="button"
                     variant="ghost"
-                    className="h-8 px-2"
+                    className="min-h-11 px-3"
                     onClick={() => onChange({ ...draft, plantings: draft.plantings.filter((_, item) => item !== index) })}
                   >
                     Remove
@@ -395,19 +411,19 @@ export default function BlockForm({
                 </SelectContent>
               </Select>
             </div>
-            <Button type="button" variant="outline" onClick={addPlanting}>Add variety</Button>
+            <Button type="button" variant="outline" className="min-h-11" onClick={addPlanting}>Add variety</Button>
           </div>
         )}
       </div>
 
       {canWrite && (
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saving}>{saving ? "Saving..." : "Save block"}</Button>
+          <Button type="submit" className="min-h-11" disabled={saving}>{saving ? "Saving..." : "Save block"}</Button>
           {draft.id && draft.active && (
-            <Button type="button" variant="outline" disabled={saving} onClick={onRetire}>Retire block</Button>
+            <Button type="button" variant="outline" className="min-h-11" disabled={saving} onClick={onRetire}>Retire block</Button>
           )}
           {draft.id && !draft.active && (
-            <Button type="button" variant="outline" disabled={saving} onClick={onRestore}>Restore block</Button>
+            <Button type="button" variant="outline" className="min-h-11" disabled={saving} onClick={onRestore}>Restore block</Button>
           )}
         </div>
       )}
