@@ -12,9 +12,11 @@ import {
   catalogLooksComplete,
   dataDirectory,
   downloadEpaFiles,
+  epaNumberQuery,
   loadProblems,
   packTypes,
   parseCsv,
+  pestsListedForProblem,
   unpackTypes,
   type CatalogProblem,
   type CatalogRow,
@@ -113,13 +115,12 @@ function whereSql(search: CatalogSearch, omit: "fruit" | "type" | "group" | "non
   if (search.group && omit !== "group") parts.push(sql`${search.group} = ANY(resistance_groups)`);
   if (search.q) {
     const like = `%${search.q.toLowerCase()}%`;
-    const digits = search.q.replace(/\D/g, "");
+    const epaDigits = epaNumberQuery(search.q);
     parts.push(sql`(
       lower(name) LIKE ${like}
-      OR lower(epa_reg_no) LIKE ${like}
       OR EXISTS (SELECT 1 FROM unnest(other_names) AS alt WHERE lower(alt) LIKE ${like})
       OR lower(active_ingredients::text) LIKE ${like}
-      ${digits.length >= 2 ? sql`OR regexp_replace(epa_reg_no, '[^0-9]', '', 'g') LIKE ${`%${digits}%`}` : sql``}
+      ${epaDigits ? sql`OR lower(epa_reg_no) LIKE ${like} OR regexp_replace(epa_reg_no, '[^0-9]', '', 'g') LIKE ${`%${epaDigits}%`}` : sql``}
     )`);
   }
   return sql.join(parts, sql` AND `);
@@ -140,13 +141,14 @@ type ProductSqlRow = {
   crops: string[] | null;
   common_in_guides: string[] | null;
   resistance_groups: string[] | null;
+  epa_pests: string[] | null;
 };
 
 export async function searchCatalog(search: CatalogSearch) {
   const where = whereSql(search, "none");
   const totalResult = await db.execute<{ total: number }>(sql`SELECT count(*)::int AS total FROM farm_catalog_products WHERE ${where}`);
   const rows = await db.execute<ProductSqlRow>(sql`
-    SELECT epa_reg_no, name, other_names, product_type, active_ingredients, signal_word, restricted_use, crops, common_in_guides, resistance_groups
+    SELECT epa_reg_no, name, other_names, product_type, active_ingredients, signal_word, restricted_use, crops, common_in_guides, resistance_groups, epa_pests
     FROM farm_catalog_products
     WHERE ${where}
     ORDER BY (cardinality(common_in_guides) > 0) DESC, lower(name), epa_reg_no
@@ -159,11 +161,11 @@ export async function searchCatalog(search: CatalogSearch) {
     pageSize: PAGE_SIZE,
     checkLabel: Boolean(search.fruit && search.problem),
     massachusettsUrl: MASSACHUSETTS_LOOKUP,
-    products: rowsOf<ProductSqlRow>(rows).map(presentProduct),
+    products: rowsOf<ProductSqlRow>(rows).map((row) => presentProduct(row, search.problem)),
   };
 }
 
-function presentProduct(row: ProductSqlRow) {
+function presentProduct(row: ProductSqlRow, problemKey: string) {
   const groups = row.resistance_groups ?? [];
   const ingredients = Array.isArray(row.active_ingredients) ? row.active_ingredients : [];
   return {
@@ -181,6 +183,7 @@ function presentProduct(row: ProductSqlRow) {
     groupIncomplete: groups.includes(INCOMPLETE_GROUP),
     commonInGuides: row.common_in_guides ?? [],
     labelUrl: labelUrl(row.epa_reg_no),
+    matchedPests: problemKey ? pestsListedForProblem(row.epa_pests ?? [], problemKey, problems()) : [],
   };
 }
 

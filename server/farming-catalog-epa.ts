@@ -11,11 +11,13 @@ import { BLOCK_CROPS } from "@shared/farm-block-geometry";
 // 05 is ACARICIDE, which this catalog files under miticide.
 // 63 is FUNGICIDE/FUNGISTAT and 67 is FUNGICIDE AND NEMATICIDE.
 // 60 is BACTERIOCIDE/BACTERIOSTAT. 39 and 40 are terrestrial and aquatic herbicides.
-// Insect growth regulator (32) and antibiotic (06) are not mapped.
+// 06 is ANTIBIOTIC, filed as bactericide. 32 is INSECT GROWTH REGULATOR, filed as insecticide.
 const TYPE_BY_CODE: Record<string, string> = {
   "05": "miticide",
+  "06": "bactericide",
   "27": "fungicide",
   "31": "bactericide",
+  "32": "insecticide",
   "34": "herbicide",
   "39": "herbicide",
   "40": "herbicide",
@@ -81,31 +83,24 @@ const FILE_FLOOR: Record<(typeof EPA_FILES)[number], number> = {
 const SITE_CROPS: Record<string, readonly string[]> = {
   APPLE: ["apple"],
   APPLES: ["apple"],
-  "STORED APPLES": ["apple"],
   PEAR: ["pear"],
   PEARS: ["pear"],
   "CHINESE PEAR": ["pear"],
   "ORIENTAL PEAR": ["pear"],
   "USSURIAN PEAR": ["pear"],
-  "STORED PEARS": ["pear"],
   PEACH: ["peach"],
   PEACHES: ["peach"],
-  "STORED PEACHES": ["peach"],
   NECTARINE: ["nectarine"],
   NECTARINES: ["nectarine"],
-  "STORED NECTARINES": ["nectarine"],
   PLUM: ["plum"],
   PLUMS: ["plum"],
   "JAPANESE PLUM": ["plum"],
   "JAPANESE PLUMS": ["plum"],
-  "STORED PLUMS": ["plum"],
   CHERRY: ["cherry"],
   CHERRIES: ["cherry"],
   "MAZZARD CHERRY": ["cherry"],
-  "STORED CHERRIES": ["cherry"],
   APRICOT: ["apricot"],
   APRICOTS: ["apricot"],
-  "STORED APRICOTS": ["apricot"],
   GRAPE: ["grape"],
   GRAPES: ["grape"],
   "GRAPES, LABRUSCA": ["grape"],
@@ -115,10 +110,8 @@ const SITE_CROPS: Record<string, readonly string[]> = {
   VINEYARDS: ["grape"],
   "WILD GRAPES": ["grape"],
   "GRAPE LEAVES": ["grape"],
-  "STORED GRAPES": ["grape"],
   STRAWBERRY: ["strawberry"],
   STRAWBERRIES: ["strawberry"],
-  "STORED STRAWBERRIES": ["strawberry"],
   RASPBERRY: ["raspberry"],
   RASPBERRIES: ["raspberry"],
   "AMERICAN RED RASPBERRY": ["raspberry"],
@@ -143,7 +136,6 @@ const SITE_CROPS: Record<string, readonly string[]> = {
   "HIGHBUSH BLUEBERRY": ["blueberry"],
   "RABBITEYE BLUEBERRY": ["blueberry"],
   "TIFBLUE BLUEBERRY": ["blueberry"],
-  "STORED BLUEBERRIES": ["blueberry"],
   CURRANT: ["currant"],
   CURRANTS: ["currant"],
   "GOLDEN CURRANT": ["currant"],
@@ -155,7 +147,6 @@ const SITE_CROPS: Record<string, readonly string[]> = {
   ELDERBERRIES: ["elderberry"],
   QUINCE: ["quince"],
   QUINCES: ["quince"],
-  "STORED QUINCES": ["quince"],
   "POME FRUIT": ["apple", "pear", "quince"],
   "POME FRUITS": ["apple", "pear", "quince"],
   "STONE FRUIT": ["peach", "nectarine", "plum", "cherry", "apricot"],
@@ -166,6 +157,26 @@ const SITE_CROPS: Record<string, readonly string[]> = {
   BRAMBLE: ["raspberry", "blackberry"],
   BRAMBLES: ["raspberry", "blackberry"],
 };
+
+// Sites that name fruit without naming a crop. A product on only these sites is counted
+// and left out of the catalog. Storage sites are not in this list and are not crops.
+const GENERAL_SITES = new Set([
+  "BERRY FARMS",
+  "BERRY FIELDS",
+  "BERRY PLANTINGS",
+  "BUSH FRUITS",
+  "BUSHBERRIES",
+  "DECIDUOUS FRUIT TREES",
+  "FRUIT",
+  "FRUIT TREE ORCHARDS",
+  "FRUIT TREES",
+  "FRUITS",
+  "ORCHARD",
+  "ORCHARDS",
+  "SMALL FRUITS",
+  "TREE FRUITS",
+  "VINE FRUITS",
+]);
 
 const FRUIT_LOOKS = /\b(APPLES?|PEARS?|PEACH(ES)?|PLUMS?|CHERR(Y|IES)|GRAPES?|GRAPEFRUIT|GRAPEVINES|QUINCES?|APRICOTS?|NECTARINES?|CURRANTS?|ORCHARDS?|POME|BRAMBLES?|CANEBERR(Y|IES)|BUSHBERR(Y|IES)|VINEYARDS?|GOOSEBERR(Y|IES)|ELDERBERR(Y|IES)|BLUEBERR(Y|IES)|RASPBERR(Y|IES)|BLACKBERR(Y|IES)|STRAWBERR(Y|IES)|FRUITS?|BERR(Y|IES)|CRANBERR(Y|IES)|MULBERR(Y|IES)|CITRUS|DEWBERR(Y|IES)|BOYSENBERRIES|LOGANBERRIES|YOUNGBERRIES|OLALLIEBERRIES|OLALIEBERRIES|HUCKLEBERR(Y|IES)|JUNEBERR(Y|IES)|SERVICEBERRY|CHOKEBERRY|BARBERRY|BAYBERRY|CHOKECHERRY)\b/;
 
@@ -206,8 +217,14 @@ export type CatalogBuild = {
   unmappedFruitSites: string[];
   filesRead: string[];
   samples: PestSample[];
-  droppedAntibioticOrIgr: number;
+  generalSiteOnly: number;
 };
+
+export type PestMatch = { key: string; problem: string; via: string };
+
+const OTHER_CROP_WORDS = new Set([
+  "cucurbit", "cucurbits", "bean", "beans", "grain", "grains", "citrus", "turf", "rose", "roses", "vegetable", "vegetables",
+]);
 
 export type CatalogProblem = {
   key: string;
@@ -270,6 +287,84 @@ export function wordsOf(value: string): string[] {
     .split(/\s+/)
     .filter(Boolean)
     .map((word) => word.replaceAll("sulph", "sulf").replaceAll("aluminium", "aluminum"));
+}
+
+function stemWord(word: string): string {
+  if (word === "citrus" || word.endsWith("ss")) return word;
+  if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (word.endsWith("s") && word.length > 3) return word.slice(0, -1);
+  return word;
+}
+
+function sameStemmedPhrase(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    if (stemWord(left[index]) !== stemWord(right[index])) return false;
+  }
+  return true;
+}
+
+function containsStemmedPhrase(haystack: string[], phrase: string[]): boolean {
+  if (phrase.length === 0 || phrase.length > haystack.length) return false;
+  for (let start = 0; start <= haystack.length - phrase.length; start++) {
+    if (sameStemmedPhrase(haystack.slice(start, start + phrase.length), phrase)) return true;
+  }
+  return false;
+}
+
+function outsideParentheses(name: string): string {
+  return name.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function namesAnotherCrop(pestName: string, problemWords: string[]): boolean {
+  const allowed = new Set(problemWords.map((word) => stemWord(word)));
+  for (const word of wordsOf(pestName)) {
+    const stem = stemWord(word);
+    if (!OTHER_CROP_WORDS.has(word) && !OTHER_CROP_WORDS.has(stem)) continue;
+    if (!allowed.has(word) && !allowed.has(stem)) return true;
+  }
+  return false;
+}
+
+export function matchPest(pestName: string, problems: CatalogProblem[]): PestMatch[] {
+  const allWords = wordsOf(pestName);
+  const outside = wordsOf(outsideParentheses(pestName));
+  const matches: PestMatch[] = [];
+  for (const problem of problems) {
+    if (namesAnotherCrop(pestName, problem.nameWords)) continue;
+    if (containsStemmedPhrase(allWords, problem.nameWords)) {
+      matches.push({ key: problem.key, problem: problem.problem, via: "problem name" });
+      continue;
+    }
+    for (const phrase of problem.otherPhrases) {
+      if (sameStemmedPhrase(outside, phrase)) {
+        matches.push({ key: problem.key, problem: problem.problem, via: phrase.join(" ") });
+        break;
+      }
+    }
+  }
+  return matches;
+}
+
+export function pestsListedForProblem(pestNames: readonly string[], problemKey: string, problems: CatalogProblem[]): string[] {
+  const seen = new Map<string, PestMatch[]>();
+  const listed: string[] = [];
+  for (const pest of pestNames) {
+    let matches = seen.get(pest);
+    if (!matches) {
+      matches = matchPest(pest, problems);
+      seen.set(pest, matches);
+    }
+    if (matches.some((match) => match.key === problemKey)) listed.push(pest);
+  }
+  return listed;
+}
+
+export function epaNumberQuery(value: string): string | null {
+  const text = value.trim();
+  if (!/^[\d-]+$/.test(text)) return null;
+  const digits = text.replaceAll("-", "");
+  return digits.length >= 2 ? digits : null;
 }
 
 function containsPhrase(haystack: string[], phrase: string[]): boolean {
@@ -374,11 +469,18 @@ function siteBase(description: string): string {
   return (paren === -1 ? trimmed : trimmed.slice(0, paren)).toUpperCase();
 }
 
+function pause(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 async function forEachLine(file: string, visit: (line: string) => void): Promise<void> {
   const stream = createReadStream(file, { encoding: "latin1" });
   const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  let seen = 0;
   for await (const line of lines) {
     if (line) visit(line);
+    seen += 1;
+    if (seen % 5000 === 0) await pause();
   }
 }
 
@@ -392,7 +494,7 @@ type Draft = {
   ingredientGroups: (string | null)[];
   pests: Set<string>;
   otherNames: Set<string>;
-  sideOnly: boolean;
+  generalSite: boolean;
 };
 
 export async function buildCatalogFromDirectory(dir: string, dataDir: string): Promise<CatalogBuild> {
@@ -401,6 +503,7 @@ export async function buildCatalogFromDirectory(dir: string, dataDir: string): P
   const commonNames = loadCommonNames(await readFile(join(dataDir, "farming-common-products.csv"), "utf8"));
 
   const siteCrops = new Map<string, readonly string[]>();
+  const generalCodes = new Set<string>();
   const unmapped = new Set<string>();
   await forEachLine(join(dir, "sitename.txt"), (line) => {
     const code = line.slice(0, 9).trim();
@@ -411,6 +514,8 @@ export async function buildCatalogFromDirectory(dir: string, dataDir: string): P
         if (!catalogCrops.has(crop)) throw new Error(`Site map uses a crop that is not in the shared list: ${crop}`);
       }
       siteCrops.set(code, crops);
+    } else if (GENERAL_SITES.has(base)) {
+      generalCodes.add(code);
     } else if (FRUIT_LOOKS.test(base)) {
       unmapped.add(base);
     }
@@ -464,7 +569,7 @@ export async function buildCatalogFromDirectory(dir: string, dataDir: string): P
       ingredientGroups: [],
       pests: new Set(),
       otherNames: new Set(),
-      sideOnly: false,
+      generalSite: false,
     });
   });
 
@@ -473,15 +578,13 @@ export async function buildCatalogFromDirectory(dir: string, dataDir: string): P
     const reg = formatReg(line.slice(0, 11));
     const draft = reg ? products.get(reg) : undefined;
     if (!draft) return;
-    const code = line.slice(11, 13).trim().padStart(2, "0");
-    const type = TYPE_BY_CODE[code];
+    const type = TYPE_BY_CODE[line.slice(11, 13).trim().padStart(2, "0")];
     if (type) draft.types.add(type);
-    else if (code === "06" || code === "32") draft.sideOnly = true;
   });
 
   for (const reg of Array.from(products.keys())) {
     const draft = products.get(reg);
-    if (draft && draft.types.size === 0 && !draft.sideOnly) products.delete(reg);
+    if (draft && draft.types.size === 0) products.delete(reg);
   }
 
   await forEachLine(join(dir, "prodsite.txt"), (line) => {
@@ -489,21 +592,22 @@ export async function buildCatalogFromDirectory(dir: string, dataDir: string): P
     const reg = formatReg(line.slice(0, 11));
     const draft = reg ? products.get(reg) : undefined;
     if (!draft) return;
-    const crops = siteCrops.get(line.slice(11, 20).trim());
-    if (!crops) return;
-    for (const crop of crops) draft.crops.add(crop);
+    const siteCode = line.slice(11, 20).trim();
+    const crops = siteCrops.get(siteCode);
+    if (crops) {
+      for (const crop of crops) draft.crops.add(crop);
+    } else if (generalCodes.has(siteCode)) {
+      draft.generalSite = true;
+    }
   });
 
-  let droppedAntibioticOrIgr = 0;
+  let generalSiteOnly = 0;
   for (const reg of Array.from(products.keys())) {
     const draft = products.get(reg);
     if (!draft) continue;
-    if (draft.types.size === 0) {
-      if (draft.crops.size > 0 && draft.sideOnly) droppedAntibioticOrIgr += 1;
-      products.delete(reg);
-      continue;
-    }
-    if (draft.crops.size === 0) products.delete(reg);
+    if (draft.crops.size > 0) continue;
+    if (draft.generalSite) generalSiteOnly += 1;
+    products.delete(reg);
   }
 
   await forEachLine(join(dir, "formula.txt"), (line) => {
@@ -549,29 +653,27 @@ export async function buildCatalogFromDirectory(dir: string, dataDir: string): P
 
   const samples: PestSample[] = [];
   const seenSamples = new Set<string>();
+  const pestMatches = new Map<string, PestMatch[]>();
   const built: CatalogRow[] = [];
+  let paused = 0;
 
   for (const epaRegNo of Array.from(products.keys())) {
     const draft = products.get(epaRegNo);
     if (!draft) continue;
     const problemsHit = new Set<string>();
     for (const pest of Array.from(draft.pests)) {
-      const pestWords = wordsOf(pest);
-      for (const problem of problems) {
-        if (containsPhrase(pestWords, problem.nameWords)) {
-          problemsHit.add(problem.key);
-          noteSample(samples, seenSamples, pest, problem.problem, "problem name");
-        } else {
-          for (const phrase of problem.otherPhrases) {
-            if (containsPhrase(pestWords, phrase)) {
-              problemsHit.add(problem.key);
-              noteSample(samples, seenSamples, pest, problem.problem, phrase.join(" "));
-              break;
-            }
-          }
-        }
+      let matches = pestMatches.get(pest);
+      if (!matches) {
+        matches = matchPest(pest, problems);
+        pestMatches.set(pest, matches);
+      }
+      for (const match of matches) {
+        problemsHit.add(match.key);
+        noteSample(samples, seenSamples, pest, match.problem, match.via);
       }
     }
+    paused += 1;
+    if (paused % 200 === 0) await pause();
 
     const groupLabels: string[] = [];
     let incomplete = draft.ingredients.length === 0;
@@ -621,7 +723,7 @@ export async function buildCatalogFromDirectory(dir: string, dataDir: string): P
     unmappedFruitSites: Array.from(unmapped).sort(),
     filesRead: [...EPA_FILES],
     samples,
-    droppedAntibioticOrIgr,
+    generalSiteOnly,
   };
 }
 
@@ -686,14 +788,20 @@ export function catalogLooksComplete(build: CatalogBuild, previousCount: number)
   return { ok: true };
 }
 
+const DOWNLOAD_LIMIT_MS = 5 * 60 * 1000;
+
 export async function downloadEpaFiles(onProgress: (message: string) => void): Promise<string> {
   const dir = join(tmpdir(), `nashoba-ppis-${Date.now()}`);
+  const started = Date.now();
   await mkdir(dir, { recursive: true });
   try {
     for (const name of EPA_FILES) {
+      const remaining = DOWNLOAD_LIMIT_MS - (Date.now() - started);
+      if (remaining <= 0) throw new Error("The EPA download took over 5 minutes, so the current catalog was kept.");
       onProgress(`Downloading ${name}.zip`);
       const response = await fetch(`https://www3.epa.gov/pesticides/PPISdata/${name}.zip`, {
         headers: { "User-Agent": "NashobaExperience farming catalog" },
+        signal: AbortSignal.timeout(remaining),
       });
       if (!response.ok) throw new Error(`EPA returned ${response.status} for ${name}.zip`);
       const bytes = new Uint8Array(await response.arrayBuffer());
@@ -702,10 +810,14 @@ export async function downloadEpaFiles(onProgress: (message: string) => void): P
       if (!entry) throw new Error(`The EPA download for ${name} did not contain the text file.`);
       if (entry[1].length < FILE_FLOOR[name]) throw new Error(`The EPA file ${name}.txt is smaller than expected.`);
       await writeFile(join(dir, `${name}.txt`), entry[1]);
+      await pause();
     }
     return dir;
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new Error("The EPA download took over 5 minutes, so the current catalog was kept.");
+    }
     throw error;
   }
 }

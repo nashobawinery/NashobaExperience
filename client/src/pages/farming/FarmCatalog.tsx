@@ -38,6 +38,7 @@ type Product = {
   groupIncomplete: boolean;
   commonInGuides: string[];
   labelUrl: string;
+  matchedPests: string[];
 };
 
 type SearchPage = {
@@ -346,6 +347,7 @@ export default function FarmCatalog({ canImport }: { canImport: boolean }) {
               </CardHeader>
               <CardContent className="grid gap-2 text-sm">
                 {page.checkLabel ? <p className="font-medium">Possible: check label</p> : null}
+                {filters.problem && product.matchedPests.length > 0 ? <p>EPA lists: {product.matchedPests.join(", ")}</p> : null}
                 {product.commonInGuides.length > 0 ? <p>Common in New England</p> : null}
                 <p>Ingredients: {product.activeIngredients.length === 0 ? "See label" : product.activeIngredients.map((item) => item.percent === null ? item.name : `${item.name} ${percent(item.percent)}`).join(", ")}</p>
                 <p>
