@@ -45,6 +45,20 @@ import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSectio
 import { PermitFileUpload } from "@/components/PermitFileUpload";
 import FoodTruckDateBooking from "@/components/FoodTruckDateBooking";
 
+function permitPictureLabel(expiry: string | null | undefined): { text: string; expired: boolean } {
+  if (!expiry || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
+    return { text: "No expiration date", expired: true };
+  }
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  if (expiry < today) return { text: "Expired", expired: true };
+  const [year, month, day] = expiry.split("-").map(Number);
+  return {
+    text: new Date(year, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+    expired: false,
+  };
+}
+
 function formatTime12(time24: string | null | undefined): string {
   if (!time24) return "";
   const [h, m] = time24.split(":");
@@ -312,46 +326,43 @@ function TrucksPanel() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleTrucks.map(t => (
             <Card key={t.id} className="overflow-visible" data-testid={`card-truck-${t.id}`}>
-              {t.imageUrl ? (
-                <div className="aspect-video w-full overflow-hidden rounded-t-md relative">
+              <div className={`aspect-video w-full overflow-hidden rounded-t-md relative ${t.imageUrl ? "" : "bg-muted flex items-center justify-center"}`}>
+                {t.imageUrl ? (
                   <img
                     src={t.imageUrl}
                     alt={t.name}
                     className="w-full h-full object-cover"
                     data-testid={`img-truck-${t.id}`}
                   />
-                  <div className="absolute top-2 right-2 flex items-center gap-1">
-                    <Button size="icon" variant="secondary" onClick={() => openEdit(t)} data-testid={`button-edit-truck-${t.id}`}>
-                      <Pencil className="w-4 h-4" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="secondary"
-                      onClick={() => { if (confirm(`Delete "${t.name}"?`)) deleteMutation.mutate(t.id); }}
-                      data-testid={`button-delete-truck-${t.id}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="aspect-video w-full overflow-hidden rounded-t-md bg-muted flex items-center justify-center relative">
+                ) : (
                   <UtensilsCrossed className="w-16 h-16 text-muted-foreground" />
-                  <div className="absolute top-2 right-2 flex items-center gap-1">
-                    <Button size="icon" variant="secondary" onClick={() => openEdit(t)} data-testid={`button-edit-truck-${t.id}`}>
-                      <Pencil className="w-4 h-4" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="secondary"
-                      onClick={() => { if (confirm(`Delete "${t.name}"?`)) deleteMutation.mutate(t.id); }}
-                      data-testid={`button-delete-truck-${t.id}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
+                )}
+                <div className="absolute top-2 right-2 flex items-center gap-1">
+                  <Button size="icon" variant="secondary" onClick={() => openEdit(t)} data-testid={`button-edit-truck-${t.id}`}>
+                    <Pencil className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="secondary"
+                    onClick={() => { if (confirm(`Delete "${t.name}"?`)) deleteMutation.mutate(t.id); }}
+                    data-testid={`button-delete-truck-${t.id}`}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
                 </div>
-              )}
+                {(() => {
+                  const permit = permitPictureLabel(t.permitExpiry);
+                  return (
+                    <div
+                      className={`absolute bottom-0 inset-x-0 px-2 py-1.5 text-center text-sm font-semibold leading-tight ${permit.expired ? "bg-red-700/90 text-white" : "bg-black/75 text-white"}`}
+                      data-testid={`text-permit-overlay-${t.id}`}
+                    >
+                      {t.cuisineType ? <div>{t.cuisineType}</div> : null}
+                      <div>{permit.text}</div>
+                    </div>
+                  );
+                })()}
+              </div>
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
                   <h3 className="font-semibold text-base" data-testid={`text-truck-name-${t.id}`}>{t.name}</h3>
