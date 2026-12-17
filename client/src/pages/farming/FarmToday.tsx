@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import FarmStationWeather from "./FarmStationWeather";
 
 type Line = { tone: "red" | "orange" | "blue" | "gray" | "green"; text: string };
 type Board = {
@@ -26,6 +27,7 @@ export default function FarmToday() {
   if (board.error || !board.data) return <p className="text-sm text-destructive">Today's blocks could not be loaded.</p>;
   return (
     <div className="grid gap-4">
+      <FarmStationWeather />
       <p className="text-sm">{board.data.postingsDue} posting{board.data.postingsDue === 1 ? "" : "s"} due. {board.data.practiceLeftOut} practice spray{board.data.practiceLeftOut === 1 ? "" : "s"} left out of the legal totals. This board refreshes every minute.</p>
       {board.data.locations.map((location) => (
         <section key={location.id} className="grid gap-2">

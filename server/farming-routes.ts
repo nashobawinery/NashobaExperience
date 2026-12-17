@@ -72,6 +72,7 @@ import {
   todayBoard,
   yearUse,
 } from "./farming-sprays";
+import { stationWeather } from "./farming-weather";
 import {
   getUserPermissions,
   hasFeaturePermission,
@@ -1011,6 +1012,16 @@ router.get("/today", async (req, res) => {
   } catch (error) {
     console.error("[Farming] today board failed");
     res.status(500).json({ message: "Could not load today's blocks." });
+  }
+});
+
+router.get("/weather", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "sprays"))) return;
+    res.json(await stationWeather());
+  } catch (error) {
+    console.error("[Farming] station weather failed");
+    res.status(500).json({ message: "Could not load the Nicewicz Family Farm station." });
   }
 });
 

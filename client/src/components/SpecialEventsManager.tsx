@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageIntro, TabHelp } from "@/components/PageIntro";
 import {
   Plus,
   Edit,
@@ -235,6 +236,16 @@ export default function SpecialEventsManager() {
 
   return (
     <div className="space-y-6">
+      <PageIntro
+        title="Special Events"
+        purpose="This page is for a day that is its own event, such as Sip and Shop or a workshop. The event is published on the public events calendar. It can also keep that date off the music plan, the food truck plan, or both."
+        steps={[
+          "Add the event with its date, start time, and place. Save it while it is active if guests should see it.",
+          "Turn on Block music when that day should not have a performer. Turn on Block food trucks when a truck should not come. Leave a switch off when that program should continue.",
+          "A block stays in place while the event is active and the switch is on. Turn the switch off, or make the event inactive, and the date can be hosted again.",
+          "Use Calendar to read the upcoming list, and Flyer Printer to print a sheet for one event.",
+        ]}
+      />
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <TabsList>
@@ -277,6 +288,7 @@ export default function SpecialEventsManager() {
         </div>
 
         <TabsContent value="events" className="mt-6 space-y-6">
+          <TabHelp>Each card is one event. Edit it to change the time or the blocks. Special day labels are headings on the public calendar and are separate from the event itself.</TabHelp>
           <MediaDayBannersSection
             heading="Special day labels (public calendar)"
             description={<>Shown above events on that calendar day on the public Special Events page. Managed here only — not inside Add Event.</>}
@@ -328,6 +340,7 @@ export default function SpecialEventsManager() {
         </TabsContent>
 
         <TabsContent value="calendar" className="mt-6">
+          <TabHelp>Active upcoming events, grouped by month. Past events stay on the Events tab.</TabHelp>
           {(!calendarEvents || calendarEvents.length === 0) ? (
             <Card className="p-8 text-center">
               <Calendar className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
@@ -401,6 +414,7 @@ export default function SpecialEventsManager() {
         </TabsContent>
 
         <TabsContent value="flyer" className="mt-6">
+          <TabHelp>Print a flyer for a special event.</TabHelp>
           <EventFlyerPrinter mode="events" />
         </TabsContent>
       </Tabs>

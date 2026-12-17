@@ -8,6 +8,7 @@ import { ToastMenuBrowser } from "@/pages/command-center/ToastMenuBrowser";
 import MusicManager from "@/components/MusicManager";
 import FoodTruckManager from "@/components/FoodTruckManager";
 import SpecialEventsManager from "@/components/SpecialEventsManager";
+import ActivitiesCenter from "@/components/ActivitiesCenter";
 import ShelfTalkerPrinter from "@/components/ShelfTalkerPrinter";
 import FlightCardPrinter from "@/components/FlightCardPrinter";
 import { Card } from "@/components/ui/card";
@@ -35,6 +36,7 @@ import {
   Check,
   Printer,
   CalendarDays,
+  CalendarRange,
   Music,
   Tag,
   ArrowLeft,
@@ -61,6 +63,7 @@ const CHANNEL_TYPES: Record<string, string> = {
 };
 
 type MediaSection = "nashobatv" | "menu-printer" | "live-music" | "food-trucks" | "special-events" | "shelf-talkers" | "flight-cards";
+type CenterSection = MediaSection | "activities";
 
 const MEDIA_SECTION_FEATURES: Record<MediaSection, string> = {
   nashobatv: "nashobatv",
@@ -75,7 +78,7 @@ const MEDIA_SECTION_FEATURES: Record<MediaSection, string> = {
 export default function MediaCenter() {
   const { toast } = useToast();
   const { isAdmin, rbac, canView } = useAuth();
-  const [activeSection, setActiveSection] = useState<MediaSection>("nashobatv");
+  const [activeSection, setActiveSection] = useState<CenterSection>("nashobatv");
   const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [editChannel, setEditChannel] = useState<Channel | null>(null);
@@ -114,13 +117,21 @@ export default function MediaCenter() {
   );
   const canAccessSection = (section: MediaSection) =>
     isAdmin || !hasMediaFeaturePermissions || canView("media_center", MEDIA_SECTION_FEATURES[section]);
+  const canAccessActivities = canAccessSection("live-music") || canAccessSection("food-trucks") || canAccessSection("special-events");
 
   useEffect(() => {
+    if (activeSection === "activities") {
+      if (!canAccessActivities) {
+        const fallback = (Object.keys(MEDIA_SECTION_FEATURES) as MediaSection[]).find(canAccessSection);
+        if (fallback) setActiveSection(fallback);
+      }
+      return;
+    }
     if (!canAccessSection(activeSection)) {
       const fallback = (Object.keys(MEDIA_SECTION_FEATURES) as MediaSection[]).find(canAccessSection);
       if (fallback) setActiveSection(fallback);
     }
-  }, [activeSection, hasMediaFeaturePermissions, isAdmin, rbac]);
+  }, [activeSection, hasMediaFeaturePermissions, isAdmin, rbac, canAccessActivities]);
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof formData) => {
@@ -244,7 +255,7 @@ export default function MediaCenter() {
               Media Center
             </h1>
             <p className="text-muted-foreground mt-1">
-              Digital signage, live music, special events, menus, shelf talkers, and flight cards.
+              Digital signage, activities, live music, food trucks, special events, menus, shelf talkers, and flight cards.
             </p>
           </div>
         </div>
@@ -290,6 +301,17 @@ export default function MediaCenter() {
           >
             <Printer className="w-4 h-4" />
             Toast Menu Printer
+          </Button>
+        )}
+        {canAccessActivities && (
+          <Button
+            variant={activeSection === "activities" ? "default" : "ghost"}
+            onClick={() => setActiveSection("activities")}
+            className="flex items-center gap-2"
+            data-testid="button-section-activities"
+          >
+            <CalendarRange className="w-4 h-4" />
+            Activities
           </Button>
         )}
         {canAccessSection("live-music") && (
@@ -348,6 +370,15 @@ export default function MediaCenter() {
           </Button>
         )}
       </div>
+
+      {activeSection === "activities" && canAccessActivities && (
+        <ActivitiesCenter
+          canMusic={canAccessSection("live-music")}
+          canTrucks={canAccessSection("food-trucks")}
+          canEvents={canAccessSection("special-events")}
+          onOpen={setActiveSection}
+        />
+      )}
 
       {activeSection === "live-music" && canAccessSection("live-music") && (
         <MusicManager />

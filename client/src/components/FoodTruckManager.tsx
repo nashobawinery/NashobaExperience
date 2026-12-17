@@ -32,7 +32,6 @@ import {
   Link,
   Copy,
   Printer,
-  ArrowRight,
   UtensilsCrossed,
   ShieldCheck,
   Star,
@@ -46,6 +45,7 @@ import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSectio
 import { PermitFileUpload } from "@/components/PermitFileUpload";
 import FoodTruckDateBooking from "@/components/FoodTruckDateBooking";
 import HostPlanCalendar from "@/components/HostPlanCalendar";
+import { PageIntro, TabHelp } from "@/components/PageIntro";
 
 function permitPictureLabel(expiry: string | null | undefined): { text: string; expired: boolean } {
   if (!expiry || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
@@ -75,42 +75,16 @@ export default function FoodTruckManager() {
 
   return (
     <div className="space-y-6">
-      <Card className="bg-muted/40">
-        <CardContent className="py-4 px-5">
-          <p className="text-sm font-semibold mb-2 flex items-center gap-2">
-            <UtensilsCrossed className="w-4 h-4 text-primary" />
-            How this page works
-          </p>
-          <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-sm text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <FileText className="w-3.5 h-3.5" />
-              Food trucks apply through the public submission form
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="flex items-center gap-1">
-              <CheckCircle className="w-3.5 h-3.5" />
-              Approve in <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("submissions")}>Submissions</button> — added to Food Trucks list automatically
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="flex items-center gap-1 flex-wrap">
-              <Calendar className="w-3.5 h-3.5" />
-              <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("planning")}>Planning</button>
-              <span className="text-muted-foreground">— choose the days and hours, then</span>{" "}
-              <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("invitations")}>Invitations</button>
-              <span className="text-muted-foreground">offers those days, then book them on the</span>{" "}
-              <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Schedule</button>
-              <span className="text-muted-foreground">— truck bookings; optional</span>{" "}
-              <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Special day labels</button>
-              <span className="text-muted-foreground">for the public calendar</span>
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              All vendors must hold a valid Nashoba Board of Health food permit
-            </span>
-          </div>
-        </CardContent>
-      </Card>
+      <PageIntro
+        title="Food Trucks"
+        purpose="This page keeps the vendors, the days a food truck will be here, the invitations, and the booked appearances. Activities shows these days next to music and events. The vendor list and the bookings stay here."
+        steps={[
+          "Approve a truck on Submissions, or add it on Food Trucks. It needs an email before it can be invited, and a Nashoba Board of Health permit on file.",
+          "On Planning, set the hours for each weekday, then click the dates you will host. Friday, Saturday, and Sunday start with the usual hours. Other days stay closed until you set hours.",
+          "On Invitations, choose a period and the trucks. The email offers the planned days in that period. Approve one date to book that truck.",
+          "The appearance appears on Schedule. Delete it there if the date should open again. An annual permit runs through October 31. Every other permit must be on file 30 days before the date.",
+        ]}
+      />
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex flex-wrap h-auto w-full max-w-4xl">
@@ -141,34 +115,42 @@ export default function FoodTruckManager() {
         </TabsList>
 
         <TabsContent value="planning" className="mt-6">
+          <TabHelp>Set the hours for each day of the week, save them, then click a date to host a food truck that day. Click it again to take it off the plan. Invitations use these dates.</TabHelp>
           <HostPlanCalendar program="food-truck" />
         </TabsContent>
 
         <TabsContent value="invitations" className="mt-6">
+          <TabHelp>New starts an invitation for a period. Sent keeps invitations already emailed. Inbox is where you approve one of the dates a truck offered. Approving books the Schedule and closes that date.</TabHelp>
           <FoodTruckDateBooking />
         </TabsContent>
 
         <TabsContent value="trucks" className="mt-6">
+          <TabHelp>The vendors who can be invited. The picture shows cuisine and when the permit expires. Check Show inactive to include trucks that are turned off.</TabHelp>
           <TrucksPanel />
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-6">
+          <TabHelp>Food truck days that are booked. Delete an appearance if it should not have been booked. That returns the date to the inbox. Special day labels are the headings on the public calendar.</TabHelp>
           <SchedulePanel />
         </TabsContent>
 
         <TabsContent value="submissions" className="mt-6">
+          <TabHelp>Applications from the public food truck page. Approve one to add that vendor to the list used for invitations.</TabHelp>
           <SubmissionsPanel />
         </TabsContent>
 
         <TabsContent value="reviews" className="mt-6">
+          <TabHelp>Reviews guests leave about a food truck. They stay with the vendor and are separate from the schedule.</TabHelp>
           <ReviewsPanel />
         </TabsContent>
 
         <TabsContent value="links" className="mt-6">
+          <TabHelp>Copy the public food truck schedule or the vendor application for the website.</TabHelp>
           <LinksPanel />
         </TabsContent>
 
         <TabsContent value="print" className="mt-6">
+          <TabHelp>Print a flyer from the booked food truck schedule.</TabHelp>
           <EventFlyerPrinter mode="food-trucks" />
         </TabsContent>
       </Tabs>

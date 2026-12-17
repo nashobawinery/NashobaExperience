@@ -103,9 +103,6 @@ export default function HostPlanCalendar({ program }: { program: "food-truck" | 
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        Set the start and finish for each day of the week. Click a date to host that day, and it uses those hours. Invitations offer the days you pick that fall in the invitation period. A day blocked by an event cannot be picked.
-      </p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {WEEKDAYS.map((name, weekday) => {
           const slot = hourByDay.get(weekday) || { weekday, startTime: "", endTime: "" };

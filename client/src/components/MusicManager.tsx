@@ -32,7 +32,6 @@ import {
   Link,
   Copy,
   Printer,
-  ArrowRight,
   Eye,
   Calendar,
   CalendarCheck,
@@ -43,6 +42,7 @@ import EventFlyerPrinter from "./EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
 import MusicDateBooking, { type MusicBookingOverview } from "@/components/MusicDateBooking";
 import HostPlanCalendar from "@/components/HostPlanCalendar";
+import { PageIntro, TabHelp } from "@/components/PageIntro";
 
 function formatTime12(time24: string | null | undefined): string {
   if (!time24) return "";
@@ -62,40 +62,16 @@ export default function MusicManager() {
 
   return (
     <div className="space-y-6">
-      <Card className="bg-muted/40">
-        <CardContent className="py-4 px-5">
-          <p className="text-sm font-semibold mb-2 flex items-center gap-2">
-            <Music className="w-4 h-4 text-primary" />
-            How this page works
-          </p>
-          <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-sm text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <FileText className="w-3.5 h-3.5" />
-              Musicians apply through the public submission form
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="flex items-center gap-1">
-              <CheckCircle className="w-3.5 h-3.5" />
-              Approve in <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("submissions")}>Submissions</button>
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="flex items-center gap-1">
-              <CalendarCheck className="w-3.5 h-3.5" />
-              Invite chosen musicians, then Annie books one date in <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("queue")}>Invitations</button>
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5" />
-              It is booked on the <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Schedule</button>
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="flex items-center gap-1">
-              <Printer className="w-3.5 h-3.5" />
-              Print flyers from <button className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("flyer")}>Flyer Printer</button>
-            </span>
-          </div>
-        </CardContent>
-      </Card>
+      <PageIntro
+        title="Live Music"
+        purpose="This page keeps the Pavilion musicians, the days you will host music, the invitations, and the booked performances. Activities shows these days next to food trucks and events. The list and the bookings stay here."
+        steps={[
+          "Approve musicians on Submissions, or add them on Musicians. A musician needs an email address before an invitation can be sent.",
+          "On Planning, set the start and finish for each weekday, then click the dates you will host. Leave a day off, or block it from the event, when there should be no music.",
+          "On Invitations, choose a period and the musicians. The email offers only the planned days in that period. They mark availability. Approve one date to book it.",
+          "The performance appears on Schedule. Delete it there if the date should open again.",
+        ]}
+      />
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 h-auto w-full max-w-6xl">
@@ -124,30 +100,37 @@ export default function MusicManager() {
         </TabsList>
 
         <TabsContent value="musicians" className="mt-6">
+          <TabHelp>The musicians who can be invited. Add a contact email, and leave someone inactive if they should not be offered dates.</TabHelp>
           <MusiciansPanel />
         </TabsContent>
 
         <TabsContent value="planning" className="mt-6">
+          <TabHelp>Set the hours for each day of the week, save them, then click a date to host music that day. Click it again to take it off the plan. Invitations use these dates.</TabHelp>
           <HostPlanCalendar program="music" />
         </TabsContent>
 
         <TabsContent value="queue" className="mt-6">
+          <TabHelp>New starts an invitation for a period. Sent keeps invitations already emailed. Inbox is where you approve one of the dates a musician offered. Approving books the Schedule and closes that date.</TabHelp>
           <MusicDateBooking />
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-6">
+          <TabHelp>Performances that are booked. Delete one if it should not have been booked. That returns the date to the inbox so it can be offered again.</TabHelp>
           <SchedulePanel />
         </TabsContent>
 
         <TabsContent value="submissions" className="mt-6">
+          <TabHelp>Applications from the public music page. Approve one to add that musician to the list used for invitations.</TabHelp>
           <SubmissionsPanel />
         </TabsContent>
 
         <TabsContent value="flyer" className="mt-6">
+          <TabHelp>Print a flyer from the booked music schedule.</TabHelp>
           <EventFlyerPrinter mode="music" />
         </TabsContent>
 
         <TabsContent value="links" className="mt-6">
+          <TabHelp>Copy the public music page, the musician application, or an embed link for the website.</TabHelp>
           <LinksPanel />
         </TabsContent>
       </Tabs>
