@@ -53,6 +53,7 @@ export type MusicBookingOverview = {
   defaultEmail: { subject: string; body: string };
   musicians: BookingMusician[];
   invitations: BookingInvitation[];
+  agreedMusicianIds?: number[];
   inbox: BookingInboxItem[];
 };
 

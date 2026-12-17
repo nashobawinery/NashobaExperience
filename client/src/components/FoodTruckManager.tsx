@@ -38,7 +38,6 @@ import {
   Eye,
   Calendar,
 } from "lucide-react";
-import { format, parseISO } from "date-fns";
 import type { FoodTruck, FoodTruckEvent, FoodTruckSubmission, FoodTruckReview } from "@shared/schema";
 import EventFlyerPrinter from "@/components/EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
@@ -59,6 +58,22 @@ function permitPictureLabel(expiry: string | null | undefined): { text: string; 
     text: new Date(year, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
     expired: false,
   };
+}
+
+function todayYmd(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function formatScheduleDate(ymd: string): string {
+  const [year, month, day] = ymd.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+}
+
+function permitForDate(truck: FoodTruck, date: string): { ok: boolean; label: string } {
+  if (!truck.permitImageUrl) return { ok: false, label: "Permit not on file" };
+  if (truck.permitExpiry && truck.permitExpiry < date) return { ok: false, label: "Permit expired" };
+  return { ok: true, label: "Permit active" };
 }
 
 function formatTime12(time24: string | null | undefined): string {
@@ -130,7 +145,7 @@ export default function FoodTruckManager() {
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-6">
-          <TabHelp>Food truck days that are booked. Delete an appearance if it should not have been booked. That returns the date to the inbox. Special day labels are the headings on the public calendar.</TabHelp>
+          <TabHelp>Future dates and past dates are separate. A day from Planning appears here even before a truck is chosen. Use Assign Vendor to book one, and check that the permit is active for that date.</TabHelp>
           <SchedulePanel />
         </TabsContent>
 
@@ -576,6 +591,10 @@ function SchedulePanel() {
   const { data: trucks } = useQuery<FoodTruck[]>({
     queryKey: ["/api/media/food-trucks"],
   });
+  const { data: plan } = useQuery<{ dates: { date: string; startTime: string; endTime: string }[] }>({
+    queryKey: ["/api/media/host-plan", "food-truck"],
+  });
+  const [when, setWhen] = useState<"future" | "past">("future");
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof form) => {
@@ -628,6 +647,23 @@ function SchedulePanel() {
     setShowDialog(true);
   };
 
+  const openAssign = (date: string, startTime: string, endTime: string) => {
+    setEditEvent(null);
+    setForm({
+      foodTruckId: null,
+      title: "",
+      eventDate: date,
+      startTime: startTime.slice(0, 5),
+      endTime: endTime.slice(0, 5),
+      location: "Nashoba Valley Winery",
+      description: "",
+      imageUrl: "",
+      isActive: true,
+      isFeatured: false,
+    });
+    setShowDialog(true);
+  };
+
   const openEdit = (ev: FoodTruckEvent) => {
     setForm({
       foodTruckId: ev.foodTruckId,
@@ -656,14 +692,18 @@ function SchedulePanel() {
 
   const truckMap = new Map(trucks?.map(t => [t.id, t]) || []);
   const visibleEvents = (events || []).filter((ev) => showInactive || ev.isActive);
-
-  const groupedEvents = visibleEvents.reduce<Record<string, FoodTruckEvent[]>>((acc, ev) => {
+  const today = todayYmd();
+  const activeDates = new Set((events || []).filter((ev) => ev.isActive).map((ev) => ev.eventDate));
+  const inPeriod = (date: string) => (when === "future" ? date >= today : date < today);
+  const periodEvents = visibleEvents.filter((ev) => inPeriod(ev.eventDate));
+  const periodPlans = (plan?.dates || []).filter((row) => inPeriod(row.date) && !activeDates.has(row.date));
+  const groupedEvents = periodEvents.reduce<Record<string, FoodTruckEvent[]>>((acc, ev) => {
     if (!acc[ev.eventDate]) acc[ev.eventDate] = [];
     acc[ev.eventDate].push(ev);
     return acc;
   }, {});
-
-  const sortedDates = Object.keys(groupedEvents).sort((a, b) => a.localeCompare(b));
+  const openByDate = new Map(periodPlans.map((row) => [row.date, row]));
+  const sortedDates = Array.from(new Set([...Object.keys(groupedEvents), ...periodPlans.map((row) => row.date)])).sort((a, b) => when === "future" ? a.localeCompare(b) : b.localeCompare(a));
 
   // Helper function to get calendar days for a month
   const getCalendarDays = (date: Date) => {
@@ -697,7 +737,15 @@ function SchedulePanel() {
     <div className="space-y-4">
       <FoodTruckDayBannersSection />
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2 className="text-lg font-semibold" data-testid="text-truck-schedule-heading">Food Truck Schedule</h2>
+        <div className="space-y-2">
+          <h2 className="text-lg font-semibold" data-testid="text-truck-schedule-heading">Food Truck Schedule</h2>
+          <Tabs value={when} onValueChange={(value) => setWhen(value as "future" | "past")}>
+            <TabsList>
+              <TabsTrigger value="future" data-testid="tab-truck-schedule-future">Future dates</TabsTrigger>
+              <TabsTrigger value="past" data-testid="tab-truck-schedule-past">Past dates</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
         <div className="flex items-center gap-4">
           <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
             <Checkbox
@@ -724,11 +772,11 @@ function SchedulePanel() {
       ) : sortedDates.length === 0 ? (
         <Card className="p-8 text-center">
           <Calendar className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-          <h3 className="text-lg font-semibold mb-2">{(events || []).length === 0 ? "No Events Scheduled" : "No active events"}</h3>
+          <h3 className="text-lg font-semibold mb-2">{when === "future" ? "No future dates" : "No past dates"}</h3>
           <p className="text-muted-foreground mb-4">
-            {(events || []).length === 0
-              ? "Schedule your first food truck event."
-              : "Turn on Show inactive to see dates that were turned off."}
+            {when === "future"
+              ? "Choose days on Planning. They show up here so a vendor can be assigned."
+              : "Past food truck days will collect here."}
           </p>
           {(events || []).length === 0 && (
           <Button onClick={openCreate} data-testid="button-add-first-truck-event">
@@ -741,11 +789,28 @@ function SchedulePanel() {
           {sortedDates.map(date => (
             <div key={date} className="space-y-3">
               <h3 className="text-sm font-medium text-muted-foreground" data-testid={`text-date-group-${date}`}>
-                {format(parseISO(date), "EEEE, MMMM d, yyyy")}
+                {formatScheduleDate(date)}
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {groupedEvents[date].map(ev => {
+                {openByDate.get(date) && (
+                  <Card data-testid={`card-open-truck-${date}`}>
+                    <CardContent className="p-4 space-y-2">
+                      <h4 className="font-semibold">Food truck planned</h4>
+                      <p className="text-sm text-muted-foreground">
+                        {formatTime12(openByDate.get(date)!.startTime)}–{formatTime12(openByDate.get(date)!.endTime)}
+                      </p>
+                      <Badge variant="outline">No vendor assigned</Badge>
+                      <div>
+                        <Button type="button" size="sm" onClick={() => openAssign(date, openByDate.get(date)!.startTime, openByDate.get(date)!.endTime)} data-testid={`button-assign-vendor-${date}`}>
+                          Assign Vendor
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+                {(groupedEvents[date] || []).map(ev => {
                   const truck = ev.foodTruckId ? truckMap.get(ev.foodTruckId) : null;
+                  const permit = truck ? permitForDate(truck, ev.eventDate) : null;
                   return (
                     <Card key={ev.id} className="overflow-visible" data-testid={`card-truck-event-${ev.id}`}>
                       <CardContent className="p-4 space-y-2">
@@ -794,6 +859,7 @@ function SchedulePanel() {
                           <Badge variant={ev.isActive ? "default" : "secondary"}>
                             {ev.isActive ? "Active" : "Inactive"}
                           </Badge>
+                          {permit && <Badge variant={permit.ok ? "default" : "destructive"}>{permit.label}</Badge>}
                           {ev.isFeatured && <Badge variant="outline">Featured</Badge>}
                         </div>
                       </CardContent>

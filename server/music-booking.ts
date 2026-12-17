@@ -88,6 +88,7 @@ export type BookingOverview = {
   defaultEmail: { subject: string; body: string };
   musicians: BookingMusicianView[];
   invitations: BookingInvitationView[];
+  agreedMusicianIds: number[];
   inbox: BookingInboxItem[];
 };
 
@@ -377,6 +378,7 @@ export async function getBookingOverview(): Promise<BookingOverview> {
         openReplies: mine.filter((request) => request.status === "submitted").length,
       };
     }),
+    agreedMusicianIds: Array.from(new Set(requests.filter((request) => request.licensingAcknowledged).map((request) => request.musicianId))),
     inbox: requests
       .filter((request) => request.status === "submitted" || request.status === "approved")
       .map((request) => {

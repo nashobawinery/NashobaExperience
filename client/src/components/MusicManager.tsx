@@ -36,13 +36,23 @@ import {
   Calendar,
   CalendarCheck,
 } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { format } from "date-fns";
 import type { Musician, MusicEvent, MusicianSubmission } from "@shared/schema";
 import EventFlyerPrinter from "./EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
 import MusicDateBooking, { type MusicBookingOverview } from "@/components/MusicDateBooking";
 import HostPlanCalendar from "@/components/HostPlanCalendar";
 import { PageIntro, TabHelp } from "@/components/PageIntro";
+
+function todayYmd(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function formatScheduleDate(ymd: string): string {
+  const [year, month, day] = ymd.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+}
 
 function formatTime12(time24: string | null | undefined): string {
   if (!time24) return "";
@@ -115,7 +125,7 @@ export default function MusicManager() {
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-6">
-          <TabHelp>Performances that are booked. Delete one if it should not have been booked. That returns the date to the inbox so it can be offered again.</TabHelp>
+          <TabHelp>Future dates and past dates are separate. A day from Planning appears here even before a musician is chosen. Use Assign Musician to book one, and check whether that musician has signed the PRO agreement.</TabHelp>
           <SchedulePanel />
         </TabsContent>
 
@@ -460,6 +470,16 @@ function SchedulePanel() {
   const { data: musicians } = useQuery<Musician[]>({
     queryKey: ["/api/media/musicians"],
   });
+  const { data: plan } = useQuery<{ dates: { date: string; startTime: string; endTime: string }[] }>({
+    queryKey: ["/api/media/host-plan", "music"],
+  });
+  const { data: booking } = useQuery<MusicBookingOverview>({
+    queryKey: ["/api/media/music-booking"],
+  });
+  const { data: submissions } = useQuery<MusicianSubmission[]>({
+    queryKey: ["/api/media/musician-submissions"],
+  });
+  const [when, setWhen] = useState<"future" | "past">("future");
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof form) => {
@@ -512,6 +532,23 @@ function SchedulePanel() {
     setShowDialog(true);
   };
 
+  const openAssign = (date: string, startTime: string, endTime: string) => {
+    setEditEvent(null);
+    setForm({
+      musicianId: null,
+      title: "",
+      eventDate: date,
+      startTime: startTime.slice(0, 5),
+      endTime: endTime.slice(0, 5),
+      location: "Pavilion",
+      description: "",
+      imageUrl: "",
+      isActive: true,
+      isFeatured: false,
+    });
+    setShowDialog(true);
+  };
+
   const openEdit = (ev: MusicEvent) => {
     setForm({
       musicianId: ev.musicianId,
@@ -539,15 +576,25 @@ function SchedulePanel() {
   };
 
   const musicianMap = new Map(musicians?.map(m => [m.id, m]) || []);
-
-  const groupedEvents = (events || []).reduce<Record<string, MusicEvent[]>>((acc, ev) => {
+  const today = todayYmd();
+  const activeDates = new Set((events || []).filter((ev) => ev.isActive).map((ev) => ev.eventDate));
+  const inPeriod = (date: string) => (when === "future" ? date >= today : date < today);
+  const periodEvents = (events || []).filter((ev) => inPeriod(ev.eventDate));
+  const periodPlans = (plan?.dates || []).filter((row) => inPeriod(row.date) && !activeDates.has(row.date));
+  const groupedEvents = periodEvents.reduce<Record<string, MusicEvent[]>>((acc, ev) => {
     const date = ev.eventDate;
     if (!acc[date]) acc[date] = [];
     acc[date].push(ev);
     return acc;
   }, {});
-
-  const sortedDates = Object.keys(groupedEvents).sort((a, b) => b.localeCompare(a));
+  const openByDate = new Map(periodPlans.map((row) => [row.date, row]));
+  const sortedDates = Array.from(new Set([...Object.keys(groupedEvents), ...periodPlans.map((row) => row.date)])).sort((a, b) => when === "future" ? a.localeCompare(b) : b.localeCompare(a));
+  const agreedIds = new Set(booking?.agreedMusicianIds || []);
+  const proSigned = (musician: Musician) => {
+    if (agreedIds.has(musician.id)) return true;
+    const name = musician.name.trim().toLowerCase();
+    return (submissions || []).some((submission) => submission.status === "approved" && submission.proAcknowledged && submission.musicianName.trim().toLowerCase() === name);
+  };
 
   if (isLoading) {
     return (
@@ -569,7 +616,15 @@ function SchedulePanel() {
         addButtonTestId="button-add-music-day-banner"
       />
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2 className="text-lg font-semibold" data-testid="text-schedule-heading">Music Schedule</h2>
+        <div className="space-y-2">
+          <h2 className="text-lg font-semibold" data-testid="text-schedule-heading">Music Schedule</h2>
+          <Tabs value={when} onValueChange={(value) => setWhen(value as "future" | "past")}>
+            <TabsList>
+              <TabsTrigger value="future" data-testid="tab-music-schedule-future">Future dates</TabsTrigger>
+              <TabsTrigger value="past" data-testid="tab-music-schedule-past">Past dates</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => window.open("/music", "_blank")} data-testid="button-preview-music-calendar">
             <Eye className="w-4 h-4 mr-2" /> Preview Calendar
@@ -583,8 +638,12 @@ function SchedulePanel() {
       {sortedDates.length === 0 ? (
         <Card className="p-8 text-center">
           <Calendar className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-          <h3 className="text-lg font-semibold mb-2">No Events Scheduled</h3>
-          <p className="text-muted-foreground mb-4">Schedule your first live music event.</p>
+          <h3 className="text-lg font-semibold mb-2">{when === "future" ? "No future dates" : "No past dates"}</h3>
+          <p className="text-muted-foreground mb-4">
+            {when === "future"
+              ? "Choose days on Planning. They show up here so a musician can be assigned."
+              : "Past performances will collect here."}
+          </p>
           <Button onClick={openCreate} data-testid="button-add-first-event">
             <Plus className="w-4 h-4 mr-2" /> Add Event
           </Button>
@@ -594,11 +653,28 @@ function SchedulePanel() {
           {sortedDates.map(date => (
             <div key={date} className="space-y-3">
               <h3 className="text-sm font-medium text-muted-foreground" data-testid={`text-date-group-${date}`}>
-                {format(parseISO(date), "EEEE, MMMM d, yyyy")}
+                {formatScheduleDate(date)}
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {groupedEvents[date].map(ev => {
+                {openByDate.get(date) && (
+                  <Card data-testid={`card-open-music-${date}`}>
+                    <CardContent className="p-4 space-y-2">
+                      <h4 className="font-semibold">Music planned</h4>
+                      <p className="text-sm text-muted-foreground">
+                        {formatTime12(openByDate.get(date)!.startTime)}–{formatTime12(openByDate.get(date)!.endTime)}
+                      </p>
+                      <Badge variant="outline">No musician assigned</Badge>
+                      <div>
+                        <Button type="button" size="sm" onClick={() => openAssign(date, openByDate.get(date)!.startTime, openByDate.get(date)!.endTime)} data-testid={`button-assign-musician-${date}`}>
+                          Assign Musician
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+                {(groupedEvents[date] || []).map(ev => {
                   const musician = ev.musicianId ? musicianMap.get(ev.musicianId) : null;
+                  const signed = musician ? proSigned(musician) : false;
                   return (
                     <Card key={ev.id} className="overflow-visible" data-testid={`card-music-event-${ev.id}`}>
                       <CardContent className="p-4 space-y-2">
@@ -649,6 +725,11 @@ function SchedulePanel() {
                           <Badge variant={ev.isActive ? "default" : "secondary"}>
                             {ev.isActive ? "Active" : "Inactive"}
                           </Badge>
+                          {musician && (
+                            <Badge variant={signed ? "default" : "destructive"}>
+                              {signed ? "PRO signed" : "PRO not signed"}
+                            </Badge>
+                          )}
                           {ev.isFeatured && <Badge variant="outline">Featured</Badge>}
                         </div>
                       </CardContent>
