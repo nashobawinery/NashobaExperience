@@ -89,6 +89,7 @@ export default function BlockForm({
   onShapeMode,
   onDrawLine,
   onFinishOutline,
+  onUseLocation,
   onSave,
   onRetire,
   onRestore,
@@ -106,6 +107,7 @@ export default function BlockForm({
   onShapeMode: (mode: ShapeMode) => void;
   onDrawLine: (rowLabel: string) => void;
   onFinishOutline: () => void;
+  onUseLocation?: () => void;
   onSave: (draft: BlockDraft) => void;
   onRetire: () => void;
   onRestore: () => void;
@@ -255,6 +257,10 @@ export default function BlockForm({
           {shapeMode === "polygon" && <p className="text-sm text-muted-foreground">Click the corners on the photo. Click the first corner again to close the block.</p>}
           {shapeMode === "edit" && <p className="text-sm text-muted-foreground">Drag the corners, then choose Finish outline.</p>}
         </div>
+      )}
+
+      {!draft.id && canWrite && onUseLocation && (
+        <Button type="button" variant="outline" className="min-h-11 w-fit" disabled={locked} onClick={onUseLocation}>Use the whole location</Button>
       )}
 
       <div className="grid gap-2">

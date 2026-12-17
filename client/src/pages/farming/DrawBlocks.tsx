@@ -42,12 +42,13 @@ export function drawnSummary(count: number, acres: number): string {
   return `${count} ${label} drawn, ${acres.toFixed(1)} acres`;
 }
 
-export function DrawHint({ onUndo, onStop }: { onUndo: () => void; onStop: () => void }) {
+export function DrawHint({ onUndo, onStop, onUseLocation }: { onUndo: () => void; onStop: () => void; onUseLocation?: () => void }) {
   return (
     <div className="pointer-events-auto absolute inset-x-2 bottom-8 grid gap-2 rounded-md border bg-background p-3 shadow-md">
       <p className="text-sm font-medium">Click each corner. Click the first corner again to finish.</p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" className="min-h-11" onClick={onUndo}>Undo last corner</Button>
+        {onUseLocation && <Button type="button" variant="outline" className="min-h-11" onClick={onUseLocation}>Use the whole location</Button>}
         <Button type="button" variant="outline" className="min-h-11" onClick={onStop}>Stop drawing</Button>
       </div>
     </div>

@@ -225,13 +225,21 @@ function FocusMap({ focus }: { focus: MapFocus | null }) {
   const key = JSON.stringify(focus);
   useEffect(() => {
     if (!focus) return;
-    if ("points" in focus) {
-      if (focus.points.length === 0) return;
-      if (focus.points.length === 1) map.setView(focus.points[0], 16);
-      else map.fitBounds(focus.points, { padding: [24, 24] });
-      return;
-    }
-    map.setView([focus.lat, focus.lng], focus.zoom);
+    const frame = () => {
+      map.invalidateSize();
+      if ("points" in focus) {
+        if (focus.points.length === 0) return;
+        if (focus.points.length === 1) {
+          map.setView(focus.points[0], 18, { animate: false });
+          return;
+        }
+        map.fitBounds(focus.points, { padding: [16, 16], maxZoom: 20, animate: false });
+        return;
+      }
+      map.setView([focus.lat, focus.lng], focus.zoom, { animate: false });
+    };
+    const timer = window.setTimeout(frame, 60);
+    return () => window.clearTimeout(timer);
   }, [map, key]);
   return null;
 }

@@ -186,6 +186,10 @@ function focusFor(location: FarmLocation | undefined, blocks: BlockRecord[], loc
     return { points };
   }
   if (!location) return boltonFocus();
+  if (!isStarterMap(location)) {
+    const outline = ringPoints(location.boundary);
+    if (outline.length > 0) return { points: outline };
+  }
   if (location.centerLat && location.centerLng) {
     return { lat: Number(location.centerLat), lng: Number(location.centerLng), zoom: location.mapZoom ?? 16 };
   }
@@ -642,6 +646,78 @@ export default function FarmBlocks() {
     setDrawNonce((nonce) => nonce + 1);
   }
 
+  function checkedLocationOutline(location: FarmLocation | undefined) {
+    if (!location?.boundary || isStarterMap(location)) return null;
+    return inspectPolygon(location.boundary);
+  }
+
+  function tellOutlineProblem(checked: ReturnType<typeof checkedLocationOutline>) {
+    if (!checked) {
+      toast({ title: "This location has no saved outline.", variant: "destructive" });
+      return;
+    }
+    if (!checked.ok) {
+      toast({ title: "This location cannot be one block.", description: checked.message, variant: "destructive" });
+    }
+  }
+
+  function applyWholeLocationToDraft() {
+    if (!draft) return;
+    const checked = checkedLocationOutline(locations.find((item) => item.id === draft.locationId));
+    if (!checked?.ok) {
+      tellOutlineProblem(checked);
+      return;
+    }
+    setShapeMode("none");
+    setDraft(withBoundary(draft, checked.polygon, checked.mappedAcres));
+  }
+
+  function fillWholeLocationDraw() {
+    const checked = checkedLocationOutline(locations.find((item) => item.id === place));
+    if (!checked?.ok) {
+      tellOutlineProblem(checked);
+      return;
+    }
+    setDrawingBlocks(false);
+    setShapeMode("none");
+    setPendingDraw({
+      code: drawCodeRef.current,
+      name: drawNameRef.current,
+      crop: drawCropRef.current,
+      acres: checked.mappedAcres,
+      boundary: checked.polygon,
+      error: "",
+    });
+  }
+
+  function openWholeLocationBlock() {
+    if (openingAddress || !selectedLocation?.active || !canWrite("blocks")) return;
+    if (drawingBlocks || pendingDraw || drawSavingRef.current) return;
+    const checked = checkedLocationOutline(selectedLocation);
+    if (!checked?.ok) {
+      tellOutlineProblem(checked);
+      return;
+    }
+    const current = currentDraft();
+    if (current === false) return;
+    if (!confirmLeave(current)) {
+      keepEditedDraft(current);
+      return;
+    }
+    if (outlineJob && !window.confirm("Leave this outline without saving?")) return;
+    setDraft(null);
+    savedDraft.current = "";
+    setShowImport(false);
+    setOutlineJob(null);
+    setPlaceDraft(null);
+    setLocationBoundary(null);
+    setOutlineOpen(false);
+    drawCodeRef.current = nextBlockCode(codesForSuggestion(null), latestSavedCode(blocks));
+    drawCropRef.current = cropForDraw();
+    drawNameRef.current = "";
+    fillWholeLocationDraw();
+  }
+
   function startDrawBlocks() {
     if (openingAddress || !selectedLocation?.active || !canWrite("blocks")) return;
     if (drawingBlocks || pendingDraw || drawSavingRef.current) return;
@@ -828,6 +904,9 @@ export default function FarmBlocks() {
       rememberLocations(saved);
       setOutlineJob(null);
       setShapeMode("none");
+      setLocationBoundary(null);
+      const location = saved.locations.find((item) => item.id === selectedLocation?.id);
+      if (location) applyFocus(focusFor(location, blocks, saved.locations, location.id), location.id);
       toast({ title: "Location outline saved" });
     },
     onError: (error: Error) => {
@@ -1014,6 +1093,17 @@ export default function FarmBlocks() {
                   ) : canWrite("blocks") ? (
                     <p className="text-sm font-medium">Choose a location to draw blocks</p>
                   ) : null}
+                  {canDrawBlocks && selectedLocation?.boundary && !isStarterMap(selectedLocation) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11"
+                      disabled={openingAddress || drawSaving || drawingBlocks || pendingDraw !== null}
+                      onClick={openWholeLocationBlock}
+                    >
+                      Use the whole location
+                    </Button>
+                  )}
                   {drawnCount > 0 && (
                     <p className="text-sm font-medium">{drawnSummary(drawnCount, drawnAcres)}</p>
                   )}
@@ -1040,7 +1130,11 @@ export default function FarmBlocks() {
                   draftLabel={pendingDraw?.code || draft?.code || null}
                   overlay={
                     drawingBlocks && !pendingDraw ? (
-                      <DrawHint onUndo={() => mapRef.current?.undoLastCorner()} onStop={stopDrawingCorners} />
+                      <DrawHint
+                        onUndo={() => mapRef.current?.undoLastCorner()}
+                        onStop={stopDrawingCorners}
+                        onUseLocation={selectedLocation?.boundary && !isStarterMap(selectedLocation) ? fillWholeLocationDraw : undefined}
+                      />
                     ) : pendingDraw ? (
                       <DrawBlockCard
                         draft={pendingDraw}
@@ -1235,6 +1329,7 @@ export default function FarmBlocks() {
                   setShapeMode("line");
                 }}
                 onFinishOutline={finishOutline}
+                onUseLocation={draft && !draft.id && locations.some((item) => item.id === draft.locationId && item.boundary && !isStarterMap(item)) ? applyWholeLocationToDraft : undefined}
                 onSave={(next) => void save(next)}
                 onRetire={() => {
                   if (!draft.id) return;
