@@ -23,13 +23,13 @@ export default function FarmToday() {
     queryFn: async () => (await apiRequest("GET", "/api/farming/today")).json(),
     refetchInterval: 60_000,
   });
-  if (board.isLoading) return <p className="text-sm">Loading today's blocks.</p>;
-  if (board.error || !board.data) return <p className="text-sm text-destructive">Today's blocks could not be loaded.</p>;
   return (
     <div className="grid gap-4">
       <FarmStationWeather />
-      <p className="text-sm">{board.data.postingsDue} posting{board.data.postingsDue === 1 ? "" : "s"} due. {board.data.practiceLeftOut} practice spray{board.data.practiceLeftOut === 1 ? "" : "s"} left out of the legal totals. This board refreshes every minute.</p>
-      {board.data.locations.map((location) => (
+      {board.isLoading ? <p className="text-sm">Loading today's blocks.</p> : null}
+      {board.error || (!board.isLoading && !board.data) ? <p className="text-sm text-destructive">Today's blocks could not be loaded.</p> : null}
+      {board.data ? <p className="text-sm">{board.data.postingsDue} posting{board.data.postingsDue === 1 ? "" : "s"} due. {board.data.practiceLeftOut} practice spray{board.data.practiceLeftOut === 1 ? "" : "s"} left out of the legal totals. This board refreshes every minute.</p> : null}
+      {board.data?.locations.map((location) => (
         <section key={location.id} className="grid gap-2">
           <h2 className="font-semibold">{location.name}</h2>
           {location.blocks.length === 0 && <p className="text-sm text-muted-foreground">No active blocks.</p>}
