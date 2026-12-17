@@ -10,6 +10,7 @@ import {
   type MusicDateRequest,
 } from "@shared/schema";
 import { db } from "./db";
+import { blockedHostDates, datesInRange, planHoursForDate } from "./host-plan";
 import { generateBrandedEmailFooter, generateBrandedEmailHeader, sendEmail } from "./email";
 
 const DAY_NAMES = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
@@ -138,6 +139,16 @@ function appBaseUrl(): string {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   const port = process.env.PORT || "5000";
   return `http://localhost:${port}`;
+}
+
+function seasonDateList(season: { offeredDates?: string | null; startDate: string; endDate: string; daysOfWeek: string }): string[] {
+  try {
+    const parsed = JSON.parse(season.offeredDates || "[]");
+    if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((value) => typeof value === "string")) return parsed;
+  } catch {
+    // Older invitations still use every weekend in the period.
+  }
+  return listWeekendDates(season.startDate, season.endDate, season.daysOfWeek);
 }
 
 export function listWeekendDates(startDate: string, endDate: string, daysOfWeek: string): string[] {
@@ -273,7 +284,7 @@ function slotList(season: MusicBookingSeason, events: SeasonEvent[]): BookingDat
     const prev = takenBy.get(event.eventDate);
     takenBy.set(event.eventDate, prev ? `${prev}, ${name}` : name);
   }
-  return listWeekendDates(season.startDate, season.endDate, season.daysOfWeek).map((date) => ({
+  return seasonDateList(season).map((date) => ({
     date,
     taken: takenBy.has(date),
     takenBy: takenBy.get(date) || null,
@@ -325,6 +336,7 @@ export async function getBookingOverview(): Promise<BookingOverview> {
   const takenBy = new Map<string, string>();
   const bookedMusicianIds = new Set<number>();
   const liveEventIds = new Set<number>();
+  const musicBlocks = await blockedHostDates("music");
   for (const event of events) {
     const name = event.musicianName || event.title;
     if (!takenBy.has(event.eventDate)) takenBy.set(event.eventDate, name);
@@ -370,7 +382,7 @@ export async function getBookingOverview(): Promise<BookingOverview> {
       .map((request) => {
         const invitation = invitationById.get(request.seasonId);
         const musician = musicianById.get(request.musicianId);
-        const open = new Set(invitation ? listWeekendDates(invitation.startDate, invitation.endDate, invitation.daysOfWeek) : []);
+        const open = new Set(invitation ? seasonDateList(invitation).filter((date) => !musicBlocks.has(date)) : []);
         const musicianBooked = bookedMusicianIds.has(request.musicianId);
         const today = todayYmd();
         return {
@@ -470,8 +482,15 @@ export async function createInvitation(body: unknown): Promise<InviteResult & { 
   if (!parsed.success) throw new MusicBookingError(400, "Add a name, a date range, the email, and at least one musician");
   const input = parsed.data;
   if (input.startDate > input.endDate) throw new MusicBookingError(400, "The start date must be on or before the end date");
-  const openDates = listWeekendDates(input.startDate, input.endDate, PROGRAM.daysOfWeek).filter((date) => date >= todayYmd());
-  if (openDates.length === 0) throw new MusicBookingError(400, "That period has no upcoming Saturdays or Sundays");
+  const [planned, musicBlocksForInvite] = await Promise.all([
+    datesInRange("music", input.startDate, input.endDate),
+    blockedHostDates("music"),
+  ]);
+  const openDates = planned
+    .map((row) => row.planDate)
+    .filter((date) => date >= todayYmd() && !musicBlocksForInvite.has(date))
+    .sort();
+  if (openDates.length === 0) throw new MusicBookingError(400, "Plan the music days for this period first. Days blocked by an event are left out.");
 
   const uniqueIds = Array.from(new Set(input.musicianIds));
   const musicians = await db.select().from(mediaMusicians).where(and(eq(mediaMusicians.isApproved, true), eq(mediaMusicians.isActive, true)));
@@ -485,6 +504,7 @@ export async function createInvitation(body: unknown): Promise<InviteResult & { 
     name: input.name,
     startDate: input.startDate,
     endDate: input.endDate,
+    offeredDates: JSON.stringify(openDates),
     daysOfWeek: PROGRAM.daysOfWeek,
     location: PROGRAM.location,
     startTime: PROGRAM.startTime,
@@ -588,7 +608,7 @@ async function takenDateSet(season: SeasonOffer): Promise<Set<string>> {
 }
 
 function emailCalendarHtml(season: SeasonOffer, link: string, taken: Set<string>): string {
-  const weekends = new Set(listWeekendDates(season.startDate, season.endDate, season.daysOfWeek));
+  const weekends = new Set(seasonDateList(season));
   const today = todayYmd();
   const [startYear, startMonth] = season.startDate.split("-").map(Number);
   const [endYear, endMonth] = season.endDate.split("-").map(Number);
@@ -908,8 +928,9 @@ export async function approveDateRequest(requestId: number, selectedDate: string
 
     const [season] = await tx.select().from(mediaMusicBookingSeasons).where(eq(mediaMusicBookingSeasons.id, request.seasonId));
     if (!season) throw new MusicBookingError(400, "Booking season not found");
-    const open = listWeekendDates(season.startDate, season.endDate, season.daysOfWeek);
-    if (!open.includes(selectedDate)) throw new MusicBookingError(400, "That date is not a Pavilion weekend in this season");
+    const musicBlocks = await blockedHostDates("music");
+    const open = seasonDateList(season).filter((date) => !musicBlocks.has(date));
+    if (!open.includes(selectedDate)) throw new MusicBookingError(400, "That date is not open in this invitation");
     if (selectedDate < todayYmd()) throw new MusicBookingError(400, "That date has already passed");
 
     const events = await tx
@@ -943,8 +964,8 @@ export async function approveDateRequest(requestId: number, selectedDate: string
         musicianId: musician.id,
         title: `${musician.name} Live`.slice(0, 255),
         eventDate: selectedDate,
-        startTime: season.startTime,
-        endTime: season.endTime,
+        startTime: (await planHoursForDate("music", selectedDate))?.startTime || season.startTime,
+        endTime: (await planHoursForDate("music", selectedDate))?.endTime || season.endTime,
         location: season.location,
         isActive: true,
         isFeatured: false,
@@ -1034,7 +1055,8 @@ export type PublicDatePick = {
 
 export async function getPublicDatePick(token: string): Promise<PublicDatePick> {
   const loaded = await loadByToken(token);
-  const slots = slotList(loaded.season, loaded.events);
+  const musicBlocks = await blockedHostDates("music");
+  const slots = slotList(loaded.season, loaded.events).filter((slot) => !musicBlocks.has(slot.date));
   return {
     musicianName: loaded.musician.name,
     status: loaded.request.status,
@@ -1070,7 +1092,8 @@ export async function submitPublicDatePick(token: string, dates: string[], licen
     throw new MusicBookingError(400, "A date has already been booked for you");
   }
   const today = todayYmd();
-  const open = new Set(listWeekendDates(loaded.season.startDate, loaded.season.endDate, loaded.season.daysOfWeek));
+  const musicBlocks = await blockedHostDates("music");
+  const open = new Set(seasonDateList(loaded.season).filter((date) => !musicBlocks.has(date)));
   const taken = new Set(slotList(loaded.season, loaded.events).filter((slot) => slot.taken).map((slot) => slot.date));
   const blocked = unique.filter((date) => !open.has(date) || date < today || taken.has(date));
   if (blocked.length > 0) {

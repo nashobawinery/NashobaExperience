@@ -37,6 +37,7 @@ import {
   ShieldCheck,
   Star,
   Eye,
+  Calendar,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import type { FoodTruck, FoodTruckEvent, FoodTruckSubmission, FoodTruckReview } from "@shared/schema";
@@ -44,6 +45,7 @@ import EventFlyerPrinter from "@/components/EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
 import { PermitFileUpload } from "@/components/PermitFileUpload";
 import FoodTruckDateBooking from "@/components/FoodTruckDateBooking";
+import HostPlanCalendar from "@/components/HostPlanCalendar";
 
 function permitPictureLabel(expiry: string | null | undefined): { text: string; expired: boolean } {
   if (!expiry || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
@@ -92,8 +94,10 @@ export default function FoodTruckManager() {
             <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span className="flex items-center gap-1 flex-wrap">
               <Calendar className="w-3.5 h-3.5" />
+              <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("planning")}>Planning</button>
+              <span className="text-muted-foreground">— choose the days and hours, then</span>{" "}
               <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("invitations")}>Invitations</button>
-              <span className="text-muted-foreground">— pick the Fridays, Saturdays, and Sundays to offer, then book them on the</span>{" "}
+              <span className="text-muted-foreground">offers those days, then book them on the</span>{" "}
               <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Schedule</button>
               <span className="text-muted-foreground">— truck bookings; optional</span>{" "}
               <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Special day labels</button>
@@ -110,6 +114,9 @@ export default function FoodTruckManager() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex flex-wrap h-auto w-full max-w-4xl">
+          <TabsTrigger value="planning" className="flex items-center gap-2" data-testid="tab-food-truck-planning">
+            <Calendar className="h-4 w-4" /> Planning
+          </TabsTrigger>
           <TabsTrigger value="invitations" className="flex items-center gap-2" data-testid="tab-food-truck-invitations">
             <Mail className="h-4 w-4" /> Invitations
           </TabsTrigger>
@@ -132,6 +139,10 @@ export default function FoodTruckManager() {
             <Printer className="h-4 w-4" /> Print
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="planning" className="mt-6">
+          <HostPlanCalendar program="food-truck" />
+        </TabsContent>
 
         <TabsContent value="invitations" className="mt-6">
           <FoodTruckDateBooking />

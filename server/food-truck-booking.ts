@@ -10,6 +10,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { generateBrandedEmailFooter, generateBrandedEmailHeader, sendEmail } from "./email";
+import { blockedHostDates, datesInRange, planHoursForDate } from "./host-plan";
 
 const DAY_NAMES = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 const PROGRAM = {
@@ -157,6 +158,7 @@ export async function getFoodTruckBookingOverview() {
       .leftJoin(mediaFoodTrucks, eq(mediaFoodTruckEvents.foodTruckId, mediaFoodTrucks.id))
       .where(and(eq(mediaFoodTruckEvents.isActive, true), gte(mediaFoodTruckEvents.eventDate, todayYmd()))),
   ]);
+  const truckBlocks = await blockedHostDates("food-truck");
   const takenBy = new Map<string, string>();
   const bookedIds = new Set<number>();
   const liveEventIds = new Set(events.map((event) => event.id));
@@ -216,7 +218,7 @@ export async function getFoodTruckBookingOverview() {
           booked: truckBooked && request.foodTruckEventId != null && liveEventIds.has(request.foodTruckEventId),
           dates: parseDates(request.preferredDates).map((date) => {
             const takenName = takenBy.get(date) || null;
-            const onCalendar = open.has(date) && date >= today;
+            const onCalendar = open.has(date) && date >= today && !truckBlocks.has(date);
             const available = onCalendar && !takenName && !truckBooked;
             const hours = hoursForFoodTruckDate(date);
             const label = !onCalendar ? "Not open" : takenName ? `Already accepted · ${takenName}` : truckBooked ? "Already booked" : "Available";
@@ -234,10 +236,11 @@ export async function getFoodTruckBookingOverview() {
 
 const invitationSchema = z.object({
   name: z.string().trim().min(1).max(255),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   emailSubject: z.string().trim().min(1).max(255),
   emailBody: z.string().trim().min(1).max(8000),
   truckIds: z.array(z.number().int().positive()).min(1).max(200),
-  dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(120),
 });
 
 async function seasonEvents(season: FoodTruckBookingSeason) {
@@ -290,12 +293,19 @@ function emailCalendar(season: FoodTruckBookingSeason, link: string, taken: Set<
 
 export async function createFoodTruckInvitation(body: unknown) {
   const parsed = invitationSchema.safeParse(body);
-  if (!parsed.success) throw new FoodTruckBookingError(400, "Add a name, at least one date, the email, and at least one food truck");
+  if (!parsed.success) throw new FoodTruckBookingError(400, "Add a name, a date range, the email, and at least one food truck");
   const input = parsed.data;
-  const openDates = Array.from(new Set(input.dates)).sort();
+  if (input.startDate > input.endDate) throw new FoodTruckBookingError(400, "The start date must be on or before the end date");
+  const [planned, truckBlocks] = await Promise.all([
+    datesInRange("food-truck", input.startDate, input.endDate),
+    blockedHostDates("food-truck"),
+  ]);
   const today = todayYmd();
-  const invalid = openDates.filter((date) => date < today || !hoursForFoodTruckDate(date));
-  if (invalid.length > 0) throw new FoodTruckBookingError(400, "Choose upcoming Fridays, Saturdays, or Sundays");
+  const openDates = planned
+    .map((row) => row.planDate)
+    .filter((date) => date >= today && !truckBlocks.has(date))
+    .sort();
+  if (openDates.length === 0) throw new FoodTruckBookingError(400, "Plan the food truck days for this period first. Days blocked by an event are left out.");
   const trucks = await db.select().from(mediaFoodTrucks).where(and(eq(mediaFoodTrucks.isApproved, true), eq(mediaFoodTrucks.isActive, true)));
   const byId = new Map(trucks.map((truck) => [truck.id, truck]));
   const chosen = Array.from(new Set(input.truckIds)).map((id) => byId.get(id));
@@ -375,6 +385,9 @@ export async function getPublicFoodTruckDatePick(token: string) {
   const loaded = await loadByToken(token);
   const taken = new Set(loaded.events.map((event) => event.eventDate));
   const today = todayYmd();
+  const truckBlocks = await blockedHostDates("food-truck");
+  const plannedRows = await datesInRange("food-truck", loaded.season.startDate, loaded.season.endDate);
+  const plannedByDate = new Map(plannedRows.map((row) => [row.planDate, row]));
   return {
     truckName: loaded.truck.name,
     status: loaded.request.status,
@@ -391,9 +404,12 @@ export async function getPublicFoodTruckDatePick(token: string) {
       daysLabel: daysLabel(loaded.season.daysOfWeek),
     },
     dates: openDatesFor(loaded.season)
-      .filter((date) => date >= today)
+      .filter((date) => date >= today && !truckBlocks.has(date))
       .map((date) => {
-        const hours = hoursForFoodTruckDate(date);
+        const planned = plannedByDate.get(date);
+        const hours = planned
+          ? { startTime: planned.startTime, endTime: planned.endTime }
+          : hoursForFoodTruckDate(date);
         return {
           date,
           taken: taken.has(date),
@@ -412,7 +428,8 @@ export async function submitPublicFoodTruckDatePick(token: string, dates: string
   const loaded = await loadByToken(token);
   if (loaded.request.status === "approved") throw new FoodTruckBookingError(400, "A date has already been booked for you");
   const today = todayYmd();
-  const open = new Set(openDatesFor(loaded.season));
+  const truckBlocks = await blockedHostDates("food-truck");
+  const open = new Set(openDatesFor(loaded.season).filter((date) => !truckBlocks.has(date)));
   const taken = new Set(loaded.events.map((event) => event.eventDate));
   const blocked = unique.filter((date) => !open.has(date) || date < today || taken.has(date));
   if (blocked.length > 0) throw new FoodTruckBookingError(400, `These dates are not open: ${blocked.map(formatLongDate).join(", ")}`);
@@ -466,9 +483,11 @@ export async function approveFoodTruckDateRequest(requestId: number, selectedDat
     if (!parseDates(request.preferredDates).includes(selectedDate)) throw new FoodTruckBookingError(400, "Choose one of the dates this food truck submitted");
     const [season] = await tx.select().from(mediaFoodTruckBookingSeasons).where(eq(mediaFoodTruckBookingSeasons.id, request.seasonId));
     if (!season) throw new FoodTruckBookingError(400, "Invitation not found");
-    const hours = hoursForFoodTruckDate(selectedDate);
+    const truckBlocks = await blockedHostDates("food-truck");
+    const planned = await planHoursForDate("food-truck", selectedDate);
+    const hours = planned || hoursForFoodTruckDate(selectedDate);
     const offered = new Set(openDatesFor(season));
-    if (!hours || !offered.has(selectedDate)) throw new FoodTruckBookingError(400, "That date is not open on this invitation");
+    if (!hours || !offered.has(selectedDate) || truckBlocks.has(selectedDate)) throw new FoodTruckBookingError(400, "That date is not open on this invitation");
     const events = await tx.select().from(mediaFoodTruckEvents).where(and(
       eq(mediaFoodTruckEvents.isActive, true),
       gte(mediaFoodTruckEvents.eventDate, season.startDate),

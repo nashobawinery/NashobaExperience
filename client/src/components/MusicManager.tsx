@@ -34,6 +34,7 @@ import {
   Printer,
   ArrowRight,
   Eye,
+  Calendar,
   CalendarCheck,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
@@ -41,6 +42,7 @@ import type { Musician, MusicEvent, MusicianSubmission } from "@shared/schema";
 import EventFlyerPrinter from "./EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
 import MusicDateBooking, { type MusicBookingOverview } from "@/components/MusicDateBooking";
+import HostPlanCalendar from "@/components/HostPlanCalendar";
 
 function formatTime12(time24: string | null | undefined): string {
   if (!time24) return "";
@@ -96,9 +98,12 @@ export default function MusicManager() {
       </Card>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 h-auto w-full max-w-5xl">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 h-auto w-full max-w-6xl">
           <TabsTrigger value="musicians" className="flex items-center gap-2" data-testid="tab-musicians">
             <Users className="h-4 w-4" /> Musicians
+          </TabsTrigger>
+          <TabsTrigger value="planning" className="flex items-center gap-2" data-testid="tab-music-planning">
+            <Calendar className="h-4 w-4" /> Planning
           </TabsTrigger>
           <TabsTrigger value="queue" className="flex items-center gap-2" data-testid="tab-date-queue">
             <CalendarCheck className="h-4 w-4" /> Invitations
@@ -120,6 +125,10 @@ export default function MusicManager() {
 
         <TabsContent value="musicians" className="mt-6">
           <MusiciansPanel />
+        </TabsContent>
+
+        <TabsContent value="planning" className="mt-6">
+          <HostPlanCalendar program="music" />
         </TabsContent>
 
         <TabsContent value="queue" className="mt-6">

@@ -1007,6 +1007,22 @@ function ReportView({
         )}
         <p className="text-sm text-muted-foreground">{report.status}</p>
         {report.generalNote && <p className="text-sm">{report.generalNote}</p>}
+        {canWrite && report.kind === "general" && report.status !== "replaced" && (
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="grid gap-1 text-sm">This report is about our farm
+              <select className={fieldClass} value={place} onChange={(event) => setPlace(event.target.value)}>
+                <option value="">Choose a location</option>
+                {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+              </select>
+            </label>
+            <Button type="button" className="min-h-11" variant="outline" onClick={() => void run("move", async () => {
+              const response = await apiRequest("POST", `/api/farming/scouting/reports/${report.id}/orchard`, { locationId: place, updatedAt: stamp });
+              const saved = await response.json() as { updatedAt?: string };
+              if (saved.updatedAt) setStamp(saved.updatedAt);
+              onChanged();
+            }, "Could not move the report")}>Move to our orchard</Button>
+          </div>
+        )}
         {report.importNote && <p className="whitespace-pre-wrap text-sm">{report.importNote}</p>}
         {report.changeReason && <p className="text-sm">Correction: {report.changeReason}</p>}
       </div>

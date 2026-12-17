@@ -60,6 +60,8 @@ interface EventFormData {
   category: string;
   isActive: boolean;
   isFeatured: boolean;
+  blockFoodTrucks: boolean;
+  blockMusic: boolean;
 }
 
 const emptyForm: EventFormData = {
@@ -75,6 +77,8 @@ const emptyForm: EventFormData = {
   category: "other",
   isActive: true,
   isFeatured: false,
+  blockFoodTrucks: false,
+  blockMusic: false,
 };
 
 function formatTime12(time24: string | null | undefined): string {
@@ -112,6 +116,7 @@ export default function SpecialEventsManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/media/special-events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/media/host-plan"] });
       setShowDialog(false);
       toast({ title: "Event created" });
       resetForm();
@@ -128,6 +133,7 @@ export default function SpecialEventsManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/media/special-events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/media/host-plan"] });
       setShowDialog(false);
       setEditEvent(null);
       toast({ title: "Event updated" });
@@ -145,6 +151,7 @@ export default function SpecialEventsManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/media/special-events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/media/host-plan"] });
       toast({ title: "Event deleted" });
     },
     onError: () => {
@@ -176,6 +183,8 @@ export default function SpecialEventsManager() {
       category: event.category,
       isActive: event.isActive,
       isFeatured: event.isFeatured,
+      blockFoodTrucks: Boolean(event.blockFoodTrucks),
+      blockMusic: Boolean(event.blockMusic),
     });
     setEditEvent(event);
     setShowDialog(true);
@@ -523,6 +532,28 @@ export default function SpecialEventsManager() {
                 checked={formData.isFeatured}
                 onCheckedChange={(v) => setFormData((prev) => ({ ...prev, isFeatured: v }))}
                 data-testid="switch-event-featured"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <Label>Block food trucks</Label>
+                <p className="text-xs text-muted-foreground">This date stays off the food truck plan and invitations</p>
+              </div>
+              <Switch
+                checked={formData.blockFoodTrucks}
+                onCheckedChange={(v) => setFormData((prev) => ({ ...prev, blockFoodTrucks: v }))}
+                data-testid="switch-block-food-trucks"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <Label>Block music</Label>
+                <p className="text-xs text-muted-foreground">This date stays off the music plan and invitations</p>
+              </div>
+              <Switch
+                checked={formData.blockMusic}
+                onCheckedChange={(v) => setFormData((prev) => ({ ...prev, blockMusic: v }))}
+                data-testid="switch-block-music"
               />
             </div>
           </div>

@@ -15,7 +15,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FarmingChangeRequest } from "@/components/EnhancementLauncher";
 import FarmBlocks from "./FarmBlocks";
 import FarmCatalog from "./FarmCatalog";
+import FarmCompliance from "./FarmCompliance";
+import FarmCrew from "./FarmCrew";
 import FarmLocations from "./FarmLocations";
+import FarmReferences from "./FarmReferences";
+import FarmOurProducts from "./FarmOurProducts";
+import FarmSprays from "./FarmSprays";
+import FarmToday from "./FarmToday";
 import Scouting from "./Scouting";
 
 type FarmSettings = {
@@ -47,6 +53,7 @@ function tabFromAddress(): string {
   const known = new Set(["today", "map", "scouting", "sprays", "products", "compliance", "settings"]);
   if (requested && known.has(requested)) return requested;
   if (["fruit", "problem", "type", "group", "q"].some((key) => params.get(key))) return "products";
+  if (window.location.pathname.endsWith("/field")) return "sprays";
   return "today";
 }
 
@@ -63,6 +70,16 @@ export default function FarmingDashboard() {
     user?.globalRole === "admin" ||
     rbac?.isGlobalAdmin === true ||
     canEdit("farming", "products");
+  const canWriteSprays =
+    user?.globalRole === "super_admin" ||
+    user?.globalRole === "admin" ||
+    rbac?.isGlobalAdmin === true ||
+    canEdit("farming", "sprays");
+  const canWriteCompliance =
+    user?.globalRole === "super_admin" ||
+    user?.globalRole === "admin" ||
+    rbac?.isGlobalAdmin === true ||
+    canEdit("farming", "compliance");
   const canWriteScouting =
     user?.globalRole === "super_admin" ||
     user?.globalRole === "admin" ||
@@ -155,6 +172,9 @@ export default function FarmingDashboard() {
             <TabsTrigger value="settings">Settings</TabsTrigger>
           </TabsList>
 
+          <TabsContent value="today">
+            <FarmToday />
+          </TabsContent>
           <TabsContent value="map">
             <FarmBlocks />
           </TabsContent>
@@ -163,22 +183,18 @@ export default function FarmingDashboard() {
             <Scouting canWrite={canWriteScouting} />
           </TabsContent>
 
-          {laterTabs.map((item) => (
-            item.id === "products" ? (
-              <TabsContent key={item.id} value={item.id}>
-                <FarmCatalog canImport={canImportProducts} />
-              </TabsContent>
-            ) : (
-              <TabsContent key={item.id} value={item.id}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{item.label}</CardTitle>
-                    <CardDescription>This tab is not built yet.</CardDescription>
-                  </CardHeader>
-                </Card>
-              </TabsContent>
-            )
-          ))}
+          <TabsContent value="sprays">
+            <FarmSprays canWrite={canWriteSprays} />
+          </TabsContent>
+          <TabsContent value="products">
+            <div className="grid gap-8">
+              <FarmOurProducts canWrite={canImportProducts} />
+              <FarmCatalog canImport={canImportProducts} />
+            </div>
+          </TabsContent>
+          <TabsContent value="compliance">
+            <FarmCompliance canWrite={canWriteCompliance} />
+          </TabsContent>
 
           <TabsContent value="settings">
             <Card>
@@ -263,6 +279,24 @@ export default function FarmingDashboard() {
                   onSaved={(title) => toast({ title })}
                   onError={(title, error) => toast({ title, description: error.message.replace(/^\d+:\s*/, ""), variant: "destructive" })}
                 />
+              </CardContent>
+            </Card>
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>Applicators and sprayers</CardTitle>
+                <CardDescription>Each person who sprays needs a Nashoba login, a license, and an expiration date.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FarmCrew canWrite={canSave} />
+              </CardContent>
+            </Card>
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>Reference library</CardTitle>
+                <CardDescription>Approved public pages the farm can look up. Notes wait for a person before they count.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FarmReferences canWrite={canSave} />
               </CardContent>
             </Card>
           </TabsContent>

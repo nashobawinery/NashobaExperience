@@ -191,6 +191,11 @@ export default function MusicDateBooking() {
     },
   });
 
+  const { data: plan } = useQuery<{ dates: { date: string }[]; blocked: { date: string; title: string }[] }>({
+    queryKey: ["/api/media/host-plan", "music"],
+    queryFn: async () => (await apiRequest("GET", "/api/media/host-plan/music")).json(),
+  });
+
   if (isLoading) {
     return <Skeleton className="h-64 w-full" />;
   }
@@ -199,11 +204,16 @@ export default function MusicDateBooking() {
   }
 
   const program = `${data.program.location} · ${data.program.daysLabel} · ${formatTime12(data.program.startTime)}–${formatTime12(data.program.endTime)} · ${formatFee(data.program.feeCents)}`;
+  const blockedPlan = new Set((plan?.blocked || []).map((row) => row.date));
+  const plannedInPeriod = (plan?.dates || [])
+    .map((row) => row.date)
+    .filter((date) => date >= startDate && date <= endDate && !blockedPlan.has(date))
+    .sort();
 
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground" data-testid="text-program-defaults">
-        Each invitation uses the Pavilion program: {program}. Any approved musician can be included. Days already booked in this period stay blocked on the email. A sent invitation moves to Sent, and replies wait in Inbox.
+        Each invitation uses the Pavilion program: {program}. The dates come from Planning, so a day such as Sip and Shop can be left out or blocked by an event. Any approved musician can be included.
       </p>
 
       <Tabs value={panel} onValueChange={setPanel}>
@@ -272,6 +282,11 @@ export default function MusicDateBooking() {
               <Label htmlFor="invitation-end">Ends</Label>
               <Input id="invitation-end" type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} data-testid="input-invitation-end" />
             </div>
+            <p className="text-sm text-muted-foreground sm:col-span-3" data-testid="text-planned-music-dates">
+              {plannedInPeriod.length === 0
+                ? "No planned music days fall in this period. Pick them on the Planning tab."
+                : `${plannedInPeriod.length} planned day${plannedInPeriod.length === 1 ? "" : "s"}: ${plannedInPeriod.map((date) => formatShort(date)).join(", ")}`}
+            </p>
             <div className="space-y-1.5 sm:col-span-3">
               <Label htmlFor="invitation-subject">Email subject</Label>
               <Input id="invitation-subject" value={emailSubject} onChange={(event) => setEmailSubject(event.target.value)} data-testid="input-invitation-subject" />

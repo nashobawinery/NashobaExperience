@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ChevronLeft, ChevronRight, Inbox, Mail, Send } from "lucide-react";
+import { Inbox, Mail, Send } from "lucide-react";
 
 type Slot = { weekday: number; label: string; startTime: string; endTime: string };
 
@@ -58,8 +58,6 @@ type InviteResponse = {
   failed: { truckId: number; name: string; error: string }[];
 };
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
 function formatLong(ymd: string): string {
   const [year, month, day] = ymd.split("-").map(Number);
   return new Date(year, month - 1, day).toLocaleDateString("en-US", {
@@ -75,40 +73,21 @@ function formatShort(ymd: string): string {
   return new Date(year, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function ymd(year: number, month: number, day: number): string {
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
 function todayYmd(): string {
   const now = new Date();
-  return ymd(now.getFullYear(), now.getMonth() + 1, now.getDate());
-}
-
-function monthCells(year: number, month: number): (string | null)[] {
-  const first = new Date(year, month - 1, 1);
-  const days = new Date(year, month, 0).getDate();
-  const cells: (string | null)[] = [];
-  for (let i = 0; i < first.getDay(); i++) cells.push(null);
-  for (let day = 1; day <= days; day++) cells.push(ymd(year, month, day));
-  return cells;
-}
-
-function shiftMonth(year: number, month: number, delta: number): { year: number; month: number } {
-  const date = new Date(year, month - 1 + delta, 1);
-  return { year: date.getFullYear(), month: date.getMonth() + 1 };
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 export default function FoodTruckDateBooking() {
   const { toast } = useToast();
-  const now = new Date();
   const [name, setName] = useState("Food truck dates");
+  const [startDate, setStartDate] = useState(todayYmd());
+  const [endDate, setEndDate] = useState("");
   const [emailSubject, setEmailSubject] = useState("");
   const [emailBody, setEmailBody] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [seeded, setSeeded] = useState(false);
   const [panel, setPanel] = useState("new");
-  const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 });
 
   const { data, isLoading, isError, error } = useQuery<Overview>({
     queryKey: ["/api/media/food-truck-booking"],
@@ -133,14 +112,14 @@ export default function FoodTruckDateBooking() {
         emailSubject,
         emailBody,
         truckIds: selectedIds,
-        dates: selectedDates,
+        startDate,
+        endDate,
       });
       return res.json() as Promise<InviteResponse>;
     },
     onSuccess: (result) => {
       refresh();
       setSelectedIds([]);
-      setSelectedDates([]);
       if (result.sent.length > 0) {
         setName("Food truck dates");
         setEmailSubject(data?.defaultEmail.subject ?? "");
@@ -185,27 +164,28 @@ export default function FoodTruckDateBooking() {
     },
   });
 
+  const { data: plan } = useQuery<{ dates: { date: string }[]; blocked: { date: string; title: string }[] }>({
+    queryKey: ["/api/media/host-plan", "food-truck"],
+    queryFn: async () => (await apiRequest("GET", "/api/media/host-plan/food-truck")).json(),
+  });
+
   if (isLoading) return <Skeleton className="h-64 w-full" />;
   if (isError || !data) {
     return <p className="text-sm text-destructive">{error instanceof Error ? error.message : "Could not load invitations"}</p>;
   }
 
-  const openWeekdays = new Set(data.program.slots.map((slot) => slot.weekday));
-  const taken = new Set(data.takenDates);
-  const today = todayYmd();
   const trucks = data.trucks;
   const selectableIds = trucks.filter((truck) => truck.contactEmail).map((truck) => truck.id);
-  const months = [cursor, shiftMonth(cursor.year, cursor.month, 1)];
-  const sortedDates = selectedDates.slice().sort();
-
-  const toggleDate = (date: string) => {
-    setSelectedDates((current) => current.includes(date) ? current.filter((item) => item !== date) : [...current, date].sort());
-  };
+  const blocked = new Set((plan?.blocked || []).map((row) => row.date));
+  const offeredInPeriod = (plan?.dates || [])
+    .map((row) => row.date)
+    .filter((date) => date >= startDate && (!endDate || date <= endDate) && date >= todayYmd() && !blocked.has(date))
+    .sort();
 
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground" data-testid="text-food-truck-hours">
-        Click the Fridays, Saturdays, and Sundays you want to offer. {data.program.slots.map((slot) => slot.label).join(". ")}.
+        Choose the period. The invitation offers the days already picked on Planning that fall in that period. {data.program.slots.map((slot) => slot.label).join(". ")}.
       </p>
 
       <Tabs value={panel} onValueChange={setPanel}>
@@ -251,59 +231,20 @@ export default function FoodTruckDateBooking() {
                   <Label htmlFor="truck-invitation-name">Name</Label>
                   <Input id="truck-invitation-name" value={name} onChange={(event) => setName(event.target.value)} data-testid="input-truck-invitation-name" />
                 </div>
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-medium">Dates</p>
-                  <div className="flex gap-1">
-                    <Button type="button" size="icon" variant="outline" onClick={() => setCursor(shiftMonth(cursor.year, cursor.month, -1))} aria-label="Previous month">
-                      <ChevronLeft className="h-4 w-4" />
-                    </Button>
-                    <Button type="button" size="icon" variant="outline" onClick={() => setCursor(shiftMonth(cursor.year, cursor.month, 1))} aria-label="Next month">
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="truck-invitation-start">Period starts</Label>
+                    <Input id="truck-invitation-start" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="truck-invitation-end">Period ends</Label>
+                    <Input id="truck-invitation-end" type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
                   </div>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2">
-                  {months.map((month) => {
-                    const label = new Date(month.year, month.month - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
-                    return (
-                      <div key={label}>
-                        <p className="text-sm font-semibold mb-2">{label}</p>
-                        <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground mb-1">
-                          {WEEKDAYS.map((day) => <div key={day}>{day}</div>)}
-                        </div>
-                        <div className="grid grid-cols-7 gap-1">
-                          {monthCells(month.year, month.month).map((cell, index) => {
-                            if (!cell) return <div key={`empty-${label}-${index}`} />;
-                            const weekday = new Date(Number(cell.slice(0, 4)), Number(cell.slice(5, 7)) - 1, Number(cell.slice(8))).getDay();
-                            const offeredDay = openWeekdays.has(weekday) && cell >= today;
-                            const booked = taken.has(cell);
-                            const chosen = selectedDates.includes(cell);
-                            if (!offeredDay) {
-                              return <div key={cell} className="aspect-square flex items-center justify-center text-sm text-muted-foreground/40">{Number(cell.slice(-2))}</div>;
-                            }
-                            return (
-                              <button
-                                key={cell}
-                                type="button"
-                                disabled={booked}
-                                title={booked ? "Already booked" : formatLong(cell)}
-                                onClick={() => toggleDate(cell)}
-                                className={`aspect-square rounded-md text-sm ${booked ? "bg-muted text-muted-foreground cursor-not-allowed" : chosen ? "bg-primary text-primary-foreground font-semibold" : "border hover:bg-accent"}`}
-                                data-testid={`button-offer-${cell}`}
-                              >
-                                {Number(cell.slice(-2))}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
                 <p className="text-sm text-muted-foreground" data-testid="text-selected-truck-dates">
-                  {sortedDates.length === 0
-                    ? "No dates selected. Weekdays and past days stay closed."
-                    : sortedDates.map((date) => formatLong(date)).join("; ")}
+                  {offeredInPeriod.length === 0
+                    ? "No planned days fall in this period. Pick them on the Planning tab."
+                    : offeredInPeriod.map((date) => formatLong(date)).join("; ")}
                 </p>
                 <div className="space-y-1.5">
                   <Label htmlFor="truck-invitation-subject">Email subject</Label>
@@ -347,7 +288,7 @@ export default function FoodTruckDateBooking() {
 
               <Button
                 type="button"
-                disabled={sendMutation.isPending || selectedIds.length === 0 || selectedDates.length === 0 || !name.trim() || !emailSubject.trim() || !emailBody.trim()}
+                disabled={sendMutation.isPending || selectedIds.length === 0 || offeredInPeriod.length === 0 || !startDate || !endDate || !name.trim() || !emailSubject.trim() || !emailBody.trim()}
                 onClick={() => sendMutation.mutate()}
                 data-testid="button-send-truck-invitation"
               >

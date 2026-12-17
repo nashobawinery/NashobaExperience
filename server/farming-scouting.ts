@@ -1347,3 +1347,19 @@ export async function confirmGeneralList(body: Record<string, unknown>, actor: A
     throw error;
   }
 }
+
+export async function moveReportToOrchard(id: string, body: Record<string, unknown>, actor: Actor): Promise<Success<{ updatedAt: string | null }> | Failure> {
+  const locationId = typeof body.locationId === "string" ? body.locationId : "";
+  if (!locationId) return fail(400, "Choose the location this report is about.");
+  const [location] = await db.select({ id: farmLocations.id }).from(farmLocations).where(eq(farmLocations.id, locationId));
+  if (!location) return fail(400, "That location was not found.");
+  return db.transaction(async (tx) => {
+    const locked = await lockReportRow(tx, id, body.updatedAt);
+    if (!locked.ok) return locked;
+    if (locked.report.kind !== "general" || locked.report.status === "replaced") return fail(400, "Only a general report can be moved to our orchard.");
+    const now = new Date();
+    await tx.update(farmScoutReports).set({ kind: "farm", locationId, updatedAt: now }).where(eq(farmScoutReports.id, id));
+    await writeAudit(tx, actor, "move", id, { locationId });
+    return { ok: true as const, updatedAt: iso(now) };
+  });
+}

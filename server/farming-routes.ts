@@ -1,8 +1,9 @@
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
+import * as XLSX from "xlsx";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { farmLocations, farmSettings } from "@shared/schema";
+import { farmDocuments, farmLocations, farmSettings } from "@shared/schema";
 import { createBlock, listBlocks, restoreBlock, retireBlock, updateBlock } from "./farming-blocks";
 import {
   addressPointForLocation,
@@ -33,11 +34,44 @@ import {
   readHandwriting,
   readScoutDocument,
   reorderPages,
+  moveReportToOrchard,
   replaceReport,
   saveReportText,
   saveScout,
   setFindingStatus,
 } from "./farming-scouting";
+import {
+  createOurProduct,
+  getOurProduct,
+  listOurProducts,
+  readProductDocument,
+  readProductLabel,
+  retireOurProduct,
+  saveOurProduct,
+  saveProductPrice,
+  uploadProductFile,
+  verifyOurProduct,
+} from "./farming-products";
+import { listCrew, saveApplicator, saveSprayer } from "./farming-crew";
+import { checkSource, listReferences, saveNote, saveSource, setNoteStatus } from "./farming-references";
+import {
+  correctSpray,
+  createSpray,
+  deleteDraft,
+  finishSpray,
+  getSpray,
+  inspectorRows,
+  listPostings,
+  listSprays,
+  markPosting,
+  missingRecords,
+  postingSheet,
+  repeatSpray,
+  saveSpray,
+  startSpray,
+  todayBoard,
+  yearUse,
+} from "./farming-sprays";
 import {
   getUserPermissions,
   hasFeaturePermission,
@@ -49,6 +83,8 @@ const router = Router();
 const outlineUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const scoutPages = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 20 } });
 const scoutImport = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+const productPdf = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } });
+const archiveUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 1 } });
 
 // requireModuleAccess looks up the old users table, so a platform super_admin
 // who is not in a group can be refused. These gates use the platform role first.
@@ -385,8 +421,8 @@ router.post("/outlines/import", async (req, res) => {
   }
 });
 
-function scoutResult(res: Response, saved: { ok: true } | { ok: false; status: number; message: string }, created = false) {
-  if (!saved.ok) return res.status(saved.status).json({ message: saved.message });
+function scoutResult(res: Response, saved: { ok: true } | { ok: false; status: number; message: string; updatedAt?: string | null }, created = false) {
+  if (!saved.ok) return res.status(saved.status).json({ message: saved.message, updatedAt: saved.updatedAt ?? null });
   res.status(created ? 201 : 200).json(saved);
 }
 
@@ -512,6 +548,16 @@ router.post("/scouting/reports/:id/pages", async (req, res) => {
   }
 });
 
+router.post("/scouting/reports/:id/orchard", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "scouting"))) return;
+    scoutResult(res, await moveReportToOrchard(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] scouting move failed");
+    res.status(500).json({ message: "Could not move the report." });
+  }
+});
+
 router.post("/scouting/reports/:id/read", async (req, res) => {
   try {
     if (!(await allow(req, res, "write", "scouting"))) return;
@@ -632,6 +678,466 @@ router.post("/scouting/confirm-all", async (req, res) => {
     console.error("[Farming] scouting confirm all failed");
     res.status(500).json({ message: "Could not confirm the emails." });
   }
+});
+
+async function mayWrite(req: Request, featureKey: string): Promise<boolean> {
+  const role = (req as { user?: { globalRole?: string } }).user?.globalRole;
+  if (role === "super_admin" || role === "admin") return true;
+  const permissions = await getUserPermissions(req);
+  return isGlobalAdmin(permissions) || hasFeaturePermission(permissions, "farming", featureKey, "edit");
+}
+
+router.get("/products", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "products"))) return;
+    res.json(await listOurProducts(req.query as Record<string, unknown>, await mayWrite(req, "products")));
+  } catch (error) {
+    console.error("[Farming] product list failed");
+    res.status(500).json({ message: "Could not load our products." });
+  }
+});
+
+router.get("/products/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "products"))) return;
+    const found = await getOurProduct(req.params.id, await mayWrite(req, "products"));
+    if ("ok" in found && found.ok === false) return res.status(found.status).json({ message: found.message });
+    res.json(found);
+  } catch (error) {
+    console.error("[Farming] product failed");
+    res.status(500).json({ message: "Could not load that product." });
+  }
+});
+
+router.post("/products", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "products"))) return;
+    scoutResult(res, await createOurProduct(req.body ?? {}, actor(req)), true);
+  } catch (error) {
+    console.error("[Farming] product create failed");
+    res.status(500).json({ message: "Could not add the product." });
+  }
+});
+
+router.put("/products/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "products"))) return;
+    scoutResult(res, await saveOurProduct(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] product save failed");
+    res.status(500).json({ message: "Could not save the product." });
+  }
+});
+
+router.put("/products/:id/price", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "products"))) return;
+    scoutResult(res, await saveProductPrice(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] product price failed");
+    res.status(500).json({ message: "Could not save the price." });
+  }
+});
+
+router.post("/products/:id/verify", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "products"))) return;
+    scoutResult(res, await verifyOurProduct(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] product verify failed");
+    res.status(500).json({ message: "Could not verify the label." });
+  }
+});
+
+router.post("/products/:id/read-label", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "products"))) return;
+    scoutResult(res, await readProductLabel(req.params.id, actor(req)));
+  } catch (error) {
+    console.error("[Farming] label reading failed");
+    res.status(500).json({ message: "Could not read the label." });
+  }
+});
+
+router.post("/products/:id/retire", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "products"))) return;
+    scoutResult(res, await retireOurProduct(req.params.id, actor(req)));
+  } catch (error) {
+    console.error("[Farming] product retire failed");
+    res.status(500).json({ message: "Could not retire the product." });
+  }
+});
+
+router.post("/products/:id/file", async (req, res) => {
+  if (!(await allow(req, res, "write", "products"))) return;
+  productPdf.single("file")(req, res, async (error) => {
+    try {
+      if (error) return res.status(400).json({ message: uploadError(error, "The file must be 15 MB or smaller.") });
+      const kind = req.body?.kind === "sds" ? "sds" : "label";
+      if (!req.file) return res.status(400).json({ message: "Choose a PDF." });
+      scoutResult(res, await uploadProductFile(req.params.id, kind, req.file, actor(req)));
+    } catch (failure) {
+      console.error("[Farming] product file failed");
+      res.status(500).json({ message: "Could not store the file." });
+    }
+  });
+});
+
+router.get("/documents/:id", async (req, res) => {
+  try {
+    const [meta] = await db.select({ filename: farmDocuments.filename }).from(farmDocuments).where(eq(farmDocuments.id, req.params.id));
+    const archive = Boolean(meta?.filename.includes(" spray records - "));
+    if (!(await allow(req, res, "read", archive ? "compliance" : "products"))) return;
+    const file = await readProductDocument(req.params.id);
+    if (!file.ok) return res.status(file.status).json({ message: file.message });
+    res.setHeader("Content-Type", file.value.mimeType);
+    res.setHeader("Content-Disposition", `inline; filename="${file.value.filename.replace(/"/g, "")}"`);
+    res.send(file.value.content);
+  } catch (error) {
+    console.error("[Farming] document failed");
+    res.status(500).json({ message: "Could not open the file." });
+  }
+});
+
+router.get("/settings/crew", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "settings"))) return;
+    res.json(await listCrew(actor(req).userId));
+  } catch (error) {
+    console.error("[Farming] crew list failed");
+    res.status(500).json({ message: "Could not load applicators." });
+  }
+});
+
+router.post("/settings/applicators", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await saveApplicator(null, req.body ?? {}), true);
+  } catch (error) {
+    console.error("[Farming] applicator save failed");
+    res.status(500).json({ message: "Could not save the applicator." });
+  }
+});
+
+router.put("/settings/applicators/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await saveApplicator(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] applicator save failed");
+    res.status(500).json({ message: "Could not save the applicator." });
+  }
+});
+
+router.post("/settings/sprayers", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await saveSprayer(null, req.body ?? {}), true);
+  } catch (error) {
+    console.error("[Farming] sprayer save failed");
+    res.status(500).json({ message: "Could not save the sprayer." });
+  }
+});
+
+router.put("/settings/sprayers/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await saveSprayer(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] sprayer save failed");
+    res.status(500).json({ message: "Could not save the sprayer." });
+  }
+});
+
+router.get("/references", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "settings"))) return;
+    res.json(await listReferences());
+  } catch (error) {
+    console.error("[Farming] reference list failed");
+    res.status(500).json({ message: "Could not load the reference library." });
+  }
+});
+
+router.post("/references", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await saveSource(null, req.body ?? {}), true);
+  } catch (error) {
+    console.error("[Farming] reference save failed");
+    res.status(500).json({ message: "Could not save the source." });
+  }
+});
+
+router.put("/references/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await saveSource(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] reference save failed");
+    res.status(500).json({ message: "Could not save the source." });
+  }
+});
+
+router.post("/references/:id/check", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await checkSource(req.params.id));
+  } catch (error) {
+    console.error("[Farming] reference check failed");
+    res.status(500).json({ message: "Could not check the source." });
+  }
+});
+
+router.post("/references/notes", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    scoutResult(res, await saveNote(req.body ?? {}), true);
+  } catch (error) {
+    console.error("[Farming] reference note failed");
+    res.status(500).json({ message: "Could not save the note." });
+  }
+});
+
+router.post("/references/notes/:id/status", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "settings"))) return;
+    const status = req.body?.status === "retired" ? "retired" : req.body?.status === "approved" ? "approved" : "";
+    if (!status) return res.status(400).json({ message: "Choose approve or retire." });
+    scoutResult(res, await setNoteStatus(req.params.id, status));
+  } catch (error) {
+    console.error("[Farming] reference note failed");
+    res.status(500).json({ message: "Could not update the note." });
+  }
+});
+
+router.get("/sprays", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "sprays"))) return;
+    res.json(await listSprays());
+  } catch (error) {
+    console.error("[Farming] spray list failed");
+    res.status(500).json({ message: "Could not load the sprays." });
+  }
+});
+
+router.get("/sprays/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "sprays"))) return;
+    const found = await getSpray(req.params.id);
+    if (!found.ok) return res.status(found.status).json({ message: found.message });
+    res.json(found);
+  } catch (error) {
+    console.error("[Farming] spray failed");
+    res.status(500).json({ message: "Could not load that spray." });
+  }
+});
+
+router.post("/sprays", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "sprays"))) return;
+    scoutResult(res, await createSpray(req.body ?? {}, actor(req)), true);
+  } catch (error) {
+    console.error("[Farming] spray create failed");
+    res.status(500).json({ message: "Could not start the spray record." });
+  }
+});
+
+router.put("/sprays/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "sprays"))) return;
+    scoutResult(res, await saveSpray(req.params.id, req.body ?? {}));
+  } catch (error) {
+    console.error("[Farming] spray save failed");
+    res.status(500).json({ message: "Could not save the spray." });
+  }
+});
+
+router.post("/sprays/:id/start", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "sprays"))) return;
+    scoutResult(res, await startSpray(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] spray start failed");
+    res.status(500).json({ message: "Could not start the spray." });
+  }
+});
+
+router.post("/sprays/:id/finish", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "sprays"))) return;
+    scoutResult(res, await finishSpray(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] spray finish failed");
+    res.status(500).json({ message: "Could not finish the spray." });
+  }
+});
+
+router.post("/sprays/:id/repeat", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "sprays"))) return;
+    scoutResult(res, await repeatSpray(req.params.id, req.body ?? {}, actor(req)), true);
+  } catch (error) {
+    console.error("[Farming] spray repeat failed");
+    res.status(500).json({ message: "Could not repeat the spray." });
+  }
+});
+
+router.post("/sprays/:id/correct", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "sprays"))) return;
+    scoutResult(res, await correctSpray(req.params.id, req.body ?? {}, actor(req)));
+  } catch (error) {
+    console.error("[Farming] spray correction failed");
+    res.status(500).json({ message: "Could not correct the spray." });
+  }
+});
+
+router.delete("/sprays/:id", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "sprays"))) return;
+    scoutResult(res, await deleteDraft(req.params.id));
+  } catch (error) {
+    console.error("[Farming] spray delete failed");
+    res.status(500).json({ message: "Could not delete the draft." });
+  }
+});
+
+router.get("/today", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "sprays"))) return;
+    res.json(await todayBoard());
+  } catch (error) {
+    console.error("[Farming] today board failed");
+    res.status(500).json({ message: "Could not load today's blocks." });
+  }
+});
+
+router.get("/compliance/postings", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "compliance"))) return;
+    res.json(await listPostings());
+  } catch (error) {
+    console.error("[Farming] postings failed");
+    res.status(500).json({ message: "Could not load postings." });
+  }
+});
+
+router.post("/compliance/postings/:id/:action", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "write", "compliance"))) return;
+    const action = req.params.action === "posted" ? "posted" : req.params.action === "removed" ? "removed" : "";
+    if (!action) return res.status(400).json({ message: "Choose posted or removed." });
+    scoutResult(res, await markPosting(req.params.id, action, actor(req)));
+  } catch (error) {
+    console.error("[Farming] posting update failed");
+    res.status(500).json({ message: "Could not update the posting." });
+  }
+});
+
+router.get("/compliance/postings/:id/sheet", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "compliance"))) return;
+    const sheet = await postingSheet(req.params.id);
+    if (!sheet.ok) return res.status(sheet.status).json({ message: sheet.message });
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(sheet.value.html);
+  } catch (error) {
+    console.error("[Farming] posting sheet failed");
+    res.status(500).json({ message: "Could not open the posting sheet." });
+  }
+});
+
+router.get("/compliance/missing", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "compliance"))) return;
+    res.json(await missingRecords());
+  } catch (error) {
+    console.error("[Farming] missing records failed");
+    res.status(500).json({ message: "Could not list missing records." });
+  }
+});
+
+router.get("/compliance/inspector", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "compliance"))) return;
+    const from = String(req.query.from ?? "");
+    const to = String(req.query.to ?? "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return res.status(400).json({ message: "Choose a start and end date." });
+    const report = await inspectorRows(from, to);
+    if (req.query.format === "xlsx") {
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(report.rows), "Sprays");
+      const buffer = XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="spray-records-${from}-to-${to}.xlsx"`);
+      res.send(buffer);
+      return;
+    }
+    res.json(report);
+  } catch (error) {
+    console.error("[Farming] inspector report failed");
+    res.status(500).json({ message: "Could not build the inspector report." });
+  }
+});
+
+router.get("/compliance/year", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "compliance"))) return;
+    const year = Number(req.query.year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) return res.status(400).json({ message: "Choose a year." });
+    res.json(await yearUse(year));
+  } catch (error) {
+    console.error("[Farming] year report failed");
+    res.status(500).json({ message: "Could not total the year." });
+  }
+});
+
+router.get("/compliance/archive", async (req, res) => {
+  try {
+    if (!(await allow(req, res, "read", "compliance"))) return;
+    const rows = await db.select({
+      id: farmDocuments.id,
+      filename: farmDocuments.filename,
+      mimeType: farmDocuments.mimeType,
+      createdAt: farmDocuments.createdAt,
+    }).from(farmDocuments);
+    res.json(rows.filter((row) => row.filename.includes(" spray records - ")));
+  } catch (error) {
+    console.error("[Farming] archive list failed");
+    res.status(500).json({ message: "Could not list the paper archive." });
+  }
+});
+
+router.post("/compliance/archive", async (req, res) => {
+  if (!(await allow(req, res, "write", "compliance"))) return;
+  archiveUpload.single("file")(req, res, async (error) => {
+    try {
+      if (error) return res.status(400).json({ message: uploadError(error, "The scan must be 25 MB or smaller.") });
+      if (!req.file) return res.status(400).json({ message: "Choose a scan." });
+      const year = String(req.body?.year ?? "");
+      const description = String(req.body?.description ?? "").trim().replace(/[/\\]/g, "").slice(0, 80);
+      if (!/^\d{4}$/.test(year) || !description) return res.status(400).json({ message: "Enter a year and a description." });
+      const header = req.file.buffer.subarray(0, 8);
+      const pdf = req.file.buffer.subarray(0, 5).toString("latin1") === "%PDF-";
+      const jpeg = header[0] === 0xff && header[1] === 0xd8;
+      const png = header.toString("hex").startsWith("89504e470d0a1a0a");
+      if (!pdf && !jpeg && !png) return res.status(400).json({ message: "Use a PDF, JPEG, or PNG." });
+      const [saved] = await db.insert(farmDocuments).values({
+        kind: "other",
+        filename: `${year} spray records - ${description}`,
+        mimeType: pdf ? "application/pdf" : jpeg ? "image/jpeg" : "image/png",
+        fileSize: req.file.buffer.length,
+        content: req.file.buffer,
+        uploadedById: actor(req).userId,
+      }).returning({ id: farmDocuments.id, filename: farmDocuments.filename });
+      res.status(201).json(saved);
+    } catch (failure) {
+      console.error("[Farming] archive upload failed");
+      res.status(500).json({ message: "Could not store the scan." });
+    }
+  });
 });
 
 export default router;

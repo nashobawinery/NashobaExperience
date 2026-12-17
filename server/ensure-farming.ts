@@ -2,6 +2,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { pool } from "./db";
 import { clearAbandonedCatalogImports, scheduleWeeklyCatalogImport } from "./farming-catalog";
+import { scheduleReferenceChecks } from "./farming-references";
 
 let ready: Promise<void> | null = null;
 
@@ -32,6 +33,9 @@ async function run() {
   await runSqlFile("019_farming_product_catalog.sql");
   await runSqlFile("020_farming_product_search.sql");
   await runSqlFile("021_farming_scouting.sql");
+  await runSqlFile("022_farming_label_rules.sql");
+  await runSqlFile("023_farming_references.sql");
   await clearAbandonedCatalogImports();
   scheduleWeeklyCatalogImport();
+  scheduleReferenceChecks();
 }

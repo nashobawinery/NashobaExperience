@@ -79,8 +79,12 @@ import { ensureFarming } from "./ensure-farming";
 import { describeWebsiteReport, isGoogleAnalyticsPerformanceReport, parseGoogleAnalyticsReport } from "./google-analytics-mail";
 import { listWebsiteReports, prepareWebsiteReports, saveWebsiteReport } from "./google-analytics-reports";
 import farmingRouter from "./farming-routes";
+import { fileScoutEmail } from "./farming-scout-mail";
 import { ensureMediaDayBannerTables } from "./ensure-media-day-banner-tables";
 import { ensureMusicBookingTables } from "./ensure-music-booking";
+import { ensureFoodTruckBookingTables } from "./ensure-food-truck-booking";
+import { ensureHostPlanTables } from "./ensure-host-plan";
+import hostPlanRouter from "./host-plan";
 import { z } from "zod";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
 import OpenAI from "openai";
@@ -156,6 +160,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     await ensureMusicBookingTables();
   } catch (err) {
     console.error("[DB] ensureMusicBookingTables failed:", err);
+    throw err;
+  }
+
+  try {
+    await ensureFoodTruckBookingTables();
+  } catch (err) {
+    console.error("[DB] ensureFoodTruckBookingTables failed:", err);
+    throw err;
+  }
+
+  try {
+    await ensureHostPlanTables();
+  } catch (err) {
+    console.error("[DB] ensureHostPlanTables failed:", err);
     throw err;
   }
 
@@ -287,6 +305,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(nashobatvRouter);
   app.use(mediaMusicRouter);
   app.use(mediaFoodTruckRouter);
+  app.use(hostPlanRouter);
   app.use(mediaEventsRouter);
   app.use(mediaFlyerRouter);
   app.use(quickbooksRouter);
@@ -386,6 +405,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "Company Info", path: "/company-info", description: "Company information and settings", keywords: "company info settings about information" },
       { name: "Reservation Flow Settings", path: "/reservations/admin/flow-settings", description: "Configure the reservation booking flow and customer experience", keywords: "reservation flow settings booking experience configuration" },
       { name: "Reservation Settings", path: "/reservations/admin/settings", description: "General reservation system settings and configuration", keywords: "reservation settings configuration system" },
+      { name: "Farming Operations", path: "/farming", description: "Orchard and vineyard map, spray records, product labels, scouting, and worker-protection postings", keywords: "farming orchard vineyard spray pesticide blocks scouting today compliance" },
+      { name: "Farm Spray Log", path: "/farming/field", description: "Phone spray log for one location and several blocks", keywords: "spray log field application pesticide phone blocks" },
+      { name: "Farm Products", path: "/farming", description: "Products in the chemical shed, label checks, and cost per acre", keywords: "pesticide label epa product cost per acre farming" },
+      { name: "Farm Compliance", path: "/farming", description: "Massachusetts pesticide use totals, posting sheets, inspector records, and scanned paper spray sheets", keywords: "pesticide use report wps posting inspector paper archive farming" },
     ];
 
     try {
@@ -16581,6 +16604,22 @@ ${webSourcesContext}`
       if (isFromOurDomain && isAutoReply) {
         console.log('[Email Inbound] Skipping auto-generated email from our domain:', subject);
         return res.status(200).json({ message: 'Auto-generated email skipped' });
+      }
+
+      try {
+        const scoutMail = await fileScoutEmail({
+          fromEmail: fromEmailLower,
+          subject,
+          textBody,
+          htmlBody,
+          messageId: messageId || null,
+          dkim: emailData.dkim || parsedHeaders.dkim || parsedHeaders["authentication-results"] || "",
+          attachments,
+        });
+        if (scoutMail.handled) return res.status(scoutMail.status).json(scoutMail.body);
+      } catch (scoutError) {
+        console.error("[Email Inbound] Scout email failed", scoutError instanceof Error ? scoutError.name : "Error");
+        return res.status(500).json({ message: "Could not file the scout email" });
       }
 
       try {

@@ -1617,6 +1617,7 @@ function Router() {
         <Route path="/staff-reporting" component={StaffReportingRoute} />
         <Route path="/accounting/admin" component={AccountingRoute} />
         <Route path="/accounting" component={AccountingRoute} />
+        <Route path="/farming/field" component={FarmingRoute} />
         <Route path="/farming/admin" component={FarmingRoute} />
         <Route path="/farming" component={FarmingRoute} />
         <Route path="/daily-reports" component={DailyReportsAdminRoute} />

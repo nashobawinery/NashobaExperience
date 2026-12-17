@@ -6294,6 +6294,8 @@ export const mediaSpecialEvents = pgTable("media_special_events", {
   category: mediaSpecialEventCategoryEnum("category").notNull().default("other"),
   isActive: boolean("is_active").notNull().default(true),
   isFeatured: boolean("is_featured").notNull().default(false),
+  blockFoodTrucks: boolean("block_food_trucks").notNull().default(false),
+  blockMusic: boolean("block_music").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -6449,6 +6451,7 @@ export const mediaMusicBookingSeasons = pgTable("media_music_booking_seasons", {
   name: varchar("name", { length: 255 }).notNull(),
   startDate: varchar("start_date", { length: 10 }).notNull(),
   endDate: varchar("end_date", { length: 10 }).notNull(),
+  offeredDates: text("offered_dates").notNull().default("[]"),
   daysOfWeek: varchar("days_of_week", { length: 20 }).notNull().default("0,6"),
   location: varchar("location", { length: 255 }).notNull().default("Pavilion"),
   startTime: varchar("start_time", { length: 10 }).notNull().default("13:00"),
@@ -6479,6 +6482,21 @@ export const mediaMusicDateRequests = pgTable("media_music_date_requests", {
 }, (table) => [
   uniqueIndex("media_music_date_requests_season_musician").on(table.seasonId, table.musicianId),
   index("idx_media_music_date_requests_status").on(table.status),
+]);
+
+export const mediaHostPlanHours = pgTable("media_host_plan_hours", {
+  program: varchar("program", { length: 20 }).primaryKey(),
+  hours: text("hours").notNull(),
+});
+
+export const mediaHostPlanDates = pgTable("media_host_plan_dates", {
+  id: serial("id").primaryKey(),
+  program: varchar("program", { length: 20 }).notNull(),
+  planDate: varchar("plan_date", { length: 10 }).notNull(),
+  startTime: varchar("start_time", { length: 10 }).notNull(),
+  endTime: varchar("end_time", { length: 10 }).notNull(),
+}, (table) => [
+  uniqueIndex("media_host_plan_dates_program_date").on(table.program, table.planDate),
 ]);
 
 export type MusicBookingSeason = typeof mediaMusicBookingSeasons.$inferSelect;
@@ -6874,6 +6892,10 @@ export const farmProducts = pgTable("farm_products", {
   ppe: text("ppe"),
   pollinatorWarning: text("pollinator_warning"),
   fieldSignsRequired: boolean("field_signs_required"),
+  respirator: text("respirator"),
+  workerNotice: varchar("worker_notice", { length: 20 }),
+  afterSprayDuties: jsonb("after_spray_duties").notNull().default(sql`'[]'::jsonb`),
+  mixConflicts: jsonb("mix_conflicts").notNull().default(sql`'[]'::jsonb`),
   stateRegistrationStatus: varchar("state_registration_status", { length: 20 }),
   stateRegistrationExpires: date("state_registration_expires"),
   stateRestrictedUse: boolean("state_restricted_use"),
@@ -6907,6 +6929,9 @@ export const farmProductUses = pgTable("farm_product_uses", {
   maxAmountPerAcrePerSeason: numeric("max_amount_per_acre_per_season", { precision: 12, scale: 4 }),
   labelNotes: text("label_notes"),
   labelEvidence: jsonb("label_evidence").notNull().default(sql`'{}'::jsonb`),
+  applicationType: varchar("application_type", { length: 30 }).notNull().default("foliar"),
+  seasonBasis: varchar("season_basis", { length: 30 }),
+  varietyWarnings: text("variety_warnings"),
 }, (table) => [
   unique("uq_farm_product_use").on(table.productId, table.crop),
   index("idx_farm_use_targets").using("gin", table.targets),
@@ -7145,6 +7170,44 @@ export const farmScoutFindings = pgTable("farm_scout_findings", {
   check("ck_farm_scout_finding_status", sql`${table.status} IN ('draft', 'confirmed', 'dismissed')`),
   check("ck_farm_scout_finding_problem", sql`${table.problemKey} IS NOT NULL OR ${table.problemText} IS NOT NULL`),
   check("ck_farm_scout_finding_confirmed", sql`${table.status} <> 'confirmed' OR ${table.confirmedAt} IS NOT NULL`),
+]);
+
+export const farmReferenceSources = pgTable("farm_reference_sources", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name", { length: 200 }).notNull(),
+  url: text("url").notNull(),
+  crops: text("crops").array().notNull().default(sql`'{}'::text[]`),
+  topics: text("topics").array().notNull().default(sql`'{}'::text[]`),
+  termsAllowed: boolean("terms_allowed").notNull().default(false),
+  termsNote: text("terms_note"),
+  approved: boolean("approved").notNull().default(false),
+  active: boolean("active").notNull().default(false),
+  contentHash: varchar("content_hash", { length: 64 }),
+  lastCheckedAt: timestamp("last_checked_at"),
+  lastStatus: text("last_status"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const farmReferenceNotes = pgTable("farm_reference_notes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sourceId: varchar("source_id").notNull().references(() => farmReferenceSources.id, { onDelete: "restrict" }),
+  crop: varchar("crop", { length: 40 }),
+  topic: text("topic"),
+  growthStage: varchar("growth_stage", { length: 80 }),
+  advice: text("advice").notNull(),
+  productsMentioned: text("products_mentioned").array().notNull().default(sql`'{}'::text[]`),
+  pageTitle: text("page_title"),
+  link: text("link"),
+  quotedLine: text("quoted_line"),
+  readOn: date("read_on"),
+  publishedOn: date("published_on"),
+  status: varchar("status", { length: 20 }).notNull().default("pending"),
+  replacesId: varchar("replaces_id"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [
+  check("ck_farm_reference_note_status", sql`${table.status} IN ('pending', 'approved', 'retired')`),
 ]);
 
 export const insertFarmSettingsSchema = createInsertSchema(farmSettings).omit({ updatedAt: true });

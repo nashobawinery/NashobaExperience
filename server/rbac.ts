@@ -1221,7 +1221,7 @@ export async function seedPlatformModules(): Promise<void> {
     {
       moduleKey: 'farming',
       moduleName: 'Farming Operations',
-      description: 'Orchard and vineyard blocks, spray records, worker-safety posting, and pick-your-own status',
+      description: 'Orchard and vineyard blocks, product labels, spray records, scouting, worker-safety posting, and scanned paper records',
       icon: 'Sprout',
       color: 'bg-green-700',
       routePrefix: '/farming',

@@ -41,6 +41,10 @@ let groupsCache: GroupChoice[] | null = null;
 let job: Promise<void> | null = null;
 let weeklyArmed = false;
 
+export function catalogProblemChoices() {
+  return problems().map((item) => ({ key: item.key, problem: item.problem, crops: item.crops }));
+}
+
 function problems(): CatalogProblem[] {
   if (!problemsCache) {
     problemsCache = loadProblems(readFileSync(join(dataDirectory(), "farming-problems.csv"), "utf8"));

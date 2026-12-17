@@ -223,6 +223,12 @@ export default function FarmBlocks() {
 
   const locationsQuery = useQuery<LocationList>({ queryKey: ["/api/farming/locations"] });
   const blocksQuery = useQuery<BlockRecord[]>({ queryKey: ["/api/farming/blocks"] });
+  const todayQuery = useQuery<{ locations: { blocks: { id: string; lines?: { tone: string; text: string }[] }[] }[] }>({
+    queryKey: ["/api/farming/today"],
+    queryFn: async () => (await apiRequest("GET", "/api/farming/today")).json(),
+    refetchInterval: 60_000,
+  });
+  const todayLines = new Map((todayQuery.data?.locations ?? []).flatMap((location) => location.blocks).map((block) => [block.id, block.lines ?? []]));
   const [view, setView] = useState<"map" | "list">("map");
   const [showRetired, setShowRetired] = useState(false);
   const [place, setPlace] = useState("");
@@ -1199,6 +1205,9 @@ export default function FarmBlocks() {
                             {block.active ? "" : " · retired"}
                             {block.boundary ? "" : " · no outline"}
                           </span>
+                          {(todayLines.get(block.id) ?? []).slice(0, 3).map((line, index) => (
+                            <span key={`${block.id}-${index}`} className={`block text-sm ${line.tone === "red" ? "text-red-700" : line.tone === "orange" ? "text-orange-700" : line.tone === "blue" ? "text-sky-800" : line.tone === "green" ? "text-green-800" : "text-muted-foreground"}`}>{line.text}</span>
+                          ))}
                         </button>
                       ))}
                     </div>
