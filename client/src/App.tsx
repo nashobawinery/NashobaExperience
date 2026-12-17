@@ -160,6 +160,7 @@ const MediaLibraryPage = lazy(() => import("@/pages/MediaLibraryPage"));
 const MusicCalendar = lazy(() => import("@/pages/MusicCalendar"));
 const MusicDatePick = lazy(() => import("@/pages/MusicDatePick"));
 const FoodTruckCalendar = lazy(() => import("@/pages/FoodTruckCalendar"));
+const FoodTruckDatePick = lazy(() => import("@/pages/FoodTruckDatePick"));
 
 // Lazy load Reservations module - Customer facing
 const ResyLanding = lazy(() => import("@/pages/reservations/landing"));
@@ -714,6 +715,10 @@ function MusicDatePickRoute() {
 
 function FoodTruckCalendarRoute() {
   return <Suspense fallback={<PageLoader />}><FoodTruckCalendar /></Suspense>;
+}
+
+function FoodTruckDatePickRoute() {
+  return <Suspense fallback={<PageLoader />}><FoodTruckDatePick /></Suspense>;
 }
 
 function SpecialEventsPublicRoute() {
@@ -1567,6 +1572,7 @@ function Router() {
         <Route path="/cellartraks" component={CellarTraksRoute} />
         <Route path="/music/dates/:token" component={MusicDatePickRoute} />
         <Route path="/music" component={MusicCalendarRoute} />
+        <Route path="/food-trucks/dates/:token" component={FoodTruckDatePickRoute} />
         <Route path="/food-trucks" component={FoodTruckCalendarRoute} />
         <Route path="/media-center" component={MediaCenterRoute} />
         <Route path="/media">

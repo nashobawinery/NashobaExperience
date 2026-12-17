@@ -64,6 +64,7 @@ import { syncShopifyRevenueToDb, isShopifyAvailable, ShopifyNotInstalledError } 
 import { initDepartmentCalendarReminders, sendDepartmentReminders } from "./departmentCalendarReminders";
 import { initComplianceReminders, sendComplianceReminders } from "./complianceReminders";
 import { initFoodTruckPermitReminders } from "./foodTruckPermitReminders";
+import { initMusicPerformanceReminders } from "./music-performance-reminders";
 import { scheduleTicketReminders, sendManualAgentNotification } from "./supportTicketReminders";
 import { initMaintenanceReminders } from "./maintenanceReminders";
 import { initContractReminders } from "./contractReminders";
@@ -20692,6 +20693,7 @@ Return ONLY valid JSON in this exact format (no markdown, no explanation):
   initComplianceReminders();
 
   initFoodTruckPermitReminders();
+  initMusicPerformanceReminders();
 
   const httpServer = createServer(app);
   return httpServer;

@@ -48,6 +48,9 @@ ALTER TABLE media_music_booking_seasons
   ADD COLUMN IF NOT EXISTS email_body TEXT,
   ADD COLUMN IF NOT EXISTS sent_at TIMESTAMP;
 
+ALTER TABLE media_music_events
+  ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMP;
+
 INSERT INTO media_music_booking_seasons (
   name, start_date, end_date, days_of_week, location, start_time, end_time, fee_cents, is_active
 )

@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Plus,
   Trash2,
@@ -42,6 +43,7 @@ import type { FoodTruck, FoodTruckEvent, FoodTruckSubmission, FoodTruckReview } 
 import EventFlyerPrinter from "@/components/EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
 import { PermitFileUpload } from "@/components/PermitFileUpload";
+import FoodTruckDateBooking from "@/components/FoodTruckDateBooking";
 
 function formatTime12(time24: string | null | undefined): string {
   if (!time24) return "";
@@ -76,6 +78,8 @@ export default function FoodTruckManager() {
             <ArrowRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span className="flex items-center gap-1 flex-wrap">
               <Calendar className="w-3.5 h-3.5" />
+              <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("invitations")}>Invitations</button>
+              <span className="text-muted-foreground">— pick the Fridays, Saturdays, and Sundays to offer, then book them on the</span>{" "}
               <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Schedule</button>
               <span className="text-muted-foreground">— truck bookings; optional</span>{" "}
               <button type="button" className="underline underline-offset-2 hover:text-foreground transition-colors" onClick={() => setActiveTab("schedule")}>Special day labels</button>
@@ -91,7 +95,10 @@ export default function FoodTruckManager() {
       </Card>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid grid-cols-6 w-full max-w-3xl">
+        <TabsList className="flex flex-wrap h-auto w-full max-w-4xl">
+          <TabsTrigger value="invitations" className="flex items-center gap-2" data-testid="tab-food-truck-invitations">
+            <Mail className="h-4 w-4" /> Invitations
+          </TabsTrigger>
           <TabsTrigger value="trucks" className="flex items-center gap-2" data-testid="tab-food-trucks">
             <Users className="h-4 w-4" /> Food Trucks
           </TabsTrigger>
@@ -111,6 +118,10 @@ export default function FoodTruckManager() {
             <Printer className="h-4 w-4" /> Print
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="invitations" className="mt-6">
+          <FoodTruckDateBooking />
+        </TabsContent>
 
         <TabsContent value="trucks" className="mt-6">
           <TrucksPanel />
@@ -142,6 +153,7 @@ export default function FoodTruckManager() {
 
 function TrucksPanel() {
   const { toast } = useToast();
+  const [showInactive, setShowInactive] = useState(false);
   const [showDialog, setShowDialog] = useState(false);
   const [editTruck, setEditTruck] = useState<FoodTruck | null>(null);
   const [form, setForm] = useState({
@@ -157,6 +169,7 @@ function TrucksPanel() {
     permitNumber: "",
     permitExpiry: "",
     permitImageUrl: "",
+    permitKind: "event",
   });
 
   const { data: trucks, isLoading } = useQuery<FoodTruck[]>({
@@ -200,7 +213,7 @@ function TrucksPanel() {
     },
   });
 
-  const resetForm = () => setForm({ name: "", cuisineType: "", description: "", imageUrl: "", websiteUrl: "", contactEmail: "", contactPhone: "", isApproved: true, isActive: true, permitNumber: "", permitExpiry: "", permitImageUrl: "" });
+  const resetForm = () => setForm({ name: "", cuisineType: "", description: "", imageUrl: "", websiteUrl: "", contactEmail: "", contactPhone: "", isApproved: true, isActive: true, permitNumber: "", permitExpiry: "", permitImageUrl: "", permitKind: "event" });
 
   const closeDialog = () => {
     setShowDialog(false);
@@ -227,6 +240,7 @@ function TrucksPanel() {
       permitNumber: t.permitNumber || "",
       permitExpiry: t.permitExpiry || "",
       permitImageUrl: t.permitImageUrl || "",
+      permitKind: t.permitKind || "event",
     });
     setEditTruck(t);
     setShowDialog(true);
@@ -256,12 +270,25 @@ function TrucksPanel() {
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2 className="text-lg font-semibold" data-testid="text-trucks-heading">Food Trucks</h2>
-        <Button onClick={openCreate} data-testid="button-add-truck">
-          <Plus className="w-4 h-4 mr-2" /> Add Food Truck
-        </Button>
+        <div className="flex items-center gap-4">
+          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
+            <Checkbox
+              checked={showInactive}
+              onCheckedChange={(checked) => setShowInactive(checked === true)}
+              data-testid="checkbox-show-inactive-trucks"
+            />
+            Show inactive
+          </label>
+          <Button onClick={openCreate} data-testid="button-add-truck">
+            <Plus className="w-4 h-4 mr-2" /> Add Food Truck
+          </Button>
+        </div>
       </div>
 
-      {(!trucks || trucks.length === 0) ? (
+      {(() => {
+        const visibleTrucks = (trucks || []).filter((t) => showInactive || t.isActive);
+        if (!trucks || trucks.length === 0) {
+          return (
         <Card className="p-8 text-center">
           <UtensilsCrossed className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h3 className="text-lg font-semibold mb-2">No Food Trucks Yet</h3>
@@ -270,9 +297,20 @@ function TrucksPanel() {
             <Plus className="w-4 h-4 mr-2" /> Add Food Truck
           </Button>
         </Card>
-      ) : (
+          );
+        }
+        if (visibleTrucks.length === 0) {
+          return (
+        <Card className="p-8 text-center">
+          <UtensilsCrossed className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+          <h3 className="text-lg font-semibold mb-2">No active food trucks</h3>
+          <p className="text-muted-foreground">Turn on Show inactive to see trucks that are turned off.</p>
+        </Card>
+          );
+        }
+        return (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {trucks.map(t => (
+          {visibleTrucks.map(t => (
             <Card key={t.id} className="overflow-visible" data-testid={`card-truck-${t.id}`}>
               {t.imageUrl ? (
                 <div className="aspect-video w-full overflow-hidden rounded-t-md relative">
@@ -330,6 +368,9 @@ function TrucksPanel() {
                   </Badge>
                   <Badge variant={t.isApproved ? "default" : "outline"}>
                     {t.isApproved ? "Approved" : "Pending"}
+                  </Badge>
+                  <Badge variant="outline">
+                    {t.permitKind === "annual" || (t.permitExpiry || "").endsWith("-10-31") ? "Annual permit" : "Event permit"}
                   </Badge>
                 </div>
 
@@ -396,7 +437,8 @@ function TrucksPanel() {
             </Card>
           ))}
         </div>
-      )}
+        );
+      })()}
 
       <Dialog open={showDialog || !!editTruck} onOpenChange={(v) => { if (!v) closeDialog(); }}>
         <DialogContent className="max-w-lg">
@@ -450,6 +492,18 @@ function TrucksPanel() {
               <Label>Food Permit Information</Label>
               <div className="space-y-3 p-3 border rounded-md bg-muted/30">
                 <div className="space-y-2">
+                  <Label>Permit type</Label>
+                  <Select value={form.permitKind} onValueChange={(value) => setForm((p) => ({ ...p, permitKind: value }))}>
+                    <SelectTrigger data-testid="select-truck-permit-kind">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="event">Single event — due 30 days before</SelectItem>
+                      <SelectItem value="annual">Annual — through October 31, due before the first date</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
                   <Label>Permit Number</Label>
                   <Input value={form.permitNumber} onChange={e => setForm(p => ({ ...p, permitNumber: e.target.value }))} placeholder="Board of Health permit number" data-testid="input-truck-permit-number" />
                 </div>
@@ -495,6 +549,7 @@ function FoodTruckDayBannersSection() {
 
 function SchedulePanel() {
   const { toast } = useToast();
+  const [showInactive, setShowInactive] = useState(false);
   const [showDialog, setShowDialog] = useState(false);
   const [editEvent, setEditEvent] = useState<FoodTruckEvent | null>(null);
   const [form, setForm] = useState({
@@ -551,6 +606,7 @@ function SchedulePanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/media/food-truck-events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/media/food-truck-booking"] });
       toast({ title: "Event deleted" });
     },
   });
@@ -595,8 +651,9 @@ function SchedulePanel() {
   };
 
   const truckMap = new Map(trucks?.map(t => [t.id, t]) || []);
+  const visibleEvents = (events || []).filter((ev) => showInactive || ev.isActive);
 
-  const groupedEvents = (events || []).reduce<Record<string, FoodTruckEvent[]>>((acc, ev) => {
+  const groupedEvents = visibleEvents.reduce<Record<string, FoodTruckEvent[]>>((acc, ev) => {
     if (!acc[ev.eventDate]) acc[ev.eventDate] = [];
     acc[ev.eventDate].push(ev);
     return acc;
@@ -626,7 +683,7 @@ function SchedulePanel() {
   };
 
   // Get scheduled dates for calendar
-  const scheduledDates = new Set((events || []).map(e => e.eventDate));
+  const scheduledDates = new Set(visibleEvents.map(e => e.eventDate));
   
   // Get current and next month for calendar view
   const currentMonth = new Date();
@@ -637,7 +694,15 @@ function SchedulePanel() {
       <FoodTruckDayBannersSection />
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2 className="text-lg font-semibold" data-testid="text-truck-schedule-heading">Food Truck Schedule</h2>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-4">
+          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
+            <Checkbox
+              checked={showInactive}
+              onCheckedChange={(checked) => setShowInactive(checked === true)}
+              data-testid="checkbox-show-inactive-events"
+            />
+            Show inactive
+          </label>
           <Button variant="outline" onClick={() => window.open("/food-trucks", "_blank")} data-testid="button-preview-calendar">
             <Eye className="w-4 h-4 mr-2" /> Preview Calendar
           </Button>
@@ -655,11 +720,17 @@ function SchedulePanel() {
       ) : sortedDates.length === 0 ? (
         <Card className="p-8 text-center">
           <Calendar className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-          <h3 className="text-lg font-semibold mb-2">No Events Scheduled</h3>
-          <p className="text-muted-foreground mb-4">Schedule your first food truck event.</p>
+          <h3 className="text-lg font-semibold mb-2">{(events || []).length === 0 ? "No Events Scheduled" : "No active events"}</h3>
+          <p className="text-muted-foreground mb-4">
+            {(events || []).length === 0
+              ? "Schedule your first food truck event."
+              : "Turn on Show inactive to see dates that were turned off."}
+          </p>
+          {(events || []).length === 0 && (
           <Button onClick={openCreate} data-testid="button-add-first-truck-event">
             <Plus className="w-4 h-4 mr-2" /> Add Event
           </Button>
+          )}
         </Card>
       ) : (
         <div className="space-y-6">
@@ -759,7 +830,7 @@ function SchedulePanel() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Select Food Truck</SelectItem>
-                  {(trucks || []).filter(t => t.isApproved).map(t => (
+                  {(trucks || []).filter(t => t.isApproved && (showInactive || t.isActive || t.id === form.foodTruckId)).map(t => (
                     <SelectItem key={t.id} value={String(t.id)}>{t.name}{t.cuisineType ? ` (${t.cuisineType})` : ""}</SelectItem>
                   ))}
                 </SelectContent>

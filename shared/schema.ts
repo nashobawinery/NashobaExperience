@@ -6251,6 +6251,7 @@ export const mediaMusicEvents = pgTable("media_music_events", {
   imageUrl: text("image_url"),
   isActive: boolean("is_active").notNull().default(true),
   isFeatured: boolean("is_featured").notNull().default(false),
+  reminderSentAt: timestamp("reminder_sent_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -6328,6 +6329,7 @@ export const mediaFoodTrucks = pgTable("media_food_trucks", {
   permitNumber: varchar("permit_number", { length: 100 }),
   permitExpiry: varchar("permit_expiry", { length: 10 }),
   permitImageUrl: text("permit_image_url"),
+  permitKind: varchar("permit_kind", { length: 20 }).notNull().default("event"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -6344,8 +6346,47 @@ export const mediaFoodTruckEvents = pgTable("media_food_truck_events", {
   isActive: boolean("is_active").notNull().default(true),
   isFeatured: boolean("is_featured").notNull().default(false),
   permitReminderSentAt: timestamp("permit_reminder_sent_at"),
+  appearanceReminderSentAt: timestamp("appearance_reminder_sent_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const mediaFoodTruckBookingSeasons = pgTable("media_food_truck_booking_seasons", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 255 }).notNull(),
+  startDate: varchar("start_date", { length: 10 }).notNull(),
+  endDate: varchar("end_date", { length: 10 }).notNull(),
+  offeredDates: text("offered_dates").notNull().default("[]"),
+  daysOfWeek: varchar("days_of_week", { length: 20 }).notNull().default("0,5,6"),
+  location: varchar("location", { length: 255 }).notNull().default("Nashoba Valley Winery"),
+  startTime: varchar("start_time", { length: 10 }).notNull().default("12:00"),
+  endTime: varchar("end_time", { length: 10 }).notNull().default("16:00"),
+  isActive: boolean("is_active").notNull().default(true),
+  emailSubject: varchar("email_subject", { length: 255 }),
+  emailBody: text("email_body"),
+  sentAt: timestamp("sent_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const mediaFoodTruckDateRequests = pgTable("media_food_truck_date_requests", {
+  id: serial("id").primaryKey(),
+  seasonId: integer("season_id").notNull().references(() => mediaFoodTruckBookingSeasons.id, { onDelete: "cascade" }),
+  foodTruckId: integer("food_truck_id").notNull().references(() => mediaFoodTrucks.id, { onDelete: "cascade" }),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  preferredDates: text("preferred_dates").notNull().default("[]"),
+  status: varchar("status", { length: 20 }).notNull().default("invited"),
+  selectedDate: varchar("selected_date", { length: 10 }),
+  foodTruckEventId: integer("food_truck_event_id").references(() => mediaFoodTruckEvents.id, { onDelete: "set null" }),
+  emailSentAt: timestamp("email_sent_at"),
+  submittedAt: timestamp("submitted_at"),
+  reviewedAt: timestamp("reviewed_at"),
+  permitAcknowledged: boolean("permit_acknowledged").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("media_food_truck_date_requests_season_truck").on(table.seasonId, table.foodTruckId),
+]);
+
+export type FoodTruckBookingSeason = typeof mediaFoodTruckBookingSeasons.$inferSelect;
+export type FoodTruckDateRequest = typeof mediaFoodTruckDateRequests.$inferSelect;
 
 /** Optional labels for specific calendar days on the public food truck page (separate from truck schedule rows). */
 export const mediaFoodTruckDayBanners = pgTable("media_food_truck_day_banners", {

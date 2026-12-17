@@ -2492,9 +2492,10 @@ export async function sendEmail(
   subject: string,
   html: string,
   text: string,
-  options?: { replyTo?: string },
+  options?: { replyTo?: string; from?: string; fromName?: string },
 ): Promise<void> {
-  const from = process.env.SENDGRID_FROM_EMAIL || 'email@nashobawinery.com';
+  const fromEmail = options?.from || process.env.SENDGRID_FROM_EMAIL || 'email@nashobawinery.com';
+  const from = options?.fromName ? { email: fromEmail, name: options.fromName } : fromEmail;
   
   console.log(`Attempting to send email to ${to} via SendGrid`);
   

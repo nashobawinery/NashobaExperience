@@ -60,6 +60,10 @@ export async function ensureMusicBookingTables(): Promise<void> {
       ADD COLUMN IF NOT EXISTS email_body TEXT,
       ADD COLUMN IF NOT EXISTS sent_at TIMESTAMP;
   `);
+  await pool.query(`
+    ALTER TABLE media_music_events
+      ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMP;
+  `);
 
   await pool.query(`
     INSERT INTO media_music_booking_seasons (

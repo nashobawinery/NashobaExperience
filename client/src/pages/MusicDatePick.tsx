@@ -269,8 +269,11 @@ export default function MusicDatePick() {
                 </div>
                 <p className="text-sm text-muted-foreground">
                   {selected.length === 0
-                    ? "Click the days you can play. Days that are already booked stay gray."
+                    ? "Click the days you can play. You may offer more than one day. Days that are already booked stay gray."
                     : `${selected.length} ${selected.length === 1 ? "day" : "days"} highlighted. Gray days were already accepted.`}
+                </p>
+                <p className="text-sm" data-testid="text-availability-notice">
+                  Submitting these dates is a notice of availability, not a confirmation. We will email you if you are scheduled.
                 </p>
 
                 <Card>

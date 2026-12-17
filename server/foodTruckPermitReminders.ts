@@ -7,10 +7,17 @@ import {
   isFoodTruckEventPastScheduleWindow,
   shiftCalendarYmd,
 } from "./special-calendar";
+import { sendTomorrowFoodTruckReminders } from "./food-truck-booking";
 
 if (process.env.SENDGRID_API_KEY) {
   sgMail.setApiKey(process.env.SENDGRID_API_KEY);
 }
+
+const SUPPORT_REPLY = {
+  from: "support@nashobawinery.com",
+  fromName: "Nashoba Valley Winery Support",
+  replyTo: "support@nashobawinery.com",
+};
 
 /** Whole calendar days from today (Eastern) until eventDate (YYYY-MM-DD). */
 function daysUntil(dateStr: string, now = new Date()): number {
@@ -26,7 +33,8 @@ function generateVendorReminderEmail(
   eventDate: string,
   eventTitle: string,
   daysOut: number,
-  isRemoval: boolean
+  isRemoval: boolean,
+  annual: boolean
 ): string {
   const formattedDate = new Date(eventDate + "T00:00:00").toLocaleDateString("en-US", {
     weekday: "long",
@@ -51,7 +59,9 @@ function generateVendorReminderEmail(
   <p>Dear ${truckName},</p>
   <p>We regret to inform you that your scheduled appearance at Nashoba Valley Winery on <strong>${formattedDate}</strong> has been <strong>removed from our calendar</strong>.</p>
   <div class="alert">
-    <strong>Reason:</strong> A valid Nashoba Board of Health food vendor permit was not submitted prior to your scheduled event date.
+    <strong>Reason:</strong> ${annual
+      ? "Your annual Nashoba Board of Health permit, which runs through October 31, was not on file before this date."
+      : "A valid Nashoba Board of Health food vendor permit was not on file 30 days before this date."}
   </div>
   <p>Per our vendor policy, all food trucks must hold a valid permit from the <strong>Nashoba Board of Health (Ayer, MA)</strong> to appear at our venue. Without an active permit on file, we are unable to host your truck.</p>
   <p>We would love to have you back in the future. Once you have obtained your permit, please resubmit your application through our website and we will be happy to reschedule you.</p>
@@ -88,7 +98,9 @@ function generateVendorReminderEmail(
     <span class="urgent">Days Remaining: ${daysOut}</span>
   </div>
   <p>Our records show that we have <strong>not yet received a copy of your valid Nashoba Board of Health food vendor permit</strong>. This permit is required for all food truck vendors appearing at our venue.</p>
-  <p><strong>Please submit your permit as soon as possible.</strong> If we do not receive a valid permit on file, your appearance will be removed from our calendar <strong>30 days before your event date</strong>.</p>
+  <p><strong>Please submit your permit as soon as possible.</strong> ${annual
+    ? "Because you hold an annual permit through October 31, you may send it any time before this date. If it is still missing after the event, the date will be removed."
+    : "If a valid permit is not on file <strong>30 days before this date</strong>, the date will be removed. There are no exceptions."}</p>
   <div class="steps">
     <strong>How to obtain your permit (if you haven't already):</strong>
     <ol>
@@ -113,7 +125,8 @@ function generateAdminAlertEmail(
   eventId: number,
   daysOut: number,
   isRemoval: boolean,
-  truckEmail: string | null
+  truckEmail: string | null,
+  annual: boolean
 ): string {
   const formattedDate = new Date(eventDate + "T00:00:00").toLocaleDateString("en-US", {
     weekday: "long",
@@ -144,7 +157,9 @@ function generateAdminAlertEmail(
     <strong>Scheduled Date:</strong> ${formattedDate}<br>
     <strong>Vendor Email:</strong> ${truckEmail || "Not on file"}
   </div>
-  <p>This food truck event has been <strong>automatically removed from the public calendar</strong> because no valid Board of Health permit was submitted before the event date.</p>
+  <p>This food truck event has been <strong>automatically removed from the public calendar</strong> because ${annual
+    ? "an annual Board of Health permit was not on file before the event."
+    : "no valid Board of Health permit was on file 30 days before the date."}</p>
   <p>A removal notice has been sent to the vendor${truckEmail ? ` at ${truckEmail}` : ""}.</p>
   <p><a href="${manageUrl}">Manage Food Trucks →</a></p>
   ${generateBrandedEmailFooter(false)}
@@ -173,7 +188,9 @@ function generateAdminAlertEmail(
     <strong>Vendor Email:</strong> ${truckEmail || "Not on file"}<br>
     <span class="urgent">Days Until Event: ${daysOut}</span>
   </div>
-  <p>A weekly permit reminder has been sent to this vendor. If no permit is submitted before the event date, the event will be <strong>automatically removed from the public calendar</strong>.</p>
+  <p>A weekly permit reminder has been sent to this vendor. ${annual
+    ? "Annual permits, which run through October 31, may be filed any time before the event. The date is removed only if the permit is still missing after that day."
+    : "If no permit is on file 30 days before the event, the date will be removed with no exceptions."}</p>
   <p>You may manually update the permit status or remove the event via the admin panel:</p>
   <p><a href="${manageUrl}">Manage Food Trucks →</a></p>
   ${generateBrandedEmailFooter(false)}
@@ -199,12 +216,33 @@ async function getAdminEmails(): Promise<{ email: string; firstName: string }[]>
   }
 }
 
+export function isAnnualFoodTruckPermit(kind: string | null | undefined, expiry: string | null | undefined): boolean {
+  if ((kind || "").toLowerCase() === "annual") return true;
+  return (expiry || "").endsWith("-10-31");
+}
+
+export function hasValidFoodTruckPermit(
+  imageUrl: string | null | undefined,
+  expiry: string | null | undefined,
+  eventDate: string,
+): boolean {
+  if (!String(imageUrl || "").trim()) return false;
+  if (!expiry) return true;
+  return expiry >= eventDate;
+}
+
 export async function runFoodTruckPermitReminders(): Promise<void> {
   console.log(`[Food Truck Permits] Starting permit reminder check at ${new Date().toISOString()}`);
 
   if (!process.env.SENDGRID_API_KEY) {
     console.log("[Food Truck Permits] SendGrid not configured, skipping reminders");
     return;
+  }
+
+  try {
+    await sendTomorrowFoodTruckReminders();
+  } catch (error) {
+    console.error("[Food Truck Permits] Day-before reminder run failed:", error);
   }
 
   try {
@@ -224,18 +262,13 @@ export async function runFoodTruckPermitReminders(): Promise<void> {
         t.id AS truck_id,
         t.name AS truck_name,
         t.contact_email,
-        t.permit_expiry
+        t.permit_expiry,
+        t.permit_kind,
+        t.permit_image_url
       FROM media_food_truck_events e
       JOIN media_food_trucks t ON e.food_truck_id = t.id
       WHERE e.is_active = true
         AND e.event_date >= ${activeLookbackDate}
-        AND NOT (
-          (t.permit_expiry IS NOT NULL AND t.permit_expiry >= ${today})
-          OR (
-            TRIM(COALESCE(t.permit_image_url, '')) <> ''
-            AND (t.permit_expiry IS NULL OR t.permit_expiry >= ${today})
-          )
-        )
       ORDER BY e.event_date ASC
     `);
 
@@ -246,22 +279,24 @@ export async function runFoodTruckPermitReminders(): Promise<void> {
     let removedCount = 0;
 
     for (const row of rows) {
+      if (hasValidFoodTruckPermit(row.permit_image_url, row.permit_expiry, row.event_date)) continue;
+      const annual = isAnnualFoodTruckPermit(row.permit_kind, row.permit_expiry);
       const days = daysUntil(row.event_date);
+      const pastWindow = isFoodTruckEventPastScheduleWindow(row.event_date);
+      const removeNow = pastWindow || (!annual && days <= 30);
 
-      // Auto-remove only after 8 PM Eastern on the event day.
-      // Do not deactivate same-day trucks earlier — they must remain on the public schedule.
-      if (isFoodTruckEventPastScheduleWindow(row.event_date)) {
+      if (removeNow) {
         await db.execute(sql`
           UPDATE media_food_truck_events SET is_active = false WHERE id = ${row.event_id}
         `);
         removedCount++;
-        console.log(`[Food Truck Permits] Auto-removed event ${row.event_id} (${row.truck_name}) — past 8 PM Eastern with no permit`);
+        console.log(`[Food Truck Permits] Auto-removed event ${row.event_id} (${row.truck_name}) — ${annual ? "annual permit still missing after the event" : "no permit 30 days before"}`);
 
         // Notify vendor of removal
         if (row.contact_email) {
           try {
-            const html = generateVendorReminderEmail(row.truck_name, row.event_date, row.title, days, true);
-            await sendEmail(row.contact_email, `Your Nashoba Valley Winery appearance has been removed — ${row.title}`, html, `Your scheduled appearance on ${row.event_date} has been removed because no Board of Health permit was on file.`);
+            const html = generateVendorReminderEmail(row.truck_name, row.event_date, row.title, days, true, annual);
+            await sendEmail(row.contact_email, `Your Nashoba Valley Winery appearance has been removed — ${row.title}`, html, `Your scheduled appearance on ${row.event_date} has been removed because no Board of Health permit was on file.`, SUPPORT_REPLY);
           } catch (err) {
             console.error(`[Food Truck Permits] Failed to send removal notice to ${row.contact_email}:`, err);
           }
@@ -270,7 +305,7 @@ export async function runFoodTruckPermitReminders(): Promise<void> {
         // Notify admins of removal
         for (const admin of adminUsers) {
           try {
-            const html = generateAdminAlertEmail(row.truck_name, row.event_date, row.title, row.event_id, days, true, row.contact_email);
+            const html = generateAdminAlertEmail(row.truck_name, row.event_date, row.title, row.event_id, days, true, row.contact_email, annual);
             await sendEmail(admin.email, `[Food Truck Auto-Removed] ${row.truck_name} — ${row.event_date}`, html, `Food truck ${row.truck_name} was auto-removed from the calendar (no permit on file).`);
           } catch (err) {
             console.error(`[Food Truck Permits] Failed to send admin removal alert to ${admin.email}:`, err);
@@ -279,8 +314,7 @@ export async function runFoodTruckPermitReminders(): Promise<void> {
         continue;
       }
 
-      // Only send reminders within 30 days of the event
-      if (days > 30) continue;
+      if (days > 60 || pastWindow) continue;
 
       // Throttle: only send once per week per event
       const lastSent = row.permit_reminder_sent_at ? new Date(row.permit_reminder_sent_at) : null;
@@ -294,12 +328,13 @@ export async function runFoodTruckPermitReminders(): Promise<void> {
       // Send to vendor
       if (row.contact_email) {
         try {
-          const html = generateVendorReminderEmail(row.truck_name, row.event_date, row.title, days, false);
+          const html = generateVendorReminderEmail(row.truck_name, row.event_date, row.title, days, false, annual);
           await sendEmail(
             row.contact_email,
             `Action Required: Food Permit Needed for Your Nashoba Valley Winery Appearance (${days} days away)`,
             html,
-            `Your appearance at Nashoba Valley Winery on ${row.event_date} requires a valid Board of Health permit. Please submit your permit immediately.`
+            `Your appearance at Nashoba Valley Winery on ${row.event_date} requires a valid Board of Health permit. Please submit your permit immediately.`,
+            SUPPORT_REPLY,
           );
           remindersSent++;
         } catch (err) {
@@ -310,7 +345,7 @@ export async function runFoodTruckPermitReminders(): Promise<void> {
       // Send to all admins
       for (const admin of adminUsers) {
         try {
-          const html = generateAdminAlertEmail(row.truck_name, row.event_date, row.title, row.event_id, days, false, row.contact_email);
+          const html = generateAdminAlertEmail(row.truck_name, row.event_date, row.title, row.event_id, days, false, row.contact_email, annual);
           await sendEmail(
             admin.email,
             `[Food Truck Permit Alert] ${row.truck_name} — ${days} days until event`,
@@ -356,5 +391,10 @@ function scheduleNextRun() {
 
 export function initFoodTruckPermitReminders() {
   scheduleNextRun();
+  setTimeout(() => {
+    sendTomorrowFoodTruckReminders().catch((error) => {
+      console.error("[Food Truck Permits] Startup day-before reminder failed:", error);
+    });
+  }, 20_000);
   console.log("[Food Truck Permits] Scheduler initialized");
 }

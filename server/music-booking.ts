@@ -1,5 +1,5 @@
 import { randomBytes } from "crypto";
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
   mediaMusicBookingSeasons,
@@ -98,6 +98,16 @@ const PROGRAM = {
   daysOfWeek: "0,6",
 };
 
+const SUPPORT_FROM = "support@nashobawinery.com";
+
+function sendMusicEmail(to: string, subject: string, html: string, text: string): Promise<void> {
+  return sendEmail(to, subject, html, text, {
+    from: SUPPORT_FROM,
+    fromName: "Nashoba Valley Winery Support",
+    replyTo: SUPPORT_FROM,
+  });
+}
+
 export function defaultInvitationEmail(): { subject: string; body: string } {
   return {
     subject: "An invitation to play at Nashoba Valley Winery",
@@ -106,7 +116,7 @@ export function defaultInvitationEmail(): { subject: string; body: string } {
       "",
       "We have enjoyed your performances at Nashoba Valley Winery, and we would be delighted to welcome you back.",
       "",
-      "This invitation is for Saturdays and Sundays in the Pavilion, from 1:00 PM to 4:00 PM. The fee is $250. Please highlight every date you are available on the calendar. We will assign one of the dates you choose.",
+      "This invitation is for Saturdays and Sundays in the Pavilion, from 1:00 PM to 4:00 PM. The fee is $250. You may highlight more than one day. Submitting your dates is a notice of availability, not a confirmation that you are booked. We will email you if you are scheduled.",
       "",
       "Our music policy: Nashoba Valley Winery is licensed by BMI and ASCAP. Please play only music licensed by BMI or ASCAP. Original music you wrote is welcome. We are not licensed for SESAC, so please do not perform SESAC-only songs.",
       "",
@@ -665,7 +675,8 @@ async function sendInviteEmail(
     <p style="margin:0 0 8px;">
       <a href="${link}" style="display:inline-block;background:#5C2535;color:#F5F5F0;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:600;">Open the calendar</a>
     </p>
-    <p style="margin:8px 0 0;font-size:13px;color:#666;">${escapeHtml(season.location)} · ${escapeHtml(season.daysLabel)} · ${escapeHtml(offer.when)} · ${escapeHtml(offer.fee)}. Burgundy days are still open. Highlight every day you can play, then submit.</p>
+    <p style="margin:8px 0 16px;font-size:13px;color:#666;">${escapeHtml(season.location)} · ${escapeHtml(season.daysLabel)} · ${escapeHtml(offer.when)} · ${escapeHtml(offer.fee)}. Burgundy days are still open. Highlight every day you can play, then submit.</p>
+    <p style="margin:0 0 8px;padding:12px 14px;background:#F5F5F0;border-radius:8px;">You may offer more than one day. Submitting your dates is a notice of availability, not a confirmation that you are booked. We will email you if you are scheduled.</p>
     ${emailCalendarHtml(season, link, taken)}
     <div style="margin:22px 0 0;padding:16px 18px;background:#F5F5F0;border-radius:8px;">
       <p style="margin:0 0 8px;font-weight:600;">Our music policy</p>
@@ -681,7 +692,7 @@ async function sendInviteEmail(
   ${generateBrandedEmailFooter(true)}
 </body>
 </html>`;
-  await sendEmail(email, subject, html, text);
+  await sendMusicEmail(email, subject, html, text);
 }
 
 async function sendConfirmationEmail(
@@ -727,7 +738,154 @@ async function sendConfirmationEmail(
   ${generateBrandedEmailFooter(true)}
 </body>
 </html>`;
-  await sendEmail(email, subject, html, text);
+  await sendMusicEmail(email, subject, html, text);
+}
+
+async function sendDateTakenEmail(name: string, email: string, takenDate: string, remainingDates: string[]): Promise<void> {
+  const when = formatLongDate(takenDate);
+  const remaining = remainingDates.map(formatLongDate);
+  const stillOpen = remaining.length > 0
+    ? `The other ${remaining.length === 1 ? "date" : "dates"} you offered ${remaining.length === 1 ? "is" : "are"} still under consideration: ${remaining.join("; ")}. We will email you if you are scheduled.`
+    : "That was the only date you offered, so this request is no longer open.";
+  const subject = `${when} is already booked`;
+  const text = [
+    `Hi ${name},`,
+    "",
+    `${when} is already booked, so we cannot schedule you that day.`,
+    "",
+    stillOpen,
+  ].join("\n");
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#F5F5F0;">
+  ${generateBrandedEmailHeader("Date already booked", "Your other dates")}
+  <div style="padding:28px 24px;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;color:#333;background:#ffffff;line-height:1.5;">
+    <p style="margin:0 0 16px;">Hi ${escapeHtml(name)},</p>
+    <p style="margin:0 0 16px;"><strong>${escapeHtml(when)}</strong> is already booked, so we cannot schedule you that day.</p>
+    <p style="margin:0;">${escapeHtml(stillOpen)}</p>
+  </div>
+  ${generateBrandedEmailFooter(true)}
+</body>
+</html>`;
+  await sendMusicEmail(email, subject, html, text);
+}
+
+async function notifyOthersDateTaken(bookedMusicianId: number, selectedDate: string): Promise<void> {
+  const requests = await db.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.status, "submitted"));
+  const remainingByMusician = new Map<number, Set<string>>();
+  for (const request of requests) {
+    if (request.musicianId === bookedMusicianId) continue;
+    const dates = parsePreferredDates(request.preferredDates);
+    if (!dates.includes(selectedDate)) continue;
+    const remaining = remainingByMusician.get(request.musicianId) ?? new Set<string>();
+    for (const date of dates) {
+      if (date !== selectedDate) remaining.add(date);
+    }
+    remainingByMusician.set(request.musicianId, remaining);
+  }
+  const musicianIds = Array.from(remainingByMusician.keys());
+  if (musicianIds.length === 0) return;
+  const musicians = await db.select().from(mediaMusicians).where(eq(mediaMusicians.isActive, true));
+  for (const musician of musicians) {
+    if (!remainingByMusician.has(musician.id)) continue;
+    const email = musician.contactEmail?.trim();
+    if (!email) continue;
+    const remaining = Array.from(remainingByMusician.get(musician.id) ?? []).sort();
+    try {
+      await sendDateTakenEmail(musician.name, email, selectedDate, remaining);
+    } catch (error) {
+      console.error(`[music-booking] Could not tell ${musician.name} that ${selectedDate} was booked:`, error);
+    }
+  }
+}
+
+function tomorrowYmd(): string {
+  const [year, month, day] = todayYmd().split("-").map(Number);
+  const next = new Date(year, month - 1, day);
+  next.setDate(next.getDate() + 1);
+  return formatYmd(next);
+}
+
+async function claimAndSendPerformanceReminder(eventId: number): Promise<boolean> {
+  const [claimed] = await db
+    .update(mediaMusicEvents)
+    .set({ reminderSentAt: new Date() })
+    .where(and(eq(mediaMusicEvents.id, eventId), isNull(mediaMusicEvents.reminderSentAt)))
+    .returning();
+  if (!claimed) return false;
+  const [musician] = claimed.musicianId
+    ? await db.select().from(mediaMusicians).where(eq(mediaMusicians.id, claimed.musicianId))
+    : [];
+  const email = musician?.contactEmail?.trim();
+  if (!email) {
+    await db.update(mediaMusicEvents).set({ reminderSentAt: null }).where(eq(mediaMusicEvents.id, eventId));
+    return false;
+  }
+  const when = formatLongDate(claimed.eventDate);
+  const time = claimed.endTime
+    ? `${formatTime12(claimed.startTime)} to ${formatTime12(claimed.endTime)}`
+    : formatTime12(claimed.startTime);
+  const where = claimed.location || PROGRAM.location;
+  const subject = `Reminder: you play tomorrow at Nashoba Valley Winery`;
+  const text = [
+    `Hi ${musician.name},`,
+    "",
+    "This is a reminder that you are scheduled to play at Nashoba Valley Winery tomorrow.",
+    "",
+    when,
+    time,
+    where,
+    "",
+    "Please song-check every song you intend to play, and refrain from taking requests unless you are absolutely sure the song and artist are licensed by BMI or ASCAP.",
+  ].join("\n");
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#F5F5F0;">
+  ${generateBrandedEmailHeader("You play tomorrow", escapeHtml(where))}
+  <div style="padding:28px 24px;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;color:#333;background:#ffffff;line-height:1.5;">
+    <p style="margin:0 0 16px;">Hi ${escapeHtml(musician.name)},</p>
+    <p style="margin:0 0 16px;">This is a reminder that you are scheduled to play at Nashoba Valley Winery tomorrow.</p>
+    <div style="margin:0 0 18px;padding:16px 18px;background:#F5F5F0;border-radius:8px;">
+      <p style="margin:0 0 6px;"><strong>${escapeHtml(when)}</strong></p>
+      <p style="margin:0 0 6px;">${escapeHtml(time)}</p>
+      <p style="margin:0;">${escapeHtml(where)}</p>
+    </div>
+    <p style="margin:0;">Please song-check every song you intend to play, and refrain from taking requests unless you are absolutely sure the song and artist are licensed by BMI or ASCAP.</p>
+  </div>
+  ${generateBrandedEmailFooter(true)}
+</body>
+</html>`;
+  try {
+    await sendMusicEmail(email, subject, html, text);
+    return true;
+  } catch (error) {
+    await db.update(mediaMusicEvents).set({ reminderSentAt: null }).where(eq(mediaMusicEvents.id, eventId));
+    throw error;
+  }
+}
+
+export async function sendTomorrowPerformanceReminders(): Promise<{ sent: number; errors: number }> {
+  const tomorrow = tomorrowYmd();
+  const events = await db
+    .select({ id: mediaMusicEvents.id })
+    .from(mediaMusicEvents)
+    .where(and(
+      eq(mediaMusicEvents.isActive, true),
+      eq(mediaMusicEvents.eventDate, tomorrow),
+      isNull(mediaMusicEvents.reminderSentAt),
+    ));
+  let sent = 0;
+  let errors = 0;
+  for (const event of events) {
+    try {
+      if (await claimAndSendPerformanceReminder(event.id)) sent += 1;
+    } catch (error) {
+      errors += 1;
+      console.error(`[music-booking] Day-before reminder failed for event ${event.id}:`, error);
+    }
+  }
+  console.log(`[music-booking] Day-before reminders: ${sent} sent, ${errors} errors`);
+  return { sent, errors };
 }
 
 export async function approveDateRequest(requestId: number, selectedDate: string): Promise<{ emailSent: boolean; emailError?: string }> {
@@ -803,8 +961,17 @@ export async function approveDateRequest(requestId: number, selectedDate: string
       })
       .where(eq(mediaMusicDateRequests.id, request.id));
 
-    return { musician, season, selectedDate };
+    return { musician, season, selectedDate, eventId: event.id };
   });
+
+  await notifyOthersDateTaken(booked.musician.id, booked.selectedDate);
+  if (booked.selectedDate === tomorrowYmd() && new Date().getHours() >= 8) {
+    try {
+      await claimAndSendPerformanceReminder(booked.eventId);
+    } catch (error) {
+      console.error(`[music-booking] Could not send the day-before reminder for event ${booked.eventId}:`, error);
+    }
+  }
 
   const email = booked.musician.contactEmail?.trim();
   if (!email) return { emailSent: false, emailError: "Musician has no email address" };

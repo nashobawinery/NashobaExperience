@@ -17,6 +17,16 @@ import {
 import { ObjectStorageService } from "./objectStorage";
 import { requireModuleAccess } from "./rbac";
 import { mediaEventVisibilityCutoffYmd } from "./special-calendar";
+import {
+  FoodTruckBookingError,
+  approveFoodTruckDateRequest,
+  createFoodTruckInvitation,
+  declineFoodTruckDateRequest,
+  getFoodTruckBookingOverview,
+  getPublicFoodTruckDatePick,
+  reopenFoodTruckDateRequestForEvent,
+  submitPublicFoodTruckDatePick,
+} from "./food-truck-booking";
 
 const router = Router();
 const requireFoodTruckAccess = requireModuleAccess("media_center");
@@ -128,10 +138,71 @@ router.put("/api/media/food-truck-events/:id", requireFoodTruckAccess, async (re
 router.delete("/api/media/food-truck-events/:id", requireFoodTruckAccess, async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id);
+    await reopenFoodTruckDateRequestForEvent(id);
     await db.delete(mediaFoodTruckEvents).where(eq(mediaFoodTruckEvents.id, id));
     res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+function sendFoodTruckBookingError(res: Response, error: unknown) {
+  if (error instanceof FoodTruckBookingError) {
+    return res.status(error.status).json({ error: error.message });
+  }
+  const message = error instanceof Error ? error.message : "Request failed";
+  return res.status(500).json({ error: message });
+}
+
+router.get("/api/media/food-truck-booking", requireFoodTruckAccess, async (_req: Request, res: Response) => {
+  try {
+    res.json(await getFoodTruckBookingOverview());
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
+  }
+});
+
+router.post("/api/media/food-truck-booking/invitations", requireFoodTruckAccess, async (req: Request, res: Response) => {
+  try {
+    res.json(await createFoodTruckInvitation(req.body));
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
+  }
+});
+
+router.post("/api/media/food-truck-booking/requests/:id/approve", requireFoodTruckAccess, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    res.json(await approveFoodTruckDateRequest(id, String(req.body?.selectedDate || "")));
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
+  }
+});
+
+router.post("/api/media/food-truck-booking/requests/:id/decline", requireFoodTruckAccess, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    await declineFoodTruckDateRequest(id);
+    res.json({ success: true });
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
+  }
+});
+
+router.get("/api/public/food-truck-date-pick/:token", async (req: Request, res: Response) => {
+  try {
+    res.json(await getPublicFoodTruckDatePick(req.params.token));
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
+  }
+});
+
+router.post("/api/public/food-truck-date-pick/:token", async (req: Request, res: Response) => {
+  try {
+    const dates = Array.isArray(req.body?.dates) ? req.body.dates.map(String) : [];
+    res.json(await submitPublicFoodTruckDatePick(req.params.token, dates, req.body?.permitAcknowledged === true));
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
   }
 });
 
