@@ -43,6 +43,7 @@ import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSectio
 import MusicDateBooking, { type MusicBookingOverview } from "@/components/MusicDateBooking";
 import HostPlanCalendar from "@/components/HostPlanCalendar";
 import { PageIntro, TabHelp } from "@/components/PageIntro";
+import { PlanningWalkthrough } from "@/components/PlanningWalkthrough";
 
 function todayYmd(): string {
   const now = new Date();
@@ -72,6 +73,7 @@ export default function MusicManager() {
 
   return (
     <div className="space-y-6">
+      <PlanningWalkthrough />
       <PageIntro
         title="Live Music"
         purpose="This page keeps the Pavilion musicians, the days you will host music, the invitations, and the booked performances. Activities shows these days next to food trucks and events. The list and the bookings stay here."

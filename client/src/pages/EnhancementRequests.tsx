@@ -38,7 +38,7 @@ export default function EnhancementRequests() {
           <div className="flex-1">
             <h1 className="text-2xl font-bold">Enhancement log</h1>
             <p className="text-sm text-muted-foreground max-w-xl">
-              Every signed-in page has Request a change. The page you were on is saved with the request and emailed to the enhancement inbox. Admins answer each request on its own page. You get an email when the status changes, and again when it is finished, with what was done.
+              Every signed-in page has Request a change. A recommendation is emailed to the enhancement inbox, where it can be approved or sent back with comments. Admins can still answer each request on its own page.
             </p>
           </div>
           <Button onClick={() => setOpen((value) => !value)}>{open ? "Close" : "New request"}</Button>

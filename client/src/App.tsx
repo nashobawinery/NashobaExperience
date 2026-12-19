@@ -67,6 +67,7 @@ const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
 const FutureConcepts = lazy(() => import("@/pages/FutureConcepts"));
 const EnhancementRequests = lazy(() => import("@/pages/EnhancementRequests"));
 const EnhancementAnswer = lazy(() => import("@/pages/EnhancementAnswer"));
+const EnhancementReview = lazy(() => import("@/pages/EnhancementReview"));
 const CompanyInfo = lazy(() => import("@/pages/CompanyInfo"));
 const MeetingNotes = lazy(() => import("@/pages/MeetingNotes"));
 const UnsubscribePage = lazy(() => import("@/pages/UnsubscribePage"));
@@ -1109,6 +1110,14 @@ function FutureConceptsRoute() {
   );
 }
 
+function EnhancementReviewRoute() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <EnhancementReview />
+    </Suspense>
+  );
+}
+
 function EnhancementRequestsRoute() {
   const { isLoading, isAuthenticated } = useAuth();
 
@@ -1587,6 +1596,7 @@ function Router() {
         <Route path="/reset-password" component={ResetPasswordRoute} />
         <Route path="/unsubscribe" component={UnsubscribeRoute} />
         <Route path="/future-concepts" component={FutureConceptsRoute} />
+        <Route path="/enhancement-review/:token" component={EnhancementReviewRoute} />
         <Route path="/enhancement-requests/:id" component={EnhancementAnswerRoute} />
         <Route path="/enhancement-requests" component={EnhancementRequestsRoute} />
         <Route path="/operations/:rest*" component={OperationsDashboardRoute} />

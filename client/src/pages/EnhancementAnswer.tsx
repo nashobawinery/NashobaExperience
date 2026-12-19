@@ -128,6 +128,19 @@ function AnswerForm({
             <p className="text-xs text-amber-800">The page this was submitted from was not recorded.</p>
           )}
           <p className="text-sm whitespace-pre-wrap">{initial.description}</p>
+          {initial.recommendation ? (
+            <div className="border-t pt-2 space-y-1">
+              <p className="text-sm font-medium">
+                Recommendation{initial.recommendationRound > 1 ? ` · round ${initial.recommendationRound}` : ""}
+              </p>
+              <p className="text-sm whitespace-pre-wrap">{initial.recommendation}</p>
+              {initial.recommendationApprovedAt ? (
+                <p className="text-xs text-amber-800">
+                  Approved from the review email {new Date(initial.recommendationApprovedAt).toLocaleString()}. Implementation, commit, and push are still waiting.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {initial.cursorApprovedAt ? (
             <p className="text-xs text-muted-foreground">
               Approved for Cursor {new Date(initial.cursorApprovedAt).toLocaleString()}

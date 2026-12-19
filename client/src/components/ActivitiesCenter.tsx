@@ -5,6 +5,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { PageIntro } from "@/components/PageIntro";
+import { PlanningWalkthrough } from "@/components/PlanningWalkthrough";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -169,6 +170,7 @@ export default function ActivitiesCenter({
 
   return (
     <div className="space-y-4">
+      <PlanningWalkthrough />
       <PageIntro
         title="Activities"
         purpose="This page is the shared calendar. It shows live music, food trucks, and special events on the same month so you can see what shares a day and what still needs a decision. Musicians, vendors, invitations, and the event form stay in their own sections."

@@ -43,7 +43,10 @@ export function EnhancementRequestForm({
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/enhancement-requests"] });
       setDescription("");
-      const message = data.emailWarning || "Request saved on the enhancement log. You will get an email when the status changes.";
+      const message = data.emailWarning
+        || (data.recommendationEmailed
+          ? "Request saved. A recommendation was emailed to the enhancement inbox."
+          : "Request saved on the enhancement log. You will get an email when the status changes.");
       setNotice(message);
       onDone?.(message);
     },
