@@ -62,6 +62,7 @@ type ChatMessage = { role: "user" | "assistant"; content: string };
 export function MediaPageHelp({ page }: { page: MediaHelpPage }) {
   const guide = PAGES[page];
   const [videoOpen, setVideoOpen] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -70,6 +71,7 @@ export function MediaPageHelp({ page }: { page: MediaHelpPage }) {
 
   useEffect(() => {
     setVideoOpen(false);
+    setVideoFailed(false);
     setChatOpen(false);
     setQuestion("");
     setMessages([]);
@@ -107,7 +109,10 @@ export function MediaPageHelp({ page }: { page: MediaHelpPage }) {
           <Button
             type="button"
             variant={videoOpen ? "outline" : "default"}
-            onClick={() => setVideoOpen((value) => !value)}
+            onClick={() => {
+              setVideoFailed(false);
+              setVideoOpen((value) => !value);
+            }}
             data-testid="button-page-walkthrough"
           >
             <Play className="w-4 h-4 mr-2" />
@@ -125,16 +130,23 @@ export function MediaPageHelp({ page }: { page: MediaHelpPage }) {
         </div>
       </div>
       {videoOpen && (
-        <video
-          key={guide.video}
-          className="w-full max-w-3xl rounded-md bg-black"
-          controls
-          preload="metadata"
-          src={guide.video}
-          data-testid="video-page-walkthrough"
-        >
-          Your browser cannot play this video.
-        </video>
+        <div className="grid gap-2">
+          <video
+            key={guide.video}
+            className="w-full max-w-3xl rounded-md bg-black"
+            controls
+            playsInline
+            preload="metadata"
+            src={guide.video}
+            onError={() => setVideoFailed(true)}
+            data-testid="video-page-walkthrough"
+          >
+            Your browser cannot play this video.
+          </video>
+          {videoFailed && (
+            <p className="text-sm text-destructive">This video did not load. The file is missing from the site.</p>
+          )}
+        </div>
       )}
       {chatOpen && (
         <div className="space-y-2">
