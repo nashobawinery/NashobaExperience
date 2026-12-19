@@ -9,7 +9,7 @@ import MusicManager from "@/components/MusicManager";
 import FoodTruckManager from "@/components/FoodTruckManager";
 import SpecialEventsManager from "@/components/SpecialEventsManager";
 import ActivitiesCenter from "@/components/ActivitiesCenter";
-import { PlanningWalkthrough } from "@/components/PlanningWalkthrough";
+import { MediaPageHelp } from "@/components/MediaPageHelp";
 import ShelfTalkerPrinter from "@/components/ShelfTalkerPrinter";
 import FlightCardPrinter from "@/components/FlightCardPrinter";
 import { Card } from "@/components/ui/card";
@@ -281,9 +281,7 @@ export default function MediaCenter() {
         )}
       </div>
 
-      {activeSection !== "activities" && activeSection !== "live-music" && activeSection !== "food-trucks" && activeSection !== "special-events" && (
-        <PlanningWalkthrough />
-      )}
+      <MediaPageHelp page={activeSection} />
 
       <div className="flex items-center gap-2 border-b pb-1">
         {canAccessSection("nashobatv") && (

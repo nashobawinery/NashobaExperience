@@ -85,6 +85,7 @@ import { ensureMusicBookingTables } from "./ensure-music-booking";
 import { ensureFoodTruckBookingTables } from "./ensure-food-truck-booking";
 import { ensureHostPlanTables } from "./ensure-host-plan";
 import hostPlanRouter from "./host-plan";
+import mediaPageHelpRouter from "./media-page-help";
 import { z } from "zod";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
 import OpenAI from "openai";
@@ -306,6 +307,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(mediaMusicRouter);
   app.use(mediaFoodTruckRouter);
   app.use(hostPlanRouter);
+  app.use(mediaPageHelpRouter);
   app.use(mediaEventsRouter);
   app.use(mediaFlyerRouter);
   app.use(quickbooksRouter);

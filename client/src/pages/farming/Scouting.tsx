@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { BLOCK_CROPS } from "@shared/farm-block-geometry";
+import { correspondenceTabYears, defaultCorrespondenceYear } from "@shared/farming-scout-years";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -118,6 +119,7 @@ export default function Scouting({ canWrite }: { canWrite: boolean }) {
   const { toast } = useToast();
   const [kind, setKind] = useState<Kind>("farm");
   const [year, setYear] = useState("");
+  const [emailYear, setEmailYear] = useState(() => String(defaultCorrespondenceYear()));
   const [crop, setCrop] = useState("");
   const [problem, setProblem] = useState("");
   const [locationId, setLocationId] = useState("");
@@ -131,10 +133,11 @@ export default function Scouting({ canWrite }: { canWrite: boolean }) {
   const locationsQuery = useQuery<{ locations: LocationRow[] }>({ queryKey: ["/api/farming/locations"] });
   const blocksQuery = useQuery<BlockRow[]>({ queryKey: ["/api/farming/blocks"] });
   const listQuery = useQuery<ReportList>({
-    queryKey: ["/api/farming/scouting/reports", { kind, year, crop, problem, locationId, blockId, q: search }],
+    queryKey: ["/api/farming/scouting/reports", { kind, year: kind === "general" ? emailYear : year, crop, problem, locationId, blockId, q: search }],
     queryFn: async () => {
       const params = new URLSearchParams({ kind });
-      if (year) params.set("year", year);
+      if (kind === "general") params.set("year", emailYear);
+      else if (year) params.set("year", year);
       if (crop) params.set("crop", crop);
       if (problem) params.set("problem", problem);
       if (locationId) params.set("locationId", locationId);
@@ -154,7 +157,8 @@ export default function Scouting({ canWrite }: { canWrite: boolean }) {
   });
 
   const blocksHere = (blocksQuery.data ?? []).filter((block) => block.active && (!locationId || block.locationId === locationId));
-  const filtersOn = Boolean(year || crop || problem || locationId || blockId || search.trim());
+  const filtersOn = Boolean((kind === "farm" && year) || crop || problem || locationId || blockId || search.trim());
+  const emailYears = correspondenceTabYears(new Date(), (listQuery.data?.years ?? []).map((item) => Number(item)));
   const review = listQuery.data?.needsReview;
   const groups = new Map<string, ReportSummary[]>();
   for (const report of listQuery.data?.reports ?? []) {
@@ -221,15 +225,34 @@ export default function Scouting({ canWrite }: { canWrite: boolean }) {
           General season emails ({review?.general.reports ?? 0} reports, {review?.general.findings ?? 0} findings)
         </Button>
       </div>
-      {kind === "general" && <p className="text-sm">General advice, not seen on our farm</p>}
+      {kind === "general" && <p className="text-sm">General advice, not seen on our farm. Kathleen Leahy of Polaris.</p>}
+      {kind === "general" && (
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Correspondence year">
+          {emailYears.map((item) => (
+            <Button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={emailYear === String(item)}
+              className="min-h-11"
+              variant={emailYear === String(item) ? "default" : "outline"}
+              onClick={() => { setEmailYear(String(item)); setOpenId(null); }}
+            >
+              {item}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="grid gap-3 md:grid-cols-3">
+        {kind === "farm" && (
         <label className="grid gap-1 text-sm">Year
           <select className={fieldClass} value={year} onChange={(event) => setYear(event.target.value)}>
             <option value="">All years</option>
             {(listQuery.data?.years ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         </label>
+        )}
         <label className="grid gap-1 text-sm">Crop
           <select className={fieldClass} value={crop} onChange={(event) => setCrop(event.target.value)}>
             <option value="">Any crop</option>
@@ -283,7 +306,7 @@ export default function Scouting({ canWrite }: { canWrite: boolean }) {
       {listQuery.isError && <p className="text-sm text-destructive">{message(listQuery.error as Error)}</p>}
       {!listQuery.isLoading && !listQuery.isError && (listQuery.data?.reports.length ?? 0) === 0 && (
         <div className="grid gap-2">
-          <p className="text-sm">{filtersOn ? "Nothing matches." : "No reports yet."}</p>
+          <p className="text-sm">{filtersOn ? "Nothing matches." : kind === "general" ? `No correspondences for ${emailYear} yet.` : "No reports yet."}</p>
           {filtersOn && <Button type="button" className="min-h-11 w-fit" variant="outline" onClick={clearFilters}>Clear filters</Button>}
         </div>
       )}

@@ -14,7 +14,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageIntro, TabHelp } from "@/components/PageIntro";
-import { PlanningWalkthrough } from "@/components/PlanningWalkthrough";
 import {
   Plus,
   Edit,
@@ -237,7 +236,6 @@ export default function SpecialEventsManager() {
 
   return (
     <div className="space-y-6">
-      <PlanningWalkthrough />
       <PageIntro
         title="Special Events"
         purpose="This page is for a day that is its own event, such as Sip and Shop or a workshop. The event is published on the public events calendar. It can also keep that date off the music plan, the food truck plan, or both."

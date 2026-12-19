@@ -45,8 +45,6 @@ import { PermitFileUpload } from "@/components/PermitFileUpload";
 import FoodTruckDateBooking from "@/components/FoodTruckDateBooking";
 import HostPlanCalendar from "@/components/HostPlanCalendar";
 import { PageIntro, TabHelp } from "@/components/PageIntro";
-import { PlanningWalkthrough } from "@/components/PlanningWalkthrough";
-
 function permitPictureLabel(expiry: string | null | undefined): { text: string; expired: boolean } {
   if (!expiry || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
     return { text: "No expiration date", expired: true };
@@ -91,7 +89,6 @@ export default function FoodTruckManager() {
 
   return (
     <div className="space-y-6">
-      <PlanningWalkthrough />
       <PageIntro
         title="Food Trucks"
         purpose="This page keeps the vendors, the days a food truck will be here, the invitations, and the booked appearances. Activities shows these days next to music and events. The vendor list and the bookings stay here."
