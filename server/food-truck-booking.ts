@@ -1,5 +1,5 @@
 import { randomBytes } from "crypto";
-import { and, asc, desc, eq, gte, isNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
   mediaFoodTruckBookingSeasons,
@@ -160,10 +160,12 @@ export async function getFoodTruckBookingOverview() {
   ]);
   const truckBlocks = await blockedHostDates("food-truck");
   const takenBy = new Map<string, string>();
+  const takenTruckId = new Map<string, number>();
   const bookedIds = new Set<number>();
   const liveEventIds = new Set(events.map((event) => event.id));
   for (const event of events) {
     if (!takenBy.has(event.eventDate)) takenBy.set(event.eventDate, event.truckName || event.title);
+    if (event.foodTruckId && !takenTruckId.has(event.eventDate)) takenTruckId.set(event.eventDate, event.foodTruckId);
     if (event.foodTruckId) bookedIds.add(event.foodTruckId);
   }
   const invitationById = new Map(invitations.map((invitation) => [invitation.id, invitation]));
@@ -206,25 +208,34 @@ export async function getFoodTruckBookingOverview() {
       .map((request) => {
         const invitation = invitationById.get(request.seasonId);
         const truck = truckById.get(request.foodTruckId);
-        const open = new Set(invitation ? openDatesFor(invitation) : []);
-        const truckBooked = events.some((event) => event.foodTruckId === request.foodTruckId && open.has(event.eventDate));
+        const preferred = parseDates(request.preferredDates);
         const today = todayYmd();
+        const bookedHere = preferred.some((date) => takenTruckId.get(date) === request.foodTruckId);
         return {
           id: request.id,
           truckName: truck?.name || "Food truck",
           contactEmail: truck?.contactEmail || null,
           invitationName: invitation?.name || "Invitation",
           permitAcknowledged: request.permitAcknowledged,
-          booked: truckBooked && request.foodTruckEventId != null && liveEventIds.has(request.foodTruckEventId),
-          dates: parseDates(request.preferredDates).map((date) => {
+          booked: bookedHere || (request.foodTruckEventId != null && liveEventIds.has(request.foodTruckEventId)),
+          dates: preferred.map((date) => {
             const takenName = takenBy.get(date) || null;
-            const onCalendar = open.has(date) && date >= today && !truckBlocks.has(date);
-            const available = onCalendar && !takenName && !truckBooked;
+            const mine = takenTruckId.get(date) === request.foodTruckId;
+            const takenByOther = Boolean(takenName) && !mine;
+            const past = date < today;
+            const available = !past && !mine && !takenByOther && !truckBlocks.has(date);
             const hours = hoursForFoodTruckDate(date);
-            const label = !onCalendar ? "Not open" : takenName ? `Already accepted · ${takenName}` : truckBooked ? "Already booked" : "Available";
+            const canBook = available && Boolean(hours);
+            const label = past || truckBlocks.has(date) || !hours
+              ? "Not open"
+              : mine
+                ? "Booked"
+                : takenByOther
+                  ? `Already accepted · ${takenName}`
+                  : "Available";
             return {
               date,
-              available,
+              available: canBook,
               label,
               hoursLabel: hours ? `${formatTime12(hours.startTime)}–${formatTime12(hours.endTime)}` : "",
             };
@@ -383,7 +394,6 @@ async function loadByToken(token: string) {
 
 export async function getPublicFoodTruckDatePick(token: string) {
   const loaded = await loadByToken(token);
-  const taken = new Set(loaded.events.map((event) => event.eventDate));
   const today = todayYmd();
   const truckBlocks = await blockedHostDates("food-truck");
   const plannedRows = await datesInRange("food-truck", loaded.season.startDate, loaded.season.endDate);
@@ -392,6 +402,10 @@ export async function getPublicFoodTruckDatePick(token: string) {
     truckName: loaded.truck.name,
     status: loaded.request.status,
     selectedDate: loaded.request.selectedDate,
+    bookedDates: loaded.events
+      .filter((event) => event.foodTruckId === loaded.truck.id)
+      .map((event) => event.eventDate)
+      .sort(),
     preferredDates: parseDates(loaded.request.preferredDates),
     permitAcknowledged: loaded.request.permitAcknowledged,
     letter: fillLetter(loaded.season.emailBody || "", loaded.truck.name),
@@ -403,21 +417,29 @@ export async function getPublicFoodTruckDatePick(token: string) {
       endDate: loaded.season.endDate,
       daysLabel: daysLabel(loaded.season.daysOfWeek),
     },
-    dates: openDatesFor(loaded.season)
+    dates: Array.from(new Set([
+      ...openDatesFor(loaded.season),
+      ...parseDates(loaded.request.preferredDates),
+    ]))
       .filter((date) => date >= today && !truckBlocks.has(date))
+      .sort()
       .map((date) => {
         const planned = plannedByDate.get(date);
         const hours = planned
           ? { startTime: planned.startTime, endTime: planned.endTime }
           : hoursForFoodTruckDate(date);
+        const holder = loaded.events.find((event) => event.eventDate === date);
+        const mine = holder?.foodTruckId === loaded.truck.id;
         return {
           date,
-          taken: taken.has(date),
+          taken: Boolean(holder) && !mine,
+          mine,
           startTime: hours?.startTime || "",
           endTime: hours?.endTime || "",
           hoursLabel: hours ? `${formatTime12(hours.startTime)}–${formatTime12(hours.endTime)}` : "",
         };
-      }),
+      })
+      .filter((slot) => slot.hoursLabel || slot.mine),
   };
 }
 
@@ -426,16 +448,18 @@ export async function submitPublicFoodTruckDatePick(token: string, dates: string
   const unique = Array.from(new Set(dates));
   if (unique.length === 0) throw new FoodTruckBookingError(400, "Pick at least one date");
   const loaded = await loadByToken(token);
-  if (loaded.request.status === "approved") throw new FoodTruckBookingError(400, "A date has already been booked for you");
   const today = todayYmd();
   const truckBlocks = await blockedHostDates("food-truck");
   const open = new Set(openDatesFor(loaded.season).filter((date) => !truckBlocks.has(date)));
-  const taken = new Set(loaded.events.map((event) => event.eventDate));
-  const blocked = unique.filter((date) => !open.has(date) || date < today || taken.has(date));
+  const preferred = new Set(parseDates(loaded.request.preferredDates));
+  const mine = new Set(loaded.events.filter((event) => event.foodTruckId === loaded.truck.id).map((event) => event.eventDate));
+  const takenByOther = new Set(loaded.events.filter((event) => event.foodTruckId !== loaded.truck.id).map((event) => event.eventDate));
+  const chosen = Array.from(new Set([...unique, ...mine]));
+  const blocked = chosen.filter((date) => date < today || truckBlocks.has(date) || takenByOther.has(date) || (!hoursForFoodTruckDate(date) && !mine.has(date)) || (!open.has(date) && !mine.has(date) && !preferred.has(date)));
   if (blocked.length > 0) throw new FoodTruckBookingError(400, `These dates are not open: ${blocked.map(formatLongDate).join(", ")}`);
   await db.update(mediaFoodTruckDateRequests).set({
-    preferredDates: JSON.stringify(unique.slice().sort()),
-    status: "submitted",
+    preferredDates: JSON.stringify(chosen.slice().sort()),
+    status: mine.size > 0 ? "approved" : "submitted",
     submittedAt: new Date(),
     permitAcknowledged: true,
   }).where(eq(mediaFoodTruckDateRequests.id, loaded.request.id));
@@ -443,7 +467,7 @@ export async function submitPublicFoodTruckDatePick(token: string, dates: string
 }
 
 async function notifyOthers(bookedTruckId: number, selectedDate: string) {
-  const requests = await db.select().from(mediaFoodTruckDateRequests).where(eq(mediaFoodTruckDateRequests.status, "submitted"));
+  const requests = await db.select().from(mediaFoodTruckDateRequests).where(inArray(mediaFoodTruckDateRequests.status, ["submitted", "approved"]));
   const remaining = new Map<number, Set<string>>();
   for (const request of requests) {
     if (request.foodTruckId === bookedTruckId) continue;
@@ -479,22 +503,20 @@ export async function approveFoodTruckDateRequest(requestId: number, selectedDat
   if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) throw new FoodTruckBookingError(400, "Choose a date");
   const booked = await db.transaction(async (tx) => {
     const [request] = await tx.select().from(mediaFoodTruckDateRequests).where(eq(mediaFoodTruckDateRequests.id, requestId));
-    if (!request || request.status !== "submitted") throw new FoodTruckBookingError(400, "This food truck has not submitted dates yet");
+    if (!request || (request.status !== "submitted" && request.status !== "approved")) throw new FoodTruckBookingError(400, "This food truck has not submitted dates yet");
     if (!parseDates(request.preferredDates).includes(selectedDate)) throw new FoodTruckBookingError(400, "Choose one of the dates this food truck submitted");
     const [season] = await tx.select().from(mediaFoodTruckBookingSeasons).where(eq(mediaFoodTruckBookingSeasons.id, request.seasonId));
     if (!season) throw new FoodTruckBookingError(400, "Invitation not found");
     const truckBlocks = await blockedHostDates("food-truck");
     const planned = await planHoursForDate("food-truck", selectedDate);
     const hours = planned || hoursForFoodTruckDate(selectedDate);
-    const offered = new Set(openDatesFor(season));
-    if (!hours || !offered.has(selectedDate) || truckBlocks.has(selectedDate)) throw new FoodTruckBookingError(400, "That date is not open on this invitation");
+    if (!hours || truckBlocks.has(selectedDate) || selectedDate < todayYmd()) throw new FoodTruckBookingError(400, "That date is not open on this invitation");
     const events = await tx.select().from(mediaFoodTruckEvents).where(and(
       eq(mediaFoodTruckEvents.isActive, true),
       gte(mediaFoodTruckEvents.eventDate, season.startDate),
       lte(mediaFoodTruckEvents.eventDate, season.endDate),
     ));
     if (events.some((event) => event.eventDate === selectedDate)) throw new FoodTruckBookingError(409, "That date is already booked");
-    if (events.some((event) => event.foodTruckId === request.foodTruckId && offered.has(event.eventDate))) throw new FoodTruckBookingError(409, "This food truck is already on the schedule for this invitation");
     const [truck] = await tx.select().from(mediaFoodTrucks).where(eq(mediaFoodTrucks.id, request.foodTruckId));
     if (!truck) throw new FoodTruckBookingError(400, "Food truck not found");
     const [event] = await tx.insert(mediaFoodTruckEvents).values({
@@ -540,11 +562,32 @@ export async function declineFoodTruckDateRequest(requestId: number) {
 
 export async function reopenFoodTruckDateRequestForEvent(eventId: number) {
   if (!Number.isInteger(eventId) || eventId <= 0) return;
-  await db.update(mediaFoodTruckDateRequests).set({
-    status: "submitted",
-    selectedDate: null,
-    foodTruckEventId: null,
-  }).where(and(eq(mediaFoodTruckDateRequests.foodTruckEventId, eventId), eq(mediaFoodTruckDateRequests.status, "approved")));
+  const [event] = await db.select().from(mediaFoodTruckEvents).where(eq(mediaFoodTruckEvents.id, eventId));
+  if (!event?.foodTruckId) return;
+  const requests = await db.select().from(mediaFoodTruckDateRequests).where(and(
+    eq(mediaFoodTruckDateRequests.foodTruckId, event.foodTruckId),
+    eq(mediaFoodTruckDateRequests.status, "approved"),
+  ));
+  const remainingEvents = await db.select({ id: mediaFoodTruckEvents.id, eventDate: mediaFoodTruckEvents.eventDate })
+    .from(mediaFoodTruckEvents)
+    .where(and(eq(mediaFoodTruckEvents.foodTruckId, event.foodTruckId), eq(mediaFoodTruckEvents.isActive, true)));
+  for (const request of requests) {
+    const preferred = parseDates(request.preferredDates);
+    if (request.foodTruckEventId !== eventId && !preferred.includes(event.eventDate)) continue;
+    const stillBooked = remainingEvents.filter((row) => row.id !== eventId && preferred.includes(row.eventDate));
+    if (stillBooked.length === 0) {
+      await db.update(mediaFoodTruckDateRequests).set({
+        status: "submitted",
+        selectedDate: null,
+        foodTruckEventId: null,
+      }).where(eq(mediaFoodTruckDateRequests.id, request.id));
+    } else if (request.foodTruckEventId === eventId) {
+      await db.update(mediaFoodTruckDateRequests).set({
+        selectedDate: stillBooked[0].eventDate,
+        foodTruckEventId: stillBooked[0].id,
+      }).where(eq(mediaFoodTruckDateRequests.id, request.id));
+    }
+  }
 }
 
 export async function sendTomorrowFoodTruckReminders() {

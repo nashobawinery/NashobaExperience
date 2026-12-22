@@ -1,5 +1,5 @@
 import { randomBytes } from "crypto";
-import { and, asc, desc, eq, gte, isNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
   mediaMusicBookingSeasons,
@@ -335,12 +335,14 @@ export async function getBookingOverview(): Promise<BookingOverview> {
       .where(and(eq(mediaMusicEvents.isActive, true), gte(mediaMusicEvents.eventDate, todayYmd()))),
   ]);
   const takenBy = new Map<string, string>();
+  const takenMusicianId = new Map<string, number>();
   const bookedMusicianIds = new Set<number>();
   const liveEventIds = new Set<number>();
   const musicBlocks = await blockedHostDates("music");
   for (const event of events) {
     const name = event.musicianName || event.title;
     if (!takenBy.has(event.eventDate)) takenBy.set(event.eventDate, name);
+    if (event.musicianId && !takenMusicianId.has(event.eventDate)) takenMusicianId.set(event.eventDate, event.musicianId);
     if (event.musicianId) bookedMusicianIds.add(event.musicianId);
     liveEventIds.add(event.id);
   }
@@ -384,26 +386,29 @@ export async function getBookingOverview(): Promise<BookingOverview> {
       .map((request) => {
         const invitation = invitationById.get(request.seasonId);
         const musician = musicianById.get(request.musicianId);
-        const open = new Set(invitation ? seasonDateList(invitation).filter((date) => !musicBlocks.has(date)) : []);
-        const musicianBooked = bookedMusicianIds.has(request.musicianId);
+        const musicianName = musician?.name || "Musician";
+        const preferred = parsePreferredDates(request.preferredDates);
         const today = todayYmd();
+        const bookedHere = preferred.some((date) => takenMusicianId.get(date) === request.musicianId);
         return {
           id: request.id,
-          musicianName: musician?.name || "Musician",
+          musicianName,
           contactEmail: musician?.contactEmail || null,
           invitationName: invitation?.name || "Invitation",
           licensingAcknowledged: request.licensingAcknowledged,
-          booked: musicianBooked && request.musicEventId != null && liveEventIds.has(request.musicEventId),
-          dates: parsePreferredDates(request.preferredDates).map((date) => {
+          booked: bookedHere || (request.musicEventId != null && liveEventIds.has(request.musicEventId)),
+          dates: preferred.map((date) => {
             const takenName = takenBy.get(date) || null;
-            const onCalendar = open.has(date) && date >= today;
-            const available = onCalendar && !takenName && !musicianBooked;
-            const label = !onCalendar
+            const mine = takenMusicianId.get(date) === request.musicianId;
+            const takenByOther = Boolean(takenName) && !mine;
+            const past = date < today;
+            const available = !past && !mine && !takenByOther && !musicBlocks.has(date);
+            const label = past || musicBlocks.has(date)
               ? "Not open"
-              : takenName
-                ? `Already accepted · ${takenName}`
-                : musicianBooked
-                  ? "Already booked"
+              : mine
+                ? "Booked"
+                : takenByOther
+                  ? `Already accepted · ${takenName}`
                   : "Available";
             return { date, available, takenBy: takenName, label };
           }),
@@ -793,7 +798,7 @@ async function sendDateTakenEmail(name: string, email: string, takenDate: string
 }
 
 async function notifyOthersDateTaken(bookedMusicianId: number, selectedDate: string): Promise<void> {
-  const requests = await db.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.status, "submitted"));
+  const requests = await db.select().from(mediaMusicDateRequests).where(inArray(mediaMusicDateRequests.status, ["submitted", "approved"]));
   const remainingByMusician = new Map<number, Set<string>>();
   for (const request of requests) {
     if (request.musicianId === bookedMusicianId) continue;
@@ -918,10 +923,6 @@ export async function approveDateRequest(requestId: number, selectedDate: string
   const booked = await db.transaction(async (tx) => {
     const [request] = await tx.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.id, requestId));
     if (!request) throw new MusicBookingError(404, "Date request not found");
-    if (request.status === "approved" && request.musicEventId) {
-      const [existingEvent] = await tx.select({ id: mediaMusicEvents.id }).from(mediaMusicEvents).where(and(eq(mediaMusicEvents.id, request.musicEventId), eq(mediaMusicEvents.isActive, true)));
-      if (existingEvent) throw new MusicBookingError(400, "This musician is already booked");
-    }
     if (request.status !== "submitted" && request.status !== "approved") throw new MusicBookingError(400, "This musician has not submitted dates yet");
     const preferred = parsePreferredDates(request.preferredDates);
     if (!preferred.includes(selectedDate)) {
@@ -931,8 +932,7 @@ export async function approveDateRequest(requestId: number, selectedDate: string
     const [season] = await tx.select().from(mediaMusicBookingSeasons).where(eq(mediaMusicBookingSeasons.id, request.seasonId));
     if (!season) throw new MusicBookingError(400, "Booking season not found");
     const musicBlocks = await blockedHostDates("music");
-    const open = seasonDateList(season).filter((date) => !musicBlocks.has(date));
-    if (!open.includes(selectedDate)) throw new MusicBookingError(400, "That date is not open in this invitation");
+    if (musicBlocks.has(selectedDate)) throw new MusicBookingError(400, "That date is not open in this invitation");
     if (selectedDate < todayYmd()) throw new MusicBookingError(400, "That date has already passed");
 
     const events = await tx
@@ -952,9 +952,6 @@ export async function approveDateRequest(requestId: number, selectedDate: string
       );
     if (events.some((event) => event.eventDate === selectedDate)) {
       throw new MusicBookingError(409, "That date is already booked");
-    }
-    if (events.some((event) => event.musicianId === request.musicianId)) {
-      throw new MusicBookingError(409, "This musician is already on the schedule for this season");
     }
 
     const [musician] = await tx.select().from(mediaMusicians).where(eq(mediaMusicians.id, request.musicianId));
@@ -1008,14 +1005,32 @@ export async function approveDateRequest(requestId: number, selectedDate: string
 
 export async function reopenDateRequestForEvent(eventId: number): Promise<void> {
   if (!Number.isInteger(eventId) || eventId <= 0) return;
-  await db
-    .update(mediaMusicDateRequests)
-    .set({
-      status: "submitted",
-      selectedDate: null,
-      musicEventId: null,
-    })
-    .where(and(eq(mediaMusicDateRequests.musicEventId, eventId), eq(mediaMusicDateRequests.status, "approved")));
+  const [event] = await db.select().from(mediaMusicEvents).where(eq(mediaMusicEvents.id, eventId));
+  if (!event?.musicianId) return;
+  const requests = await db
+    .select()
+    .from(mediaMusicDateRequests)
+    .where(and(eq(mediaMusicDateRequests.musicianId, event.musicianId), eq(mediaMusicDateRequests.status, "approved")));
+  const remainingEvents = await db
+    .select({ id: mediaMusicEvents.id, eventDate: mediaMusicEvents.eventDate })
+    .from(mediaMusicEvents)
+    .where(and(eq(mediaMusicEvents.musicianId, event.musicianId), eq(mediaMusicEvents.isActive, true)));
+  for (const request of requests) {
+    const preferred = parsePreferredDates(request.preferredDates);
+    if (request.musicEventId !== eventId && !preferred.includes(event.eventDate)) continue;
+    const stillBooked = remainingEvents.filter((row) => row.id !== eventId && preferred.includes(row.eventDate));
+    if (stillBooked.length === 0) {
+      await db
+        .update(mediaMusicDateRequests)
+        .set({ status: "submitted", selectedDate: null, musicEventId: null })
+        .where(eq(mediaMusicDateRequests.id, request.id));
+    } else if (request.musicEventId === eventId) {
+      await db
+        .update(mediaMusicDateRequests)
+        .set({ selectedDate: stillBooked[0].eventDate, musicEventId: stillBooked[0].id })
+        .where(eq(mediaMusicDateRequests.id, request.id));
+    }
+  }
 }
 
 export async function declineDateRequest(requestId: number, reviewNotes?: string): Promise<void> {
@@ -1050,8 +1065,9 @@ export type PublicDatePick = {
     endDate: string;
     daysLabel: string;
   };
-  dates: { date: string; taken: boolean }[];
+  dates: { date: string; taken: boolean; mine?: boolean }[];
   licensingAcknowledged: boolean;
+  bookedDates: string[];
   letter: string;
 };
 
@@ -1073,8 +1089,21 @@ export async function getPublicDatePick(token: string): Promise<PublicDatePick> 
       endDate: loaded.season.endDate,
       daysLabel: daysLabel(loaded.season.daysOfWeek),
     },
-    dates: slots.filter((slot) => !slot.past).map((slot) => ({ date: slot.date, taken: slot.taken })),
+    dates: Array.from(new Set([
+      ...slots.filter((slot) => !slot.past).map((slot) => slot.date),
+      ...parsePreferredDates(loaded.request.preferredDates).filter((date) => date >= todayYmd() && !musicBlocks.has(date)),
+    ]))
+      .sort()
+      .map((date) => {
+        const holder = loaded.events.find((event) => event.eventDate === date);
+        const mine = holder?.musicianId === loaded.musician.id;
+        return { date, taken: Boolean(holder) && !mine, mine };
+      }),
     licensingAcknowledged: loaded.request.licensingAcknowledged,
+    bookedDates: loaded.events
+      .filter((event) => event.musicianId === loaded.musician.id)
+      .map((event) => event.eventDate)
+      .sort(),
     letter: fillLetter(loaded.season.emailBody || "", loaded.musician.name),
   };
 }
@@ -1090,30 +1119,24 @@ export async function submitPublicDatePick(token: string, dates: string[], licen
   }
 
   const loaded = await loadByToken(token);
-  if (loaded.request.status === "approved") {
-    throw new MusicBookingError(400, "A date has already been booked for you");
-  }
   const today = todayYmd();
   const musicBlocks = await blockedHostDates("music");
   const open = new Set(seasonDateList(loaded.season).filter((date) => !musicBlocks.has(date)));
-  const taken = new Set(slotList(loaded.season, loaded.events).filter((slot) => slot.taken).map((slot) => slot.date));
-  const blocked = unique.filter((date) => !open.has(date) || date < today || taken.has(date));
+  const preferred = new Set(parsePreferredDates(loaded.request.preferredDates));
+  const mine = new Set(loaded.events.filter((event) => event.musicianId === loaded.musician.id).map((event) => event.eventDate));
+  const takenByOther = new Set(loaded.events.filter((event) => event.musicianId !== loaded.musician.id).map((event) => event.eventDate));
+  const chosen = Array.from(new Set([...unique, ...mine]));
+  const blocked = chosen.filter((date) => date < today || musicBlocks.has(date) || takenByOther.has(date) || (!open.has(date) && !mine.has(date) && !preferred.has(date)));
   if (blocked.length > 0) {
     throw new MusicBookingError(400, `These dates are not open: ${blocked.map(formatLongDate).join(", ")}`);
   }
-  if (loaded.events.some((event) => event.musicianId === loaded.musician.id)) {
-    throw new MusicBookingError(400, "You are already booked for this season");
-  }
-
   await db
     .update(mediaMusicDateRequests)
     .set({
-      preferredDates: JSON.stringify(unique.slice().sort()),
-      status: "submitted",
+      preferredDates: JSON.stringify(chosen.slice().sort()),
+      status: mine.size > 0 ? "approved" : "submitted",
       submittedAt: new Date(),
-      selectedDate: null,
       reviewNotes: null,
-      reviewedAt: null,
       licensingAcknowledged: true,
     })
     .where(eq(mediaMusicDateRequests.id, loaded.request.id));

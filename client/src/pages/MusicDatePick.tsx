@@ -9,12 +9,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CheckCircle, ExternalLink, Music } from "lucide-react";
 
-type DateSlot = { date: string; taken: boolean };
+type DateSlot = { date: string; taken: boolean; mine?: boolean };
 
 type PublicDatePick = {
   musicianName: string;
   status: string;
   selectedDate: string | null;
+  bookedDates?: string[];
   preferredDates: string[];
   licensingAcknowledged: boolean;
   season: {
@@ -125,7 +126,7 @@ export default function MusicDatePick() {
       setAgreed(true);
       setJustSaved(true);
       queryClient.setQueryData([`/api/public/music-date-pick/${token}`], saved);
-      toast({ title: "Dates sent", description: "We will assign one of the dates you highlighted." });
+      toast({ title: "Dates sent", description: "We will email you for each date you are booked." });
     },
     onError: (err: Error) => toast({ title: "Could not send those dates", description: err.message, variant: "destructive" }),
   });
@@ -134,6 +135,8 @@ export default function MusicDatePick() {
   const offered = new Map((data?.dates || []).map((slot) => [slot.date, slot]));
 
   const toggle = (date: string) => {
+    const slot = offered.get(date);
+    if (!slot || slot.taken || slot.mine) return;
     setSelected((prev) => prev.includes(date) ? prev.filter((item) => item !== date) : [...prev, date]);
     setJustSaved(false);
   };
@@ -172,7 +175,16 @@ export default function MusicDatePick() {
             <CardContent className="p-6 space-y-2">
               <CheckCircle className="w-8 h-8 text-primary" />
               <h2 className="text-lg font-semibold">You're booked, {data.musicianName}</h2>
-              <p data-testid="text-booked-date">{data.selectedDate ? formatLong(data.selectedDate) : "Your date is on the music schedule."}</p>
+              {(data.bookedDates && data.bookedDates.length > 0 ? data.bookedDates : data.selectedDate ? [data.selectedDate] : []).length > 0 ? (
+                (data.bookedDates && data.bookedDates.length > 0 ? data.bookedDates : [data.selectedDate!]).map((date) => (
+                  <p key={date} data-testid="text-booked-date">{formatLong(date)}</p>
+                ))
+              ) : (
+                <p data-testid="text-booked-date">Your date is on the music schedule.</p>
+              )}
+              <p className="text-sm text-muted-foreground">
+                Dates that are not assigned to another musician stay open below. We will email you if you are scheduled.
+              </p>
               <p className="text-sm text-muted-foreground">
                 {formatTime12(season.startTime)}–{formatTime12(season.endTime)} · {season.location} · {formatFee(season.feeCents)}
               </p>
@@ -183,7 +195,7 @@ export default function MusicDatePick() {
           </Card>
         )}
 
-        {data && season && data.status !== "approved" && (
+        {data && season && (
           <>
             <Card>
               <CardContent className="p-5 space-y-3 text-sm leading-relaxed">
@@ -198,7 +210,7 @@ export default function MusicDatePick() {
                     <p>
                       Performances are in the {season.location} on {season.daysLabel}, {formatMonthDay(season.startDate)} through {formatMonthDay(season.endDate)}, from {formatTime12(season.startTime)} to {formatTime12(season.endTime)}. The fee is {formatFee(season.feeCents)}.
                     </p>
-                    <p>Highlight every date you are available. We will assign one of the dates you choose.</p>
+                    <p>Highlight every date you are available. We may book more than one of the dates you choose.</p>
                   </>
                 )}
                 {data.status === "declined" && (
@@ -246,15 +258,17 @@ export default function MusicDatePick() {
                                 key={cell}
                                 type="button"
                                 aria-pressed={highlighted}
-                                disabled={slot.taken}
-                                title={slot.taken ? "Already booked" : formatLong(cell)}
+                                disabled={slot.taken || slot.mine}
+                                title={slot.taken ? "Already booked" : slot.mine ? "You're booked this day" : formatLong(cell)}
                                 onClick={() => toggle(cell)}
                                 className={`aspect-square rounded-md text-sm ${
                                   slot.taken
                                     ? "bg-muted text-muted-foreground cursor-not-allowed"
-                                    : highlighted
-                                      ? "bg-primary text-primary-foreground font-semibold"
-                                      : "border hover:bg-accent"
+                                    : slot.mine
+                                      ? "bg-primary/20 text-primary font-semibold cursor-default"
+                                      : highlighted
+                                        ? "bg-primary text-primary-foreground font-semibold"
+                                        : "border hover:bg-accent"
                                 }`}
                                 data-testid={`checkbox-pick-${cell}`}
                               >
@@ -269,8 +283,8 @@ export default function MusicDatePick() {
                 </div>
                 <p className="text-sm text-muted-foreground">
                   {selected.length === 0
-                    ? "Click the days you can play. You may offer more than one day. Days that are already booked stay gray."
-                    : `${selected.length} ${selected.length === 1 ? "day" : "days"} highlighted. Gray days were already accepted.`}
+                    ? "Click the days you can play. You may offer more than one day. A day stays gray only when another musician is already booked."
+                    : `${selected.length} ${selected.length === 1 ? "day" : "days"} highlighted. Gray days are assigned to another musician.`}
                 </p>
                 <p className="text-sm" data-testid="text-availability-notice">
                   Submitting these dates is a notice of availability, not a confirmation. We will email you if you are scheduled.
@@ -315,7 +329,7 @@ export default function MusicDatePick() {
                   disabled={selected.length === 0 || !agreed || submitMutation.isPending}
                   data-testid="button-submit-dates"
                 >
-                  {data.status === "submitted" || justSaved ? "Update my dates" : "Submit my dates"}
+                  {data.status === "submitted" || data.status === "approved" || justSaved ? "Update my dates" : "Submit my dates"}
                 </Button>
               </form>
             )}

@@ -368,7 +368,7 @@ export default function MusicDateBooking() {
         <TabsContent value="inbox" className="mt-4 space-y-3">
         <h3 className="font-semibold">Inbox</h3>
         {data.inbox.length === 0 ? (
-          <p className="text-sm text-muted-foreground" data-testid="text-inbox-empty">Replies show up here with an approve button on each open date.</p>
+          <p className="text-sm text-muted-foreground" data-testid="text-inbox-empty">Replies show up here with an approve button on each open date. A musician can be booked on more than one open date.</p>
         ) : (
           data.inbox.map((item) => (
             <Card key={item.id} data-testid={`card-inbox-${item.id}`}>

@@ -73,7 +73,7 @@ const statusLabels: Record<ModuleStatus, string> = {
 const NAV_GROUPS: { id: string; title: string; keys: string[] }[] = [
   { id: "guest", title: "Guest Experience", keys: ["tasting", "reservations", "apple_game", "experience"] },
   { id: "support", title: "Customer Support", keys: ["support"] },
-  { id: "marketing", title: "Marketing", keys: ["media_center", "media_library", "rcc", "command_center"] },
+  { id: "marketing", title: "Marketing", keys: ["media_center", "media_library", "marketing", "rcc", "command_center"] },
   { id: "operations", title: "Operations", keys: ["operations", "farming", "cellartraks", "b2b", "department_calendar", "compliance", "maintenance"] },
   { id: "staff", title: "Staff Management", keys: ["staff_dashboard", "staff_reporting", "sop", "lms", "hr"] },
   { id: "finance", title: "Finance", keys: ["accounting", "reports"] },
@@ -258,7 +258,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
       }),
   })).filter((group) => group.modules.length > 0);
 
-  const modulesWithoutAdminSuffix = ['/command-center', '/cellartraks', '/media-center', '/farming', '/sop'];
+  const modulesWithoutAdminSuffix = ['/command-center', '/marketing', '/cellartraks', '/media-center', '/farming', '/sop'];
 
   const navigateToModule = (routePrefix: string, status: ModuleStatus, moduleKey: string) => {
     if (!hasModuleAccess(moduleKey)) {

@@ -5738,6 +5738,23 @@ export const insertCcQuickPromotionSchema = createInsertSchema(ccQuickPromotions
 export type InsertCcQuickPromotion = z.infer<typeof insertCcQuickPromotionSchema>;
 export type CcQuickPromotion = typeof ccQuickPromotions.$inferSelect;
 
+export const marketingPlans = pgTable("marketing_plans", {
+  id: serial("id").primaryKey(),
+  year: integer("year").notNull(),
+  growthTargetPct: integer("growth_target_pct").notNull().default(25),
+  tribe: text("tribe").notNull(),
+  promise: text("promise").notNull(),
+  remarkable: text("remarkable").notNull(),
+  willNot: text("will_not").notNull(),
+  levers: text("levers").notNull(),
+  quarters: text("quarters").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("idx_marketing_plans_year").on(table.year),
+]);
+
+export type MarketingPlanRow = typeof marketingPlans.$inferSelect;
+
 // ============= Enhancement Requests Module =============
 export const enhancementRequests = pgTable("enhancement_requests", {
   id: serial("id").primaryKey(),

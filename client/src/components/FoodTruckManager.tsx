@@ -95,7 +95,7 @@ export default function FoodTruckManager() {
         steps={[
           "Approve a truck on Submissions, or add it on Food Trucks. It needs an email before it can be invited, and a Nashoba Board of Health permit on file.",
           "On Planning, set the hours for each weekday, then click the dates you will host. Friday, Saturday, and Sunday start with the usual hours. Other days stay closed until you set hours.",
-          "On Invitations, choose a period and the trucks. The email offers the planned days in that period. Approve one date to book that truck.",
+          "On Invitations, choose a period and the trucks. The email offers the planned days in that period. Approve each open date you want to book.",
           "The appearance appears on Schedule. Delete it there if the date should open again. An annual permit runs through October 31. Every other permit must be on file 30 days before the date.",
         ]}
       />

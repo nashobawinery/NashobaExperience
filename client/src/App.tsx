@@ -143,6 +143,7 @@ const BoomerangDashboard = lazy(() => import("@/pages/reactivation/BoomerangDash
 
 // Lazy load unified Command Center
 const CommandCenter = lazy(() => import("@/pages/command-center/CommandCenter"));
+const Marketing = lazy(() => import("@/pages/Marketing"));
 
 // Lazy load Toast Connect module
 const ToastConnect = lazy(() => import("@/pages/toast-connect/ToastConnect"));
@@ -674,6 +675,17 @@ function CommandCenterRoute() {
   return (
     <ModuleErrorBoundary moduleName="Command Center">
       <Suspense fallback={<PageLoader />}><CommandCenter /></Suspense>
+    </ModuleErrorBoundary>
+  );
+}
+
+function MarketingRoute() {
+  const { isLoading, isAdmin } = useAuth();
+  if (isLoading) return <PageLoader />;
+  if (!isAdmin) return <Redirect to="/" />;
+  return (
+    <ModuleErrorBoundary moduleName="Marketing">
+      <Suspense fallback={<PageLoader />}><Marketing /></Suspense>
     </ModuleErrorBoundary>
   );
 }
@@ -1577,6 +1589,7 @@ function Router() {
         <Route path="/rcc/admin" component={RccDashboardRoute} />
         <Route path="/boomerang" component={BoomerangDashboardRoute} />
         <Route path="/boomerang/admin" component={BoomerangDashboardRoute} />
+        <Route path="/marketing" component={MarketingRoute} />
         <Route path="/command-center" component={CommandCenterRoute} />
         <Route path="/cellartraks" component={CellarTraksRoute} />
         <Route path="/music/dates/:token" component={MusicDatePickRoute} />

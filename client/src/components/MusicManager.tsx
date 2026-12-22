@@ -77,7 +77,7 @@ export default function MusicManager() {
         steps={[
           "Approve musicians on Submissions, or add them on Musicians. A musician needs an email address before an invitation can be sent.",
           "On Planning, set the start and finish for each weekday, then click the dates you will host. Leave a day off, or block it from the event, when there should be no music.",
-          "On Invitations, choose a period and the musicians. The email offers only the planned days in that period. They mark availability. Approve one date to book it.",
+          "On Invitations, choose a period and the musicians. The email offers only the planned days in that period. They mark availability. Approve each open date you want to book.",
           "The performance appears on Schedule. Delete it there if the date should open again.",
         ]}
       />

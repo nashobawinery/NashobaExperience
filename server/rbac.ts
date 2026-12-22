@@ -1209,6 +1209,16 @@ export async function seedPlatformModules(): Promise<void> {
       sortOrder: 19
     },
     {
+      moduleKey: 'marketing',
+      moduleName: 'Marketing',
+      description: 'Revenue assessment, marketing tracking, and the 2027 plan to grow revenue by 25%',
+      icon: 'Megaphone',
+      color: 'bg-teal-600',
+      routePrefix: '/marketing',
+      status: 'active',
+      sortOrder: 19
+    },
+    {
       moduleKey: 'accounting',
       moduleName: 'Accounting',
       description: 'Shared accounting for Nashoba Valley and The Gables, including health insurance allocation',

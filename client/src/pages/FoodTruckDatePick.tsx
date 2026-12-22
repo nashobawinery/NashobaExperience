@@ -9,12 +9,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CheckCircle, UtensilsCrossed } from "lucide-react";
 
-type DateSlot = { date: string; taken: boolean; startTime: string; endTime: string; hoursLabel: string };
+type DateSlot = { date: string; taken: boolean; mine?: boolean; startTime: string; endTime: string; hoursLabel: string };
 
 type PublicDatePick = {
   truckName: string;
   status: string;
   selectedDate: string | null;
+  bookedDates?: string[];
   preferredDates: string[];
   permitAcknowledged: boolean;
   letter?: string;
@@ -95,15 +96,16 @@ export default function FoodTruckDatePick() {
       setAgreed(true);
       setJustSaved(true);
       queryClient.setQueryData([`/api/public/food-truck-date-pick/${token}`], saved);
-      toast({ title: "Dates sent", description: "We will email you if one of these dates is scheduled." });
+      toast({ title: "Dates sent", description: "We will email you for each date you are scheduled." });
     },
     onError: (err: Error) => toast({ title: "Could not send those dates", description: err.message, variant: "destructive" }),
   });
 
   const offered = new Map((data?.dates || []).map((slot) => [slot.date, slot]));
-  const bookedSlot = data?.selectedDate ? offered.get(data.selectedDate) : undefined;
 
   const toggle = (date: string) => {
+    const slot = offered.get(date);
+    if (!slot || slot.taken || slot.mine) return;
     setSelected((prev) => prev.includes(date) ? prev.filter((item) => item !== date) : [...prev, date]);
     setJustSaved(false);
   };
@@ -132,12 +134,23 @@ export default function FoodTruckDatePick() {
             <CardContent className="p-6 space-y-2">
               <CheckCircle className="w-8 h-8 text-primary" />
               <h2 className="text-lg font-semibold">You're booked, {data.truckName}</h2>
-              <p>{data.selectedDate ? formatLong(data.selectedDate) : "Your date is on the food truck schedule."}</p>
-              {bookedSlot?.hoursLabel && <p className="text-sm text-muted-foreground">{bookedSlot.hoursLabel} · {data.season.location}</p>}
+              {(data.bookedDates && data.bookedDates.length > 0 ? data.bookedDates : data.selectedDate ? [data.selectedDate] : []).map((date) => {
+                const slot = offered.get(date);
+                return (
+                  <p key={date}>
+                    {formatLong(date)}
+                    {slot?.hoursLabel ? ` · ${slot.hoursLabel}` : ""}
+                  </p>
+                );
+              })}
+              {(!data.bookedDates || data.bookedDates.length === 0) && !data.selectedDate && (
+                <p>Your date is on the food truck schedule.</p>
+              )}
+              <p className="text-sm text-muted-foreground">Dates that are not assigned to another food truck stay open below. We will email you if you are scheduled.</p>
             </CardContent>
           </Card>
         )}
-        {data && data.status !== "approved" && (
+        {data && (
           <>
             <Card>
               <CardContent className="p-5 text-sm leading-relaxed whitespace-pre-wrap">{data.letter}</CardContent>
@@ -164,10 +177,10 @@ export default function FoodTruckDatePick() {
                               <button
                                 key={cell}
                                 type="button"
-                                disabled={slot.taken}
-                                title={slot.taken ? "Already booked" : `${formatLong(cell)} · ${slot.hoursLabel}`}
+                                disabled={slot.taken || slot.mine}
+                                title={slot.taken ? "Already booked" : slot.mine ? "You're booked this day" : `${formatLong(cell)} · ${slot.hoursLabel}`}
                                 onClick={() => toggle(cell)}
-                                className={`aspect-square rounded-md text-sm ${slot.taken ? "bg-muted text-muted-foreground cursor-not-allowed" : highlighted ? "bg-primary text-primary-foreground font-semibold" : "border hover:bg-accent"}`}
+                                className={`aspect-square rounded-md text-sm ${slot.taken ? "bg-muted text-muted-foreground cursor-not-allowed" : slot.mine ? "bg-primary/20 text-primary font-semibold cursor-default" : highlighted ? "bg-primary text-primary-foreground font-semibold" : "border hover:bg-accent"}`}
                               >
                                 {Number(cell.slice(-2))}
                               </button>
@@ -195,7 +208,7 @@ export default function FoodTruckDatePick() {
                   </CardContent>
                 </Card>
                 <Button type="submit" disabled={selected.length === 0 || !agreed || submitMutation.isPending}>
-                  {justSaved || data.status === "submitted" ? "Update my dates" : "Submit my dates"}
+                  {justSaved || data.status === "submitted" || data.status === "approved" ? "Update my dates" : "Submit my dates"}
                 </Button>
               </form>
             )}

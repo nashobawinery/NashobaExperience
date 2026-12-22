@@ -86,6 +86,7 @@ import { ensureFoodTruckBookingTables } from "./ensure-food-truck-booking";
 import { ensureHostPlanTables } from "./ensure-host-plan";
 import hostPlanRouter from "./host-plan";
 import mediaPageHelpRouter from "./media-page-help";
+import marketingRouter from "./marketing-routes";
 import { z } from "zod";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
 import OpenAI from "openai";
@@ -308,6 +309,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(mediaFoodTruckRouter);
   app.use(hostPlanRouter);
   app.use(mediaPageHelpRouter);
+  app.use(marketingRouter);
   app.use(mediaEventsRouter);
   app.use(mediaFlyerRouter);
   app.use(quickbooksRouter);
@@ -384,6 +386,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       { name: "Support Agents", path: "/admin/support/agents", description: "Manage customer support agents and assignments", keywords: "support agents team assignments customer service" },
       { name: "Contact Form", path: "/contact", description: "Public contact form for customer inquiries", keywords: "contact form inquiry message customer" },
       { name: "FAQ Page", path: "/faq", description: "Frequently asked questions page", keywords: "faq questions answers help" },
+      { name: "Marketing", path: "/marketing", description: "Revenue assessment, marketing tracking, and the 2027 plan to grow revenue by 25%", keywords: "marketing revenue tracking plan 2027 growth campaigns" },
       { name: "Command Center", path: "/command-center", description: "Data & Marketing hub with revenue tracking, customer insights, campaigns, Toast/Shopify data, AI advisor, and QuickBooks sync", keywords: "command center revenue marketing campaigns data analytics toast shopify ai advisor quickbooks" },
       { name: "Google Analytics", path: "/command-center?section=google-analytics", description: "Filed Google Analytics performance reports with visitor, engagement, and page trends", keywords: "google analytics website traffic visitors bounce pages trends marketing reports" },
       { name: "Revenue Tracking", path: "/command-center", description: "Daily revenue entry, Toast POS and Shopify sales tracking with prior year comparison - in Command Center", keywords: "revenue sales tracking toast shopify daily entry comparison" },
