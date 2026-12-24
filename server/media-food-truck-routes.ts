@@ -26,6 +26,8 @@ import {
   getPublicFoodTruckDatePick,
   reopenFoodTruckDateRequestForEvent,
   submitPublicFoodTruckDatePick,
+  unapproveFoodTruckDateRequest,
+  unapproveFoodTruckEvent,
 } from "./food-truck-booking";
 
 const router = Router();
@@ -184,6 +186,24 @@ router.post("/api/media/food-truck-booking/requests/:id/decline", requireFoodTru
     const id = parseInt(req.params.id, 10);
     await declineFoodTruckDateRequest(id);
     res.json({ success: true });
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
+  }
+});
+
+router.post("/api/media/food-truck-booking/requests/:id/unapprove", requireFoodTruckAccess, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    res.json(await unapproveFoodTruckDateRequest(id, String(req.body?.selectedDate || "")));
+  } catch (error) {
+    sendFoodTruckBookingError(res, error);
+  }
+});
+
+router.post("/api/media/food-truck-booking/events/:id/unapprove", requireFoodTruckAccess, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    res.json(await unapproveFoodTruckEvent(id));
   } catch (error) {
     sendFoodTruckBookingError(res, error);
   }

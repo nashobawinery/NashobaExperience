@@ -36,13 +36,12 @@ import {
   ShieldCheck,
   Star,
   Eye,
-  Calendar,
 } from "lucide-react";
 import type { FoodTruck, FoodTruckEvent, FoodTruckSubmission, FoodTruckReview } from "@shared/schema";
 import EventFlyerPrinter from "@/components/EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
 import { PermitFileUpload } from "@/components/PermitFileUpload";
-import FoodTruckDateBooking from "@/components/FoodTruckDateBooking";
+import FoodTruckDateBooking, { FoodTruckDateReplies, type FoodTruckInboxItem } from "@/components/FoodTruckDateBooking";
 import HostPlanCalendar from "@/components/HostPlanCalendar";
 import { PageIntro, TabHelp } from "@/components/PageIntro";
 function permitPictureLabel(expiry: string | null | undefined): { text: string; expired: boolean } {
@@ -93,10 +92,10 @@ export default function FoodTruckManager() {
         title="Food Trucks"
         purpose="This page keeps the vendors, the days a food truck will be here, the invitations, and the booked appearances. Activities shows these days next to music and events. The vendor list and the bookings stay here."
         steps={[
-          "Approve a truck on Submissions, or add it on Food Trucks. It needs an email before it can be invited, and a Nashoba Board of Health permit on file.",
+          "Approve a truck on Submissions, or add it on Food Trucks. It needs an email before it can be invited, and a Nashoba Board of Health permit on file. Dates they check on the invitation calendar also show on Submissions.",
           "On Planning, set the hours for each weekday, then click the dates you will host. Friday, Saturday, and Sunday start with the usual hours. Other days stay closed until you set hours.",
           "On Invitations, choose a period and the trucks. The email offers the planned days in that period. Approve each open date you want to book.",
-          "The appearance appears on Schedule. Delete it there if the date should open again. An annual permit runs through October 31. Every other permit must be on file 30 days before the date.",
+          "The appearance appears on Schedule. Unapprove it there, or on the dates the truck checked, if the date should open again. An annual permit runs through October 31. Every other permit must be on file 30 days before the date.",
         ]}
       />
 
@@ -144,12 +143,12 @@ export default function FoodTruckManager() {
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-6">
-          <TabHelp>Future dates and past dates are separate. A day from Planning appears here even before a truck is chosen. Use Assign Vendor to book one, and check that the permit is active for that date.</TabHelp>
+          <TabHelp>Future dates and past dates are separate. A day from Planning appears here even before a truck is chosen. Use Assign Vendor to book one, and check that the permit is active for that date. Unapprove takes the truck off that date and opens the day again.</TabHelp>
           <SchedulePanel />
         </TabsContent>
 
         <TabsContent value="submissions" className="mt-6">
-          <TabHelp>Applications from the public food truck page. Approve one to add that vendor to the list used for invitations.</TabHelp>
+          <TabHelp>Dates food trucks checked on the invitation calendar are listed first. Approve an open date to book it. Unapprove a booked date to take the truck off and open the day again. Below that are applications from the public food truck page. Approve an application to add that vendor to the list used for invitations.</TabHelp>
           <SubmissionsPanel />
         </TabsContent>
 
@@ -633,6 +632,24 @@ function SchedulePanel() {
     },
   });
 
+  const unapproveMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("POST", `/api/media/food-truck-booking/events/${id}/unapprove`, {});
+      return res.json() as Promise<{ emailSent: boolean; emailError?: string }>;
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/media/food-truck-events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/media/food-truck-booking"] });
+      toast({
+        title: "Date unapproved",
+        description: result.emailSent ? "The food truck was emailed, and the date is open again." : result.emailError,
+      });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Could not unapprove that date", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
+    },
+  });
+
   const resetForm = () => setForm({ foodTruckId: null, title: "", eventDate: "", startTime: "", endTime: "", location: "", description: "", imageUrl: "", isActive: true, isFeatured: false });
 
   const closeDialog = () => {
@@ -861,6 +878,22 @@ function SchedulePanel() {
                           {permit && <Badge variant={permit.ok ? "default" : "destructive"}>{permit.label}</Badge>}
                           {ev.isFeatured && <Badge variant="outline">Featured</Badge>}
                         </div>
+                        {ev.foodTruckId && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={unapproveMutation.isPending}
+                            onClick={() => {
+                              const who = truck?.name || ev.title;
+                              if (!confirm(`Unapprove ${who} on ${formatScheduleDate(ev.eventDate)}? The food truck comes off the schedule and the date opens again.`)) return;
+                              unapproveMutation.mutate(ev.id);
+                            }}
+                            data-testid={`button-unapprove-truck-event-${ev.id}`}
+                          >
+                            Unapprove
+                          </Button>
+                        )}
                       </CardContent>
                     </Card>
                   );
@@ -984,6 +1017,23 @@ function SchedulePanel() {
   );
 }
 
+function sameTruck(submission: FoodTruckSubmission, reply: FoodTruckInboxItem): boolean {
+  const email = submission.contactEmail.trim().toLowerCase();
+  const replyEmail = reply.contactEmail?.trim().toLowerCase() || "";
+  if (email && replyEmail && email === replyEmail) return true;
+  return submission.truckName.trim().toLowerCase() === reply.truckName.trim().toLowerCase();
+}
+
+function formatCheckedDate(ymd: string): string {
+  const [year, month, day] = ymd.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 function SubmissionsPanel() {
   const { toast } = useToast();
   const [reviewSubmission, setReviewSubmission] = useState<FoodTruckSubmission | null>(null);
@@ -991,6 +1041,9 @@ function SubmissionsPanel() {
 
   const { data: submissions, isLoading } = useQuery<FoodTruckSubmission[]>({
     queryKey: ["/api/media/food-truck-submissions"],
+  });
+  const { data: bookingOverview } = useQuery<{ inbox: FoodTruckInboxItem[] }>({
+    queryKey: ["/api/media/food-truck-booking"],
   });
 
   const reviewMutation = useMutation({
@@ -1017,20 +1070,24 @@ function SubmissionsPanel() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <Skeleton className="h-10 w-40" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <h2 className="text-lg font-semibold" data-testid="text-truck-checked-dates-heading">Dates food trucks checked</h2>
+        <p className="text-sm text-muted-foreground">
+          The invitation email opens a calendar. Each food truck checks the dates it can come and submits them. Those dates are listed here so you can approve one and book it.
+        </p>
+        <FoodTruckDateReplies />
+      </div>
+
       <h2 className="text-lg font-semibold" data-testid="text-truck-submissions-heading">Food Truck Submissions</h2>
 
-      {(!submissions || submissions.length === 0) ? (
+      {isLoading ? (
+        <div className="space-y-4">
+          <Skeleton className="h-10 w-40" />
+          <Skeleton className="h-48 w-full" />
+        </div>
+      ) : (!submissions || submissions.length === 0) ? (
         <Card className="p-8 text-center">
           <FileText className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h3 className="text-lg font-semibold mb-2">No Submissions</h3>
@@ -1038,7 +1095,10 @@ function SubmissionsPanel() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {submissions.map(sub => (
+          {submissions.map(sub => {
+            const replies = (bookingOverview?.inbox || []).filter((reply) => sameTruck(sub, reply));
+            const checkedDates = replies.flatMap((reply) => reply.dates.map((slot) => ({ ...slot, invitationName: reply.invitationName })));
+            return (
             <Card key={sub.id} className="overflow-visible" data-testid={`card-truck-submission-${sub.id}`}>
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -1066,6 +1126,21 @@ function SubmissionsPanel() {
                     <a href={sub.websiteUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-muted-foreground">
                       <Globe className="w-3 h-3" /> Website <ExternalLink className="w-3 h-3" />
                     </a>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <p className="text-xs font-medium">Dates checked:</p>
+                  {checkedDates.length === 0 ? (
+                    <p className="text-xs text-muted-foreground" data-testid={`text-truck-submission-dates-${sub.id}`}>No invitation dates submitted yet.</p>
+                  ) : (
+                    <ul className="space-y-1" data-testid={`text-truck-submission-dates-${sub.id}`}>
+                      {checkedDates.map((slot) => (
+                        <li key={`${slot.invitationName}-${slot.date}`} className="text-xs text-muted-foreground">
+                          {formatCheckedDate(slot.date)} · {slot.label}
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
 
@@ -1114,7 +1189,8 @@ function SubmissionsPanel() {
                 )}
               </CardContent>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
 

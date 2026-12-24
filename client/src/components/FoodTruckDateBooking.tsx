@@ -33,15 +33,17 @@ type Invitation = {
   openReplies: number;
 };
 
-type InboxItem = {
+export type FoodTruckInboxItem = {
   id: number;
   truckName: string;
   contactEmail: string | null;
   invitationName: string;
   permitAcknowledged: boolean;
   booked: boolean;
-  dates: { date: string; available: boolean; label: string; hoursLabel: string }[];
+  dates: { date: string; available: boolean; booked: boolean; label: string; hoursLabel: string }[];
 };
+
+type InboxItem = FoodTruckInboxItem;
 
 type Overview = {
   program: { location: string; slots: Slot[] };
@@ -135,32 +137,6 @@ export default function FoodTruckDateBooking() {
     },
     onError: (err: Error) => {
       toast({ title: "Could not send the invitation", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
-    },
-  });
-
-  const approveMutation = useMutation({
-    mutationFn: async ({ id, date }: { id: number; date: string }) => {
-      await apiRequest("POST", `/api/media/food-truck-booking/requests/${id}/approve`, { selectedDate: date });
-    },
-    onSuccess: () => {
-      refresh();
-      toast({ title: "Booked on the schedule" });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Could not book that date", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
-    },
-  });
-
-  const declineMutation = useMutation({
-    mutationFn: async (id: number) => {
-      await apiRequest("POST", `/api/media/food-truck-booking/requests/${id}/decline`, {});
-    },
-    onSuccess: () => {
-      refresh();
-      toast({ title: "Reply cleared" });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Could not clear that reply", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
     },
   });
 
@@ -300,39 +276,147 @@ export default function FoodTruckDateBooking() {
         </TabsContent>
 
         <TabsContent value="inbox" className="mt-4 space-y-3">
-          {data.inbox.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Replies show up here with an approve button on each open date.</p>
-          ) : data.inbox.map((item) => (
-            <Card key={item.id}>
-              <CardContent className="p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="font-medium">{item.truckName}</p>
-                    <p className="text-sm text-muted-foreground">{item.invitationName}{item.contactEmail ? ` · ${item.contactEmail}` : ""}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {item.permitAcknowledged && <Badge variant="secondary">Permit agreed</Badge>}
-                    <Button type="button" variant="ghost" size="sm" disabled={item.booked || declineMutation.isPending} onClick={() => declineMutation.mutate(item.id)}>Clear</Button>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  {item.dates.map((slot) => (
-                    <div key={slot.date} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
-                      <div>
-                        <p className="text-sm font-medium">{formatLong(slot.date)}</p>
-                        <p className="text-xs text-muted-foreground">{slot.hoursLabel} · {slot.label}</p>
-                      </div>
-                      <Button type="button" size="sm" variant={slot.available ? "default" : "secondary"} disabled={!slot.available || approveMutation.isPending} onClick={() => approveMutation.mutate({ id: item.id, date: slot.date })}>
-                        Approve
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+          <FoodTruckDateReplies />
         </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+function replySort(a: InboxItem, b: InboxItem): number {
+  const aOpen = a.dates.some((slot) => slot.available) ? 0 : 1;
+  const bOpen = b.dates.some((slot) => slot.available) ? 0 : 1;
+  if (aOpen !== bOpen) return aOpen - bOpen;
+  return a.truckName.localeCompare(b.truckName);
+}
+
+export function FoodTruckDateReplies() {
+  const { toast } = useToast();
+  const { data, isLoading, isError, error } = useQuery<Overview>({
+    queryKey: ["/api/media/food-truck-booking"],
+  });
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/media/food-truck-booking"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/media/food-truck-events"] });
+  };
+
+  const approveMutation = useMutation({
+    mutationFn: async ({ id, date }: { id: number; date: string }) => {
+      await apiRequest("POST", `/api/media/food-truck-booking/requests/${id}/approve`, { selectedDate: date });
+    },
+    onSuccess: () => {
+      refresh();
+      toast({ title: "Booked on the schedule" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Could not book that date", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
+    },
+  });
+
+  const declineMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("POST", `/api/media/food-truck-booking/requests/${id}/decline`, {});
+    },
+    onSuccess: () => {
+      refresh();
+      toast({ title: "Reply cleared" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Could not clear that reply", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
+    },
+  });
+
+  const unapproveMutation = useMutation({
+    mutationFn: async ({ id, date }: { id: number; date: string }) => {
+      const res = await apiRequest("POST", `/api/media/food-truck-booking/requests/${id}/unapprove`, { selectedDate: date });
+      return res.json() as Promise<{ emailSent: boolean; emailError?: string }>;
+    },
+    onSuccess: (result) => {
+      refresh();
+      toast({
+        title: "Date unapproved",
+        description: result.emailSent ? "The food truck was emailed, and the date is open again." : result.emailError,
+      });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Could not unapprove that date", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
+    },
+  });
+
+  if (isLoading) return <Skeleton className="h-40 w-full" />;
+  if (isError || !data) {
+    return <p className="text-sm text-destructive">{error instanceof Error ? error.message : "Could not load the dates food trucks checked"}</p>;
+  }
+
+  const replies = [...data.inbox].sort(replySort);
+  if (replies.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        When a food truck checks dates on the invitation calendar and submits them, those dates show up here. Approve an open date to book it.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {replies.map((item) => (
+        <Card key={item.id} data-testid={`card-truck-inbox-${item.id}`}>
+          <CardContent className="p-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="font-medium">{item.truckName}</p>
+                <p className="text-sm text-muted-foreground">{item.invitationName}{item.contactEmail ? ` · ${item.contactEmail}` : ""}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {item.permitAcknowledged && <Badge variant="secondary">Permit agreed</Badge>}
+                <Button type="button" variant="ghost" size="sm" disabled={item.booked || declineMutation.isPending} onClick={() => declineMutation.mutate(item.id)}>Clear</Button>
+              </div>
+            </div>
+            {item.dates.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No dates were saved with this reply.</p>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs font-medium">Dates checked</p>
+                {item.dates.map((slot) => (
+                  <div key={slot.date} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
+                    <div>
+                      <p className="text-sm font-medium">{formatLong(slot.date)}</p>
+                      <p className="text-xs text-muted-foreground">{slot.hoursLabel} · {slot.label}</p>
+                    </div>
+                    {slot.booked || slot.label === "Booked" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={unapproveMutation.isPending}
+                        onClick={() => {
+                          if (!confirm(`Unapprove ${formatLong(slot.date)}? The food truck comes off the schedule and the date opens again.`)) return;
+                          unapproveMutation.mutate({ id: item.id, date: slot.date });
+                        }}
+                        data-testid={`button-unapprove-truck-${item.id}-${slot.date}`}
+                      >
+                        Unapprove
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={slot.available ? "default" : "secondary"}
+                        disabled={!slot.available || approveMutation.isPending}
+                        onClick={() => approveMutation.mutate({ id: item.id, date: slot.date })}
+                        data-testid={`button-approve-truck-${item.id}-${slot.date}`}
+                      >
+                        Approve
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ))}
     </div>
   );
 }

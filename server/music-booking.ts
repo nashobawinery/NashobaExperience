@@ -403,14 +403,14 @@ export async function getBookingOverview(): Promise<BookingOverview> {
             const takenByOther = Boolean(takenName) && !mine;
             const past = date < today;
             const available = !past && !mine && !takenByOther && !musicBlocks.has(date);
-            const label = past || musicBlocks.has(date)
-              ? "Not open"
-              : mine
-                ? "Booked"
+            const label = mine
+              ? "Booked"
+              : past || musicBlocks.has(date)
+                ? "Not open"
                 : takenByOther
                   ? `Already accepted · ${takenName}`
                   : "Available";
-            return { date, available, takenBy: takenName, label };
+            return { date, available, takenBy: takenName, label, booked: mine };
           }),
         };
       }),
@@ -1001,6 +1001,90 @@ export async function approveDateRequest(requestId: number, selectedDate: string
   } catch (error) {
     return { emailSent: false, emailError: error instanceof Error ? error.message : "Email failed" };
   }
+}
+
+async function sendUnapprovalEmail(
+  name: string,
+  email: string,
+  selectedDate: string,
+  remainingDates: string[],
+): Promise<void> {
+  const when = formatLongDate(selectedDate);
+  const remaining = remainingDates.map(formatLongDate);
+  const stillBooked = remaining.length > 0
+    ? `You are still booked on ${remaining.join("; ")}.`
+    : "This date is no longer on the music schedule.";
+  const subject = `${when} is no longer booked`;
+  const text = [
+    `Hi ${name},`,
+    "",
+    `${when} is no longer booked at Nashoba Valley Winery.`,
+    "",
+    stillBooked,
+    "",
+    "We will email you if you are scheduled.",
+  ].join("\n");
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#F5F5F0;">
+  ${generateBrandedEmailHeader("Date no longer booked", "Music schedule")}
+  <div style="padding:28px 24px;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;color:#333;background:#ffffff;line-height:1.5;">
+    <p style="margin:0 0 16px;">Hi ${escapeHtml(name)},</p>
+    <p style="margin:0 0 16px;"><strong>${escapeHtml(when)}</strong> is no longer booked at Nashoba Valley Winery.</p>
+    <p style="margin:0 0 12px;">${escapeHtml(stillBooked)}</p>
+    <p style="margin:0;">We will email you if you are scheduled.</p>
+  </div>
+  ${generateBrandedEmailFooter(true)}
+</body>
+</html>`;
+  await sendMusicEmail(email, subject, html, text);
+}
+
+export async function unapproveMusicEvent(eventId: number): Promise<{ emailSent: boolean; emailError?: string }> {
+  if (!Number.isInteger(eventId) || eventId <= 0) throw new MusicBookingError(400, "Choose a booked date");
+  const [event] = await db.select().from(mediaMusicEvents).where(eq(mediaMusicEvents.id, eventId));
+  if (!event || !event.isActive) throw new MusicBookingError(404, "That music date is not booked");
+  if (!event.musicianId) throw new MusicBookingError(400, "That date has no musician to unapprove");
+
+  const [musician] = await db.select().from(mediaMusicians).where(eq(mediaMusicians.id, event.musicianId));
+  const otherEvents = await db
+    .select({ eventDate: mediaMusicEvents.eventDate })
+    .from(mediaMusicEvents)
+    .where(and(eq(mediaMusicEvents.musicianId, event.musicianId), eq(mediaMusicEvents.isActive, true)));
+  const remainingDates = otherEvents
+    .map((row) => row.eventDate)
+    .filter((date) => date !== event.eventDate)
+    .sort();
+
+  await reopenDateRequestForEvent(event.id);
+  await db.delete(mediaMusicEvents).where(eq(mediaMusicEvents.id, event.id));
+
+  const email = musician?.contactEmail?.trim();
+  if (!musician || !email) {
+    return { emailSent: false, emailError: musician ? "Musician has no email address" : "Musician not found" };
+  }
+  try {
+    await sendUnapprovalEmail(musician.name, email, event.eventDate, remainingDates);
+    return { emailSent: true };
+  } catch (error) {
+    return { emailSent: false, emailError: error instanceof Error ? error.message : "Email failed" };
+  }
+}
+
+export async function unapproveDateRequest(requestId: number, selectedDate: string): Promise<{ emailSent: boolean; emailError?: string }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) throw new MusicBookingError(400, "Choose a date");
+  const [request] = await db.select().from(mediaMusicDateRequests).where(eq(mediaMusicDateRequests.id, requestId));
+  if (!request) throw new MusicBookingError(404, "Date request not found");
+  const [event] = await db
+    .select({ id: mediaMusicEvents.id })
+    .from(mediaMusicEvents)
+    .where(and(
+      eq(mediaMusicEvents.musicianId, request.musicianId),
+      eq(mediaMusicEvents.eventDate, selectedDate),
+      eq(mediaMusicEvents.isActive, true),
+    ));
+  if (!event) throw new MusicBookingError(400, "That date is not booked for this musician");
+  return unapproveMusicEvent(event.id);
 }
 
 export async function reopenDateRequestForEvent(eventId: number): Promise<void> {

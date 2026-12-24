@@ -21,6 +21,8 @@ import {
   getPublicDatePick,
   inviteMusicians,
   reopenDateRequestForEvent,
+  unapproveDateRequest,
+  unapproveMusicEvent,
   MusicBookingError,
   submitPublicDatePick,
   updateBookingSeason,
@@ -358,6 +360,24 @@ router.post("/api/media/music-booking/requests/:id/decline", requireAuth, async 
     const id = parseInt(req.params.id, 10);
     await declineDateRequest(id, typeof req.body?.reviewNotes === "string" ? req.body.reviewNotes : undefined);
     res.json({ success: true });
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/media/music-booking/requests/:id/unapprove", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    res.json(await unapproveDateRequest(id, String(req.body?.selectedDate || "")));
+  } catch (error) {
+    sendBookingError(res, error);
+  }
+});
+
+router.post("/api/media/music-booking/events/:id/unapprove", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    res.json(await unapproveMusicEvent(id));
   } catch (error) {
     sendBookingError(res, error);
   }

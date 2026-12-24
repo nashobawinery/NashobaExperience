@@ -226,16 +226,17 @@ export async function getFoodTruckBookingOverview() {
             const available = !past && !mine && !takenByOther && !truckBlocks.has(date);
             const hours = hoursForFoodTruckDate(date);
             const canBook = available && Boolean(hours);
-            const label = past || truckBlocks.has(date) || !hours
-              ? "Not open"
-              : mine
-                ? "Booked"
+            const label = mine
+              ? "Booked"
+              : past || truckBlocks.has(date) || !hours
+                ? "Not open"
                 : takenByOther
                   ? `Already accepted · ${takenName}`
                   : "Available";
             return {
               date,
               available: canBook,
+              booked: mine,
               label,
               hoursLabel: hours ? `${formatTime12(hours.startTime)}–${formatTime12(hours.endTime)}` : "",
             };
@@ -558,6 +559,63 @@ export async function declineFoodTruckDateRequest(requestId: number) {
   const [request] = await db.select().from(mediaFoodTruckDateRequests).where(eq(mediaFoodTruckDateRequests.id, requestId));
   if (!request || request.status === "approved") throw new FoodTruckBookingError(400, "This request cannot be cleared");
   await db.update(mediaFoodTruckDateRequests).set({ status: "declined", reviewedAt: new Date(), selectedDate: null }).where(eq(mediaFoodTruckDateRequests.id, request.id));
+}
+
+export async function unapproveFoodTruckEvent(eventId: number): Promise<{ emailSent: boolean; emailError?: string }> {
+  if (!Number.isInteger(eventId) || eventId <= 0) throw new FoodTruckBookingError(400, "Choose a booked date");
+  const [event] = await db.select().from(mediaFoodTruckEvents).where(eq(mediaFoodTruckEvents.id, eventId));
+  if (!event || !event.isActive) throw new FoodTruckBookingError(404, "That food truck date is not booked");
+  if (!event.foodTruckId) throw new FoodTruckBookingError(400, "That date has no food truck to unapprove");
+
+  const [truck] = await db.select().from(mediaFoodTrucks).where(eq(mediaFoodTrucks.id, event.foodTruckId));
+  const otherEvents = await db
+    .select({ eventDate: mediaFoodTruckEvents.eventDate })
+    .from(mediaFoodTruckEvents)
+    .where(and(eq(mediaFoodTruckEvents.foodTruckId, event.foodTruckId), eq(mediaFoodTruckEvents.isActive, true)));
+  const remainingDates = otherEvents
+    .map((row) => row.eventDate)
+    .filter((date) => date !== event.eventDate)
+    .sort();
+
+  await reopenFoodTruckDateRequestForEvent(event.id);
+  await db.delete(mediaFoodTruckEvents).where(eq(mediaFoodTruckEvents.id, event.id));
+
+  const email = truck?.contactEmail?.trim();
+  if (!truck || !email) {
+    return { emailSent: false, emailError: truck ? "Food truck has no email address" : "Food truck not found" };
+  }
+  const when = formatLongDate(event.eventDate);
+  const remaining = remainingDates.map(formatLongDate);
+  const stillBooked = remaining.length > 0
+    ? `You are still scheduled on ${remaining.join("; ")}.`
+    : "This date is no longer on the food truck schedule.";
+  try {
+    await sendTruckEmail(
+      email,
+      `${when} is no longer scheduled`,
+      `<p>Hi ${escapeHtml(truck.name)},</p><p><strong>${escapeHtml(when)}</strong> is no longer scheduled at Nashoba Valley Winery.</p><p>${escapeHtml(stillBooked)}</p><p>We will email you if you are scheduled.</p>`,
+      `Hi ${truck.name},\n\n${when} is no longer scheduled at Nashoba Valley Winery.\n\n${stillBooked}\n\nWe will email you if you are scheduled.`,
+    );
+    return { emailSent: true };
+  } catch (error) {
+    return { emailSent: false, emailError: error instanceof Error ? error.message : "Email failed" };
+  }
+}
+
+export async function unapproveFoodTruckDateRequest(requestId: number, selectedDate: string): Promise<{ emailSent: boolean; emailError?: string }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) throw new FoodTruckBookingError(400, "Choose a date");
+  const [request] = await db.select().from(mediaFoodTruckDateRequests).where(eq(mediaFoodTruckDateRequests.id, requestId));
+  if (!request) throw new FoodTruckBookingError(404, "Date request not found");
+  const [event] = await db
+    .select({ id: mediaFoodTruckEvents.id })
+    .from(mediaFoodTruckEvents)
+    .where(and(
+      eq(mediaFoodTruckEvents.foodTruckId, request.foodTruckId),
+      eq(mediaFoodTruckEvents.eventDate, selectedDate),
+      eq(mediaFoodTruckEvents.isActive, true),
+    ));
+  if (!event) throw new FoodTruckBookingError(400, "That date is not booked for this food truck");
+  return unapproveFoodTruckEvent(event.id);
 }
 
 export async function reopenFoodTruckDateRequestForEvent(eventId: number) {

@@ -51,6 +51,17 @@ router.put("/api/media/special-events/:id", requireAuth, async (req: Request, re
   }
 });
 
+router.post("/api/media/special-events/:id/unapprove", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id);
+    const [event] = await db.update(mediaSpecialEvents).set({ isActive: false }).where(eq(mediaSpecialEvents.id, id)).returning();
+    if (!event) return res.status(404).json({ error: "Event not found" });
+    res.json(event);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 router.delete("/api/media/special-events/:id", requireAuth, async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id);

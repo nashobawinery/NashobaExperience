@@ -33,14 +33,13 @@ import {
   Copy,
   Printer,
   Eye,
-  Calendar,
   CalendarCheck,
 } from "lucide-react";
 import { format } from "date-fns";
 import type { Musician, MusicEvent, MusicianSubmission } from "@shared/schema";
 import EventFlyerPrinter from "./EventFlyerPrinter";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
-import MusicDateBooking, { type MusicBookingOverview } from "@/components/MusicDateBooking";
+import MusicDateBooking, { MusicDateReplies, type BookingInboxItem, type MusicBookingOverview } from "@/components/MusicDateBooking";
 import HostPlanCalendar from "@/components/HostPlanCalendar";
 import { PageIntro, TabHelp } from "@/components/PageIntro";
 function todayYmd(): string {
@@ -68,6 +67,7 @@ export default function MusicManager() {
     queryKey: ["/api/media/music-booking"],
   });
   const queueCount = bookingOverview?.inbox.length ?? 0;
+  const openDateCount = (bookingOverview?.inbox || []).filter((item) => item.dates.some((slot) => slot.available)).length;
 
   return (
     <div className="space-y-6">
@@ -75,10 +75,10 @@ export default function MusicManager() {
         title="Live Music"
         purpose="This page keeps the Pavilion musicians, the days you will host music, the invitations, and the booked performances. Activities shows these days next to food trucks and events. The list and the bookings stay here."
         steps={[
-          "Approve musicians on Submissions, or add them on Musicians. A musician needs an email address before an invitation can be sent.",
+          "Approve musicians on Submissions, or add them on Musicians. A musician needs an email address before an invitation can be sent. Dates they check on the invitation calendar also show on Submissions.",
           "On Planning, set the start and finish for each weekday, then click the dates you will host. Leave a day off, or block it from the event, when there should be no music.",
           "On Invitations, choose a period and the musicians. The email offers only the planned days in that period. They mark availability. Approve each open date you want to book.",
-          "The performance appears on Schedule. Delete it there if the date should open again.",
+          "The performance appears on Schedule. Unapprove it there, or on the dates the musician checked, if the date should open again.",
         ]}
       />
 
@@ -99,6 +99,7 @@ export default function MusicManager() {
           </TabsTrigger>
           <TabsTrigger value="submissions" className="flex items-center gap-2" data-testid="tab-submissions">
             <FileText className="h-4 w-4" /> Submissions
+            {openDateCount > 0 && <Badge variant="default" className="ml-1">{openDateCount}</Badge>}
           </TabsTrigger>
           <TabsTrigger value="flyer" className="flex items-center gap-2" data-testid="tab-music-flyer">
             <Printer className="h-4 w-4" /> Flyer Printer
@@ -124,12 +125,12 @@ export default function MusicManager() {
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-6">
-          <TabHelp>Future dates and past dates are separate. A day from Planning appears here even before a musician is chosen. Use Assign Musician to book one, and check whether that musician has signed the PRO agreement.</TabHelp>
+          <TabHelp>Future dates and past dates are separate. A day from Planning appears here even before a musician is chosen. Use Assign Musician to book one, and check whether that musician has signed the PRO agreement. Unapprove takes the musician off that date and opens the day again.</TabHelp>
           <SchedulePanel />
         </TabsContent>
 
         <TabsContent value="submissions" className="mt-6">
-          <TabHelp>Applications from the public music page. Approve one to add that musician to the list used for invitations.</TabHelp>
+          <TabHelp>Dates musicians checked on the invitation calendar are listed first. Approve an open date to book it. Unapprove a booked date to take the musician off and open the day again. Below that are applications from the public music page. Approve an application to add that musician to the list used for invitations.</TabHelp>
           <SubmissionsPanel />
         </TabsContent>
 
@@ -518,6 +519,24 @@ function SchedulePanel() {
     },
   });
 
+  const unapproveMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("POST", `/api/media/music-booking/events/${id}/unapprove`, {});
+      return res.json() as Promise<{ emailSent: boolean; emailError?: string }>;
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/media/music-events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/media/music-booking"] });
+      toast({
+        title: "Date unapproved",
+        description: result.emailSent ? "The musician was emailed, and the date is open again." : result.emailError,
+      });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Could not unapprove that date", description: err.message.replace(/^\d+:\s*/, ""), variant: "destructive" });
+    },
+  });
+
   const resetForm = () => setForm({ musicianId: null, title: "", eventDate: "", startTime: "", endTime: "", location: "", description: "", imageUrl: "", isActive: true, isFeatured: false });
 
   const closeDialog = () => {
@@ -731,6 +750,22 @@ function SchedulePanel() {
                           )}
                           {ev.isFeatured && <Badge variant="outline">Featured</Badge>}
                         </div>
+                        {ev.musicianId && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={unapproveMutation.isPending}
+                            onClick={() => {
+                              const who = musician?.name || ev.title;
+                              if (!confirm(`Unapprove ${who} on ${formatScheduleDate(ev.eventDate)}? The musician comes off the schedule and the date opens again.`)) return;
+                              unapproveMutation.mutate(ev.id);
+                            }}
+                            data-testid={`button-unapprove-event-${ev.id}`}
+                          >
+                            Unapprove
+                          </Button>
+                        )}
                       </CardContent>
                     </Card>
                   );
@@ -835,6 +870,23 @@ function SchedulePanel() {
   );
 }
 
+function sameMusician(submission: MusicianSubmission, reply: BookingInboxItem): boolean {
+  const email = submission.contactEmail.trim().toLowerCase();
+  const replyEmail = reply.contactEmail?.trim().toLowerCase() || "";
+  if (email && replyEmail && email === replyEmail) return true;
+  return submission.musicianName.trim().toLowerCase() === reply.musicianName.trim().toLowerCase();
+}
+
+function formatCheckedDate(ymd: string): string {
+  const [year, month, day] = ymd.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 function SubmissionsPanel() {
   const { toast } = useToast();
   const [reviewSubmission, setReviewSubmission] = useState<MusicianSubmission | null>(null);
@@ -842,6 +894,9 @@ function SubmissionsPanel() {
 
   const { data: submissions, isLoading } = useQuery<MusicianSubmission[]>({
     queryKey: ["/api/media/musician-submissions"],
+  });
+  const { data: bookingOverview } = useQuery<MusicBookingOverview>({
+    queryKey: ["/api/media/music-booking"],
   });
 
   const reviewMutation = useMutation({
@@ -868,20 +923,24 @@ function SubmissionsPanel() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <Skeleton className="h-10 w-40" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <h2 className="text-lg font-semibold" data-testid="text-checked-dates-heading">Dates musicians checked</h2>
+        <p className="text-sm text-muted-foreground">
+          The invitation email opens a calendar. Each musician checks the dates they can play and submits them. Those dates are listed here so you can approve one and book it.
+        </p>
+        <MusicDateReplies />
+      </div>
+
       <h2 className="text-lg font-semibold" data-testid="text-submissions-heading">Musician Submissions</h2>
 
-      {(!submissions || submissions.length === 0) ? (
+      {isLoading ? (
+        <div className="space-y-4">
+          <Skeleton className="h-10 w-40" />
+          <Skeleton className="h-48 w-full" />
+        </div>
+      ) : (!submissions || submissions.length === 0) ? (
         <Card className="p-8 text-center">
           <FileText className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h3 className="text-lg font-semibold mb-2">No Submissions</h3>
@@ -889,7 +948,10 @@ function SubmissionsPanel() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {submissions.map(sub => (
+          {submissions.map(sub => {
+            const replies = (bookingOverview?.inbox || []).filter((reply) => sameMusician(sub, reply));
+            const checkedDates = replies.flatMap((reply) => reply.dates.map((slot) => ({ ...slot, invitationName: reply.invitationName })));
+            return (
             <Card key={sub.id} className="overflow-visible" data-testid={`card-submission-${sub.id}`}>
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -917,6 +979,21 @@ function SubmissionsPanel() {
                     <a href={sub.websiteUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-muted-foreground">
                       <Globe className="w-3 h-3" /> Website <ExternalLink className="w-3 h-3" />
                     </a>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <p className="text-xs font-medium">Dates checked:</p>
+                  {checkedDates.length === 0 ? (
+                    <p className="text-xs text-muted-foreground" data-testid={`text-submission-dates-${sub.id}`}>No invitation dates submitted yet.</p>
+                  ) : (
+                    <ul className="space-y-1" data-testid={`text-submission-dates-${sub.id}`}>
+                      {checkedDates.map((slot) => (
+                        <li key={`${slot.invitationName}-${slot.date}`} className="text-xs text-muted-foreground">
+                          {formatCheckedDate(slot.date)} · {slot.label}
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
 
@@ -963,7 +1040,8 @@ function SubmissionsPanel() {
                 )}
               </CardContent>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
 

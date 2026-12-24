@@ -160,6 +160,21 @@ export default function SpecialEventsManager() {
     },
   });
 
+  const unapproveMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("POST", `/api/media/special-events/${id}/unapprove`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/media/special-events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/media/host-plan"] });
+      toast({ title: "Event unapproved", description: "It is off the public calendar, and the date can be hosted again." });
+    },
+    onError: () => {
+      toast({ title: "Could not unapprove that event", variant: "destructive" });
+    },
+  });
+
   const resetForm = () => {
     setFormData(emptyForm);
   };
@@ -242,7 +257,7 @@ export default function SpecialEventsManager() {
         steps={[
           "Add the event with its date, start time, and place. Save it while it is active if guests should see it.",
           "Turn on Block music when that day should not have a performer. Turn on Block food trucks when a truck should not come. Leave a switch off when that program should continue.",
-          "A block stays in place while the event is active and the switch is on. Turn the switch off, or make the event inactive, and the date can be hosted again.",
+          "A block stays in place while the event is active and the switch is on. Unapprove takes the event off the public calendar and opens the date again.",
           "Use Calendar to read the upcoming list, and Flyer Printer to print a sheet for one event.",
         ]}
       />
@@ -288,7 +303,7 @@ export default function SpecialEventsManager() {
         </div>
 
         <TabsContent value="events" className="mt-6 space-y-6">
-          <TabHelp>Each card is one event. Edit it to change the time or the blocks. Special day labels are headings on the public calendar and are separate from the event itself.</TabHelp>
+          <TabHelp>Each card is one event. Edit it to change the time or the blocks. Unapprove takes an active event off the public calendar and opens the date again. Special day labels are headings on the public calendar and are separate from the event itself.</TabHelp>
           <MediaDayBannersSection
             heading="Special day labels (public calendar)"
             description={<>Shown above events on that calendar day on the public Special Events page. Managed here only — not inside Add Event.</>}
@@ -316,7 +331,9 @@ export default function SpecialEventsManager() {
                   <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Upcoming Events</h3>
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {upcomingEvents.map((event) => (
-                      <EventCard key={event.id} event={event} onEdit={openEdit} onDelete={(id) => {
+                      <EventCard key={event.id} event={event} onEdit={openEdit} onUnapprove={(id) => {
+                        if (confirm("Unapprove this event? It comes off the public calendar, and the date can be hosted again.")) unapproveMutation.mutate(id);
+                      }} onDelete={(id) => {
                         if (confirm("Delete this event?")) deleteMutation.mutate(id);
                       }} />
                     ))}
@@ -328,7 +345,9 @@ export default function SpecialEventsManager() {
                   <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Past Events</h3>
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {pastEvents.map((event) => (
-                      <EventCard key={event.id} event={event} onEdit={openEdit} onDelete={(id) => {
+                      <EventCard key={event.id} event={event} onEdit={openEdit} onUnapprove={(id) => {
+                        if (confirm("Unapprove this event? It comes off the public calendar, and the date can be hosted again.")) unapproveMutation.mutate(id);
+                      }} onDelete={(id) => {
                         if (confirm("Delete this event?")) deleteMutation.mutate(id);
                       }} />
                     ))}
@@ -592,10 +611,12 @@ export default function SpecialEventsManager() {
 function EventCard({
   event,
   onEdit,
+  onUnapprove,
   onDelete,
 }: {
   event: SpecialEvent;
   onEdit: (e: SpecialEvent) => void;
+  onUnapprove: (id: number) => void;
   onDelete: (id: number) => void;
 }) {
   return (
@@ -693,6 +714,19 @@ function EventCard({
           >
             <ExternalLink className="w-3 h-3 mr-2" />
             View on Shopify
+          </Button>
+        )}
+
+        {event.isActive && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={() => onUnapprove(event.id)}
+            data-testid={`button-unapprove-event-${event.id}`}
+          >
+            Unapprove
           </Button>
         )}
       </CardContent>
