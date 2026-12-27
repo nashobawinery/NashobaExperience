@@ -17,6 +17,7 @@ import { registerCardSpendRoutes } from "./card-spend";
 import { registerFarmCreditRoutes } from "./farm-credit";
 import { registerBusinessTaxRoutes } from "./business-tax";
 import { registerDepartmentRoutes } from "./department-statements";
+import { registerAccountingTaskRoutes } from "./accounting-tasks";
 import { registerFinancialAnalysisRoutes } from "./financial-analysis";
 import { registerToastSalesRoutes } from "./toast-books";
 import { registerFallIncentiveRoutes } from "./fall-incentive";
@@ -4173,5 +4174,6 @@ registerFarmCreditRoutes(router);
 registerBusinessTaxRoutes(router);
 registerDepartmentRoutes(router);
 registerFinancialAnalysisRoutes(router);
+registerAccountingTaskRoutes(router);
 
 export default router;

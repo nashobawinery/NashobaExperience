@@ -91,6 +91,74 @@ export async function sendStatementResult(input: {
   }
 }
 
+async function sendNotice(to: string[], subject: string, lines: string[], link: string, linkLabel: string) {
+  const recipients = to.map((email) => email.trim()).filter(Boolean);
+  if (!recipients.length) return { sent: false };
+  const apiKey = process.env.SENDGRID_API_KEY;
+  if (!apiKey) return { sent: false };
+  const text = ["Nashoba Experience", "", ...lines, "", `${linkLabel}: ${link}`].join("\n");
+  const html = `<div style="font-family:sans-serif;color:#111;max-width:640px;">${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("")}<p><a href="${link}">${escapeHtml(linkLabel)}</a></p></div>`;
+  sgMail.setApiKey(apiKey);
+  await sgMail.send({
+    to: recipients,
+    from: { email: process.env.SENDGRID_FROM_EMAIL || TO, name: "Nashoba Experience" },
+    subject,
+    text,
+    html,
+  });
+  console.log(`[Accounting] Notice sent to ${recipients.length} recipient(s): ${subject}`);
+  return { sent: true };
+}
+
+export async function sendTaskNotice(input: { weekStart: string; to: string[]; lines: string[] }) {
+  const key = `accounting-tasks:${input.weekStart}`;
+  try {
+    await ensureNoticeTable();
+    const inserted = await db.execute(sql`
+      INSERT INTO accounting_attention_notices (notice_key, subject)
+      VALUES (${key}, ${"Accounting tasks for the week"})
+      ON CONFLICT (notice_key) DO NOTHING
+      RETURNING notice_key
+    `);
+    if (!inserted.rows[0]) return { sent: false };
+    try {
+      return await sendNotice(
+        input.to,
+        "Accounting tasks for this week",
+        ["These accounting tasks are open. Each one stays open until the books for that task are in balance.", ...input.lines],
+        "https://nashobawinery.org/accounting?section=tasks",
+        "Open Tasks in Accounting",
+      );
+    } catch (error) {
+      await forget([key]);
+      console.error("[Accounting] The task notice was not sent:", error instanceof Error ? error.message : "send failed");
+      return { sent: false };
+    }
+  } catch (error) {
+    console.error("[Accounting] The task notice could not be recorded:", error instanceof Error ? error.message : "notice failed");
+    return { sent: false };
+  }
+}
+
+export async function sendUsFoodsLoginNotice(to: string[]) {
+  try {
+    return await sendNotice(
+      to,
+      "Log in to US Foods and enter the text code",
+      [
+        "Sign in to US Foods with your user name.",
+        "US Foods will text a code. Enter that code.",
+        "Then open Tasks in Accounting. Download the invoice history and the payment activity, and upload both on the US Foods tab so the account can be reconciled.",
+      ],
+      "https://order.usfoods.com/desktop/payments/payment-activity",
+      "Open US Foods",
+    );
+  } catch (error) {
+    console.error("[Accounting] The US Foods login email was not sent:", error instanceof Error ? error.message : "send failed");
+    return { sent: false };
+  }
+}
+
 export async function sendAccountingAttention(subject: string, intro: string, items: NoticeLine[]) {
   const unique = new Map<string, string>();
   for (const item of items) {

@@ -47,6 +47,23 @@ type ExpenseReview = Expense & {
   note: string;
 };
 
+type InvoiceHistoryRow = {
+  doc: string;
+  date: string;
+  amount: number;
+  amountDue: number | null;
+  status: string;
+  credit: boolean;
+};
+
+type InvoiceCheck = {
+  doc: string;
+  date: string;
+  amount: number;
+  result: "missing" | "received" | "amount-differs" | "paid-differs" | "open-differs" | "books-only";
+  note: string;
+};
+
 type DraftLine = { doc: string; amount: number };
 type DraftPreview = {
   date: string;
@@ -374,9 +391,27 @@ async function payMatchedExpense(expense: Expense, bills: Bill[], credits: { id:
   });
 }
 
+function explainUnmatchedDrafts(expenses: ExpenseReview[], bills: Bill[], payables: { doc: string; amount: number | null; posted: boolean }[]) {
+  return expenses.map((expense) => {
+    if (expense.status !== "unmatched") return expense;
+    const matches = bills.filter((bill) => {
+      const payable = payables.find((item) => normalizeDoc(item.doc) === normalizeDoc(bill.doc));
+      return payable?.amount != null && cents(payable.amount) === cents(expense.amount) && cents(bill.balance) !== cents(expense.amount);
+    });
+    if (matches.length !== 1) return expense;
+    const bill = matches[0];
+    const payable = payables.find((item) => normalizeDoc(item.doc) === normalizeDoc(bill.doc));
+    return {
+      ...expense,
+      note: `Invoice ${bill.doc} was received at ${Number(payable?.amount).toFixed(2)}, which matches this draft. QuickBooks still has ${bill.balance.toFixed(2)} open, so the draft was not applied.`,
+    };
+  });
+}
+
 export async function reviewUsFoods() {
   const books = await loadBooks();
-  const expenses = reviewExpenses(books.expenses, books.bills, books.handled);
+  const payables = await loadUsFoodsPayables();
+  const expenses = explainUnmatchedDrafts(reviewExpenses(books.expenses, books.bills, books.handled), books.bills, payables);
   const openBillSum = money(books.bills.reduce((sum, bill) => sum + cents(bill.balance), 0));
   return {
     checkedAt: new Date().toISOString(),
@@ -467,6 +502,259 @@ function parseAmount(value: unknown) {
   const numeric = Number(trimmed.replace(/[()$,\s]/g, ""));
   if (!Number.isFinite(numeric)) return null;
   return money(cents(paren ? -Math.abs(numeric) : numeric));
+}
+
+function invoiceDate(value: unknown) {
+  const parsed = parseDate(value);
+  if (parsed) return parsed;
+  if (typeof value !== "string") return null;
+  const short = value.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
+  if (!short) return null;
+  const year = Number(short[3]) >= 70 ? `19${short[3]}` : `20${short[3]}`;
+  return `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
+}
+
+function fileSaysOpen(row: InvoiceHistoryRow) {
+  if (row.amountDue != null) return Math.abs(row.amountDue) > 0.005;
+  const status = row.status.toLowerCase();
+  if (!status) return null;
+  if (status.includes("partial") || status.includes("unpaid") || status.includes("overdue") || status.includes("open")) return true;
+  if (status.includes("paid") || status.includes("applied") || status.includes("closed")) return false;
+  return null;
+}
+
+export function parseInvoiceHistory(buffer: Buffer): InvoiceHistoryRow[] {
+  const workbook = XLSX.read(buffer, { type: "buffer", cellDates: true });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" });
+  let headerRow = -1;
+  let columns = { date: -1, doc: -1, amount: -1, amountDue: -1, status: -1, type: -1, product: -1 };
+  let invoiceLevel = false;
+  for (let index = 0; index < Math.min(rows.length, 25); index += 1) {
+    const headers = (rows[index] ?? []).map((cell) => String(cell || "").trim().toLowerCase());
+    const payment = headerIndex(headers, ["payment date", "payment reference", "payment amount", "draft date"]);
+    const date = headerIndex(headers, ["invoice date", "issue date", "transaction date", "delivery date", "ship date", "date"], ["due", "order", "payment"]);
+    const doc = headerIndex(headers, ["invoice number", "invoice #", "invoice no", "transaction number", "transaction #", "document number", "credit number", "invoice"], ["date", "amount", "total", "due"]);
+    const total = headerIndex(headers, ["invoice total", "invoice amount", "original amount", "original invoice amount"]);
+    const amount = total >= 0 ? total : headerIndex(headers, ["total amount", "net amount", "extended price", "line total", "total", "amount"], ["due", "paid", "tax", "payment", "case"]);
+    if (payment >= 0 && date < 0) {
+      throw new Error("This is the payment activity file. Upload the invoice history instead.");
+    }
+    if (date >= 0 && doc >= 0 && amount >= 0) {
+      headerRow = index;
+      invoiceLevel = total >= 0;
+      columns = {
+        date,
+        doc,
+        amount,
+        amountDue: headerIndex(headers, ["amount due", "balance due", "open amount"]),
+        status: headerIndex(headers, ["status"]),
+        type: headerIndex(headers, ["transaction type", "document type", "type"], ["payment"]),
+        product: headerIndex(headers, ["product description", "product", "item description"]),
+      };
+      break;
+    }
+  }
+  if (headerRow < 0) {
+    throw new Error("The invoice history needs columns for the invoice date, invoice number, and amount.");
+  }
+
+  const grouped = new Map<string, InvoiceHistoryRow>();
+  const lineFile = !invoiceLevel && columns.product >= 0;
+  for (const row of rows.slice(headerRow + 1)) {
+    const date = invoiceDate(row[columns.date]);
+    const doc = String(row[columns.doc] || "").trim();
+    const amount = parseAmount(row[columns.amount]);
+    if (!date || !doc || amount == null || amount === 0) continue;
+    const type = columns.type >= 0 ? String(row[columns.type] || "").trim() : "";
+    const credit = amount < 0 || type.toLowerCase().includes("credit");
+    const signed = credit ? -Math.abs(amount) : amount;
+    const amountDue = columns.amountDue >= 0 ? parseAmount(row[columns.amountDue]) : null;
+    const status = columns.status >= 0 ? String(row[columns.status] || "").trim() : "";
+    const key = `${credit ? "credit" : "invoice"}|${normalizeDoc(doc)}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, { doc, date, amount: signed, amountDue, status, credit });
+      continue;
+    }
+    if (lineFile || cents(existing.amount) !== cents(signed)) {
+      existing.amount = money(cents(existing.amount) + cents(signed));
+      if (date < existing.date) existing.date = date;
+    }
+  }
+  const invoices: InvoiceHistoryRow[] = [];
+  grouped.forEach((row) => invoices.push(row));
+  if (!invoices.length) throw new Error("The invoice history file has no invoices.");
+  return invoices.sort((left, right) => left.date.localeCompare(right.date) || left.doc.localeCompare(right.doc));
+}
+
+async function loadUsFoodsPayables() {
+  const result = await db.execute(sql`
+    SELECT invoice_number, amount, qb_bill_id
+    FROM accounting_payables
+    WHERE document_kind IN ('invoice', 'credit', 'unreviewed')
+      AND (qb_vendor_id = ${VENDOR_ID} OR vendor_name ILIKE '%us food%')
+      AND invoice_number IS NOT NULL
+  `);
+  return (result.rows as { invoice_number: string; amount: string | null; qb_bill_id: string | null }[]).map((row) => ({
+    doc: row.invoice_number,
+    amount: row.amount == null ? null : Number(row.amount),
+    posted: Boolean(row.qb_bill_id),
+  }));
+}
+
+async function findBookDocument(doc: string, credit: boolean) {
+  const digits = doc.replace(/\D/g, "");
+  if (!digits) return null;
+  const stripped = digits.replace(/^0+/, "");
+  const variants = stripped && stripped !== digits ? [digits, stripped] : [digits];
+  const entity = credit ? "VendorCredit" : "Bill";
+  for (const variant of variants) {
+    const result = await queryQuickBooks(`SELECT Id, DocNumber, TxnDate, TotalAmt, Balance FROM ${entity} WHERE VendorRef = '${VENDOR_ID}' AND DocNumber = '${variant}'`);
+    const row = result.data?.QueryResponse?.[entity]?.[0] as { Id: string; DocNumber?: string; TxnDate: string; TotalAmt?: string | number; Balance?: string | number } | undefined;
+    if (row) {
+      return {
+        id: row.Id,
+        doc: row.DocNumber || variant,
+        date: row.TxnDate,
+        total: Number(row.TotalAmt || 0),
+        balance: Number(row.Balance || 0),
+      };
+    }
+  }
+  return null;
+}
+
+export async function compareInvoiceHistory(rows: InvoiceHistoryRow[]) {
+  const dates = rows.map((row) => row.date).sort();
+  const start = dates[0] || "";
+  const end = dates[dates.length - 1] || "";
+  const [billRows, creditRows, payables] = await Promise.all([
+    queryRows<{ Id: string; DocNumber?: string; TxnDate: string; TotalAmt?: string | number; Balance?: string | number }>("Bill", `VendorRef = '${VENDOR_ID}' AND TxnDate >= '${start}' AND TxnDate <= '${end}'`),
+    queryRows<{ Id: string; DocNumber?: string; TxnDate: string; TotalAmt?: string | number; Balance?: string | number }>("VendorCredit", `VendorRef = '${VENDOR_ID}' AND TxnDate >= '${start}' AND TxnDate <= '${end}'`),
+    loadUsFoodsPayables(),
+  ]);
+  const billsByDoc = new Map(billRows.map((bill) => [normalizeDoc(bill.DocNumber || bill.Id), bill]));
+  const creditsByDoc = new Map(creditRows.map((credit) => [normalizeDoc(credit.DocNumber || credit.Id), credit]));
+
+  const exceptions: InvoiceCheck[] = [];
+  const seen = new Set<string>();
+  let matched = 0;
+
+  for (const row of rows) {
+    seen.add(`${row.credit ? "credit" : "invoice"}|${normalizeDoc(row.doc)}`);
+    const loaded = row.credit ? creditsByDoc.get(normalizeDoc(row.doc)) : billsByDoc.get(normalizeDoc(row.doc));
+    const book = loaded
+      ? { id: loaded.Id, doc: loaded.DocNumber || loaded.Id, date: loaded.TxnDate, total: Number(loaded.TotalAmt || 0), balance: Number(loaded.Balance || 0) }
+      : await findBookDocument(row.doc, row.credit);
+    const label = row.credit ? "Credit" : "Invoice";
+    if (!book) {
+      const payable = payables.find((item) => normalizeDoc(item.doc) === normalizeDoc(row.doc));
+      exceptions.push({
+        doc: row.doc,
+        date: row.date,
+        amount: row.amount,
+        result: payable ? "received" : "missing",
+        note: payable
+          ? payable.posted
+            ? `${label} ${row.doc} is marked posted in Bill Pay, and that invoice number is not in QuickBooks.`
+            : `${label} ${row.doc} is in Bill Pay and is not posted to QuickBooks.`
+          : `${label} ${row.doc} is on the US Foods file and is not in QuickBooks or Bill Pay.`,
+      });
+      continue;
+    }
+    if (cents(book.total) !== cents(Math.abs(row.amount))) {
+      const payable = payables.find((item) => normalizeDoc(item.doc) === normalizeDoc(row.doc));
+      const received = payable?.amount != null && cents(payable.amount) === cents(Math.abs(row.amount))
+        ? ` Bill Pay has the same amount as the US Foods file.`
+        : "";
+      exceptions.push({
+        doc: row.doc,
+        date: row.date,
+        amount: row.amount,
+        result: "amount-differs",
+        note: `${label} ${row.doc} is ${Math.abs(row.amount).toFixed(2)} on the US Foods file and ${book.total.toFixed(2)} in QuickBooks.${received}`,
+      });
+      continue;
+    }
+    const openOnFile = fileSaysOpen(row);
+    if (openOnFile === false && book.balance > 0.005) {
+      exceptions.push({
+        doc: row.doc,
+        date: row.date,
+        amount: row.amount,
+        result: "paid-differs",
+        note: `${label} ${row.doc} is paid on the US Foods file. QuickBooks still has ${book.balance.toFixed(2)} open.`,
+      });
+      continue;
+    }
+    if (openOnFile === true && book.balance <= 0.005) {
+      exceptions.push({
+        doc: row.doc,
+        date: row.date,
+        amount: row.amount,
+        result: "open-differs",
+        note: `${label} ${row.doc} still has a balance on the US Foods file. QuickBooks shows it closed.`,
+      });
+      continue;
+    }
+    if (openOnFile === true && row.amountDue != null && cents(Math.abs(row.amountDue)) !== cents(book.balance)) {
+      exceptions.push({
+        doc: row.doc,
+        date: row.date,
+        amount: row.amount,
+        result: "open-differs",
+        note: `${label} ${row.doc} has ${Math.abs(row.amountDue).toFixed(2)} due on the US Foods file and ${book.balance.toFixed(2)} open in QuickBooks.`,
+      });
+      continue;
+    }
+    matched += 1;
+  }
+
+  const booksOnly: InvoiceCheck[] = [];
+  for (const bill of billRows) {
+    const doc = bill.DocNumber || bill.Id;
+    if (seen.has(`invoice|${normalizeDoc(doc)}`)) continue;
+    booksOnly.push({
+      doc,
+      date: bill.TxnDate,
+      amount: Number(bill.TotalAmt || 0),
+      result: "books-only",
+      note: `Invoice ${doc} is in QuickBooks and is not on this US Foods file.`,
+    });
+  }
+  for (const credit of creditRows) {
+    const doc = credit.DocNumber || credit.Id;
+    if (seen.has(`credit|${normalizeDoc(doc)}`)) continue;
+    booksOnly.push({
+      doc,
+      date: credit.TxnDate,
+      amount: -Math.abs(Number(credit.TotalAmt || 0)),
+      result: "books-only",
+      note: `Credit ${doc} is in QuickBooks and is not on this US Foods file.`,
+    });
+  }
+
+  const books = await loadBooks();
+  const drafts = explainUnmatchedDrafts(reviewExpenses(books.expenses, books.bills, books.handled), books.bills, payables)
+    .filter((expense) => expense.status === "unmatched" || expense.status === "ambiguous")
+    .map((expense) => {
+      const paid = rows.find((row) => !row.credit && fileSaysOpen(row) === false && expense.note.includes(row.doc));
+      const fileNote = paid ? ` The US Foods file shows invoice ${paid.doc} paid.` : "";
+      return { date: expense.date, amount: expense.amount, note: `${expense.note}${fileNote}` };
+    });
+
+  return {
+    checkedAt: new Date().toISOString(),
+    start,
+    end,
+    fileCount: rows.length,
+    matched,
+    inBalance: exceptions.length === 0 && booksOnly.length === 0 && drafts.length === 0,
+    exceptions,
+    booksOnly,
+    drafts,
+  };
 }
 
 function parseDate(value: unknown) {
@@ -812,6 +1100,26 @@ export function registerUsFoodsRoutes(router: Router) {
         const drafts = parsePaymentActivity(file.buffer);
         const previews = await previewDrafts(drafts);
         res.json({ uploadId: rememberFile(file.buffer), drafts: previews });
+      } catch (error) {
+        res.status(400).json({ message: qbFault(error) });
+      }
+    });
+  });
+
+  router.post("/us-foods/invoice-file", isAdmin, (req: Request, res: Response) => {
+    upload.single("file")(req, res, async (uploadError: unknown) => {
+      if (uploadError) {
+        res.status(400).json({ message: "Upload the US Foods invoice history file." });
+        return;
+      }
+      const file = (req as Request & { file?: { buffer: Buffer } }).file;
+      if (!file) {
+        res.status(400).json({ message: "Choose the invoice history file." });
+        return;
+      }
+      try {
+        const rows = parseInvoiceHistory(file.buffer);
+        res.json(await compareInvoiceHistory(rows));
       } catch (error) {
         res.status(400).json({ message: qbFault(error) });
       }

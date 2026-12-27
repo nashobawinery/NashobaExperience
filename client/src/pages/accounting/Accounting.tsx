@@ -23,6 +23,7 @@ import BusinessTax from "./BusinessTax";
 import PayrollSection from "./FallIncentive";
 import LaborSection from "./Labor";
 import FinancialAnalysis from "./FinancialAnalysis";
+import Tasks from "./Tasks";
 
 type BooksSection =
   | "accounting"
@@ -40,10 +41,12 @@ type BooksSection =
   | "lending"
   | "reconcile"
   | "dsr"
-  | "financials";
+  | "financials"
+  | "tasks";
 
 const ribbon: { id: BooksSection; label: string }[] = [
   { id: "accounting", label: "Accounting" },
+  { id: "tasks", label: "Tasks" },
   { id: "financials", label: "Financial Analysis" },
   { id: "expenses", label: "Expenses & Pay Bills" },
   { id: "sales", label: "Sales & Get Paid" },
@@ -554,7 +557,7 @@ export default function AccountingPage() {
   const { toast } = useToast();
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("section");
-    if (requested === "labor" || requested === "financials") setSection(requested);
+    if (requested === "labor" || requested === "financials" || requested === "tasks" || requested === "dsr" || requested === "reconcile" || requested === "expenses") setSection(requested);
   }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1018,7 +1021,9 @@ export default function AccountingPage() {
       </header>
 
       <main className="container py-8 space-y-6">
-        {section === "expenses" ? (
+        {section === "tasks" ? (
+          <Tasks />
+        ) : section === "expenses" ? (
           <Expenses companies={data?.companies ?? []} healthcare={(
         <div className="space-y-6">
         <div>

@@ -54,7 +54,8 @@ function money(value: string | null) {
 }
 
 export default function Expenses({ companies, healthcare }: { companies: Company[]; healthcare: ReactNode }) {
-  const [screen, setScreen] = useState<Screen>("bill-pay");
+  const requested = new URLSearchParams(window.location.search).get("screen");
+  const [screen, setScreen] = useState<Screen>(requested === "us-foods" || requested === "cards" || requested === "bill-pay" ? requested : "bill-pay");
   const reference = useQuery<{ vendors: Vendor[]; accounts: Account[] }>({
     queryKey: ["/api/accounting/payables/reference"],
   });

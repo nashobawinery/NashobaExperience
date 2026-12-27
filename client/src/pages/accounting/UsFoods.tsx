@@ -34,6 +34,23 @@ type DraftPreview = {
   note: string;
   lines: { doc: string; amount: number }[];
 };
+type InvoiceCheck = {
+  doc: string;
+  date: string;
+  amount: number;
+  result: string;
+  note: string;
+};
+type InvoiceReview = {
+  start: string;
+  end: string;
+  fileCount: number;
+  matched: number;
+  inBalance: boolean;
+  exceptions: InvoiceCheck[];
+  booksOnly: InvoiceCheck[];
+  drafts: { date: string; amount: number; note: string }[];
+};
 
 function money(value: number) {
   return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -49,8 +66,10 @@ function shortDate(value: string) {
 export default function UsFoods() {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  const invoiceRef = useRef<HTMLInputElement>(null);
   const [uploadId, setUploadId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<DraftPreview[]>([]);
+  const [invoiceReview, setInvoiceReview] = useState<InvoiceReview | null>(null);
 
   const review = useQuery<Review>({
     queryKey: ["/api/accounting/us-foods/review"],
@@ -83,6 +102,25 @@ export default function UsFoods() {
       toast({ title: "Payment file read", description: `${result.drafts.length} draft${result.drafts.length === 1 ? "" : "s"} found.` });
     },
     onError: (error: Error) => toast({ title: "Could not read the payment file", description: error.message, variant: "destructive" }),
+  });
+
+  const invoiceUpload = useMutation({
+    mutationFn: async (file: File) => {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/accounting/us-foods/invoice-file", { method: "POST", body, credentials: "include" });
+      const payload = await response.json().catch(() => ({ message: "Upload failed" }));
+      if (!response.ok) throw new Error(payload.message || "Upload failed");
+      return payload as InvoiceReview;
+    },
+    onSuccess: (result) => {
+      setInvoiceReview(result);
+      toast({
+        title: result.inBalance ? "Invoice history is in balance" : "Invoice history is out of balance",
+        description: `${result.matched} of ${result.fileCount} match QuickBooks.`,
+      });
+    },
+    onError: (error: Error) => toast({ title: "Could not read the invoice history", description: error.message, variant: "destructive" }),
   });
 
   const applyFile = useMutation({
@@ -179,6 +217,69 @@ export default function UsFoods() {
               )}
             </TableBody>
           </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Invoice history</CardTitle>
+          <CardDescription>Upload the US Foods invoice history, or the All Invoices download, as CSV or Excel. Include paid invoices and credits. The check compares each one with QuickBooks and Bill Pay. It does not post or pay anything. Widen the US Foods date range past the default 90 days before you download.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <input
+            ref={invoiceRef}
+            type="file"
+            accept=".csv,.xlsx,.xls"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) invoiceUpload.mutate(file);
+              event.target.value = "";
+            }}
+          />
+          <Button variant="outline" onClick={() => invoiceRef.current?.click()} disabled={invoiceUpload.isPending} data-testid="button-us-foods-invoice-upload">
+            {invoiceUpload.isPending ? "Checking" : "Upload invoice history"}
+          </Button>
+          {invoiceReview && (
+            <div className="space-y-3">
+              <p className="text-sm">
+                {invoiceReview.inBalance
+                  ? `In balance. ${invoiceReview.matched} invoices and credits from ${shortDate(invoiceReview.start)} through ${shortDate(invoiceReview.end)} match QuickBooks.`
+                  : `Out of balance. ${invoiceReview.matched} of ${invoiceReview.fileCount} match QuickBooks. ${invoiceReview.exceptions.length + invoiceReview.booksOnly.length} need a look.`}
+              </p>
+              {invoiceReview.drafts.length > 0 && (
+                <div className="space-y-2">
+                  {invoiceReview.drafts.map((draft) => (
+                    <p key={`${draft.date}-${draft.amount}`} className="text-sm">
+                      {shortDate(draft.date)} draft {money(draft.amount)}. {draft.note}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {(invoiceReview.exceptions.length > 0 || invoiceReview.booksOnly.length > 0) && (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Document</TableHead>
+                      <TableHead>Date</TableHead>
+                      <TableHead className="text-right">Amount</TableHead>
+                      <TableHead>What the check found</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {[...invoiceReview.exceptions, ...invoiceReview.booksOnly].map((row) => (
+                      <TableRow key={`${row.result}-${row.doc}-${row.date}`}>
+                        <TableCell>{row.doc}</TableCell>
+                        <TableCell>{shortDate(row.date)}</TableCell>
+                        <TableCell className="text-right">{money(row.amount)}</TableCell>
+                        <TableCell>{row.note}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

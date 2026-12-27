@@ -70,6 +70,7 @@ import { initMaintenanceReminders } from "./maintenanceReminders";
 import { initContractReminders } from "./contractReminders";
 import { scheduleNightlySync } from "./nightlySync";
 import { scheduleLaborSync } from "./labor-sync";
+import { scheduleAccountingTasks } from "./accounting-tasks";
 import emailDeliveryRouter from "./email-delivery-routes";
 import retellRouter, { ensureSupportPhoneColumns } from "./retell-webhook";
 import jsCallsRouter, { JS_CALLS_CODE_SETTING, currentAccessCode, listRestaurantCalls } from "./js-calls";
@@ -20724,6 +20725,7 @@ Return ONLY valid JSON in this exact format (no markdown, no explanation):
 
   scheduleNightlySync();
   scheduleLaborSync();
+  scheduleAccountingTasks();
 
   initContractReminders();
   initHealthcareBillUploadReminders();
