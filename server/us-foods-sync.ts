@@ -610,7 +610,7 @@ async function findBookDocument(doc: string, credit: boolean) {
   const variants = stripped && stripped !== digits ? [digits, stripped] : [digits];
   const entity = credit ? "VendorCredit" : "Bill";
   for (const variant of variants) {
-    const result = await queryQuickBooks(`SELECT Id, DocNumber, TxnDate, TotalAmt, Balance FROM ${entity} WHERE VendorRef = '${VENDOR_ID}' AND DocNumber = '${variant}'`);
+    const result = await queryQuickBooks(`SELECT * FROM ${entity} WHERE VendorRef = '${VENDOR_ID}' AND DocNumber = '${variant}'`);
     const row = result.data?.QueryResponse?.[entity]?.[0] as { Id: string; DocNumber?: string; TxnDate: string; TotalAmt?: string | number; Balance?: string | number } | undefined;
     if (row) {
       return {
