@@ -7311,3 +7311,29 @@ export const mediaEventBookVersions = pgTable("media_event_book_versions", {
 }, (table) => [
   index("idx_event_book_versions_book").on(table.bookId),
 ]);
+
+// ==================== Website (Media Center > Website) ====================
+export const mediaWebsites = pgTable("media_websites", {
+  id: serial("id").primaryKey(),
+  slug: varchar("slug", { length: 80 }).notNull().unique(),
+  draftContent: jsonb("draft_content").$type<import("./website").WebsiteContent>().notNull(),
+  draftVersion: integer("draft_version").notNull().default(1),
+  publishedContent: jsonb("published_content").$type<import("./website").WebsiteContent>(),
+  publishedVersion: integer("published_version"),
+  publishedAt: timestamp("published_at"),
+  publishedBy: varchar("published_by", { length: 255 }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const mediaWebsiteVersions = pgTable("media_website_versions", {
+  id: serial("id").primaryKey(),
+  siteId: integer("site_id").notNull(),
+  version: integer("version").notNull(),
+  sourceVersion: integer("source_version").notNull(),
+  action: varchar("action", { length: 20 }).notNull(),
+  content: jsonb("content").$type<import("./website").WebsiteContent>().notNull(),
+  summary: text("summary").notNull(),
+  createdBy: varchar("created_by", { length: 255 }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [index("idx_website_versions_site").on(table.siteId)]);

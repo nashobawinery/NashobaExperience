@@ -8,7 +8,7 @@ import { ToastMenuBrowser } from "@/pages/command-center/ToastMenuBrowser";
 import MusicManager from "@/components/MusicManager";
 import FoodTruckManager from "@/components/FoodTruckManager";
 import SpecialEventsManager from "@/components/SpecialEventsManager";
-import EventBookManager from "@/components/EventBookManager";
+import WebsiteManager from "@/components/WebsiteManager";
 import ActivitiesCenter from "@/components/ActivitiesCenter";
 import { MediaPageHelp } from "@/components/MediaPageHelp";
 import ShelfTalkerPrinter from "@/components/ShelfTalkerPrinter";
@@ -412,7 +412,7 @@ export default function MediaCenter() {
         </div>
       )}
 
-      {activeSection === "website" && canAccessSection("website") && <EventBookManager />}
+      {activeSection === "website" && canAccessSection("website") && <WebsiteManager />}
 
       {activeSection === "special-events" && canAccessSection("special-events") && (
         <SpecialEventsManager />
