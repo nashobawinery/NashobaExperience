@@ -203,6 +203,17 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     },
     onError: (err: Error) => toast({ title: "Could not restore the file", description: err.message, variant: "destructive" }),
   });
+  const pushHealthcare = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await apiRequest("POST", `/api/accounting/payables/${id}/united-healthcare`, {});
+      return response.json() as Promise<{ note?: string }>;
+    },
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables"] });
+      toast({ title: "UnitedHealthcare entry pushed", description: result.note || "The bill was booked." });
+    },
+    onError: (err: Error) => toast({ title: "Could not push the entry", description: err.message, variant: "destructive" }),
+  });
   const reread = useMutation({
     mutationFn: async ({ id, purpose }: { id: string; purpose?: string }) => {
       const response = await apiRequest("POST", `/api/accounting/payables/${id}/read`, purpose === undefined ? {} : { purpose });
@@ -312,7 +323,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
           <CardTitle>For approval</CardTitle>
           {prepare.isPending && <CardDescription>Reading new mail and separating statements from invoices.</CardDescription>}
           <CardDescription>
-            Mail sent to {data?.inboxEmail ?? "bills@nashobawinery.com"} lands here and does not open a support ticket. Open one invoice, confirm the vendor and account, then approve it. Approval sends the bill to QuickBooks and attaches the file. If QuickBooks already has that invoice, it is marked Posted instead.
+            Mail sent to {data?.inboxEmail ?? "bills@nashobawinery.com"} lands here and does not open a support ticket. A UnitedHealthcare bill is read, split with the health care allocation, booked in Nashoba and The Gables, and paid. Other invoices wait here until the vendor and account are confirmed. Approval sends those bills to QuickBooks and attaches the file. If QuickBooks already has that invoice, it is marked Posted instead.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -360,7 +371,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
                 ))}
               </div>
               {selected && (
-                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} />
+                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} onPushHealthcare={() => pushHealthcare.mutate(selected.id)} pushingHealthcare={pushHealthcare.isPending} />
               )}
             </div>
           )}
@@ -605,6 +616,8 @@ function PayableRow({
   reading,
   onReplace,
   replacing,
+  onPushHealthcare,
+  pushingHealthcare,
 }: {
   document: Payable;
   companies: Company[];
@@ -618,6 +631,8 @@ function PayableRow({
   reading: boolean;
   onReplace: (file: File) => void;
   replacing: boolean;
+  onPushHealthcare: () => void;
+  pushingHealthcare: boolean;
 }) {
   const [vendorName, setVendorName] = useState(document.vendorName ?? "");
   const [qbVendorId, setQbVendorId] = useState(document.qbVendorId ?? "");
@@ -691,6 +706,16 @@ function PayableRow({
             </Button>
           </div>
           <p className="text-sm text-muted-foreground">The recommendation uses the name on the invoice, the accounts this vendor has used before, and this note when you add one.</p>
+        </div>
+      )}
+      {document.postNote && (
+        <div className="rounded-lg border bg-muted/40 p-3 text-sm space-y-2">
+          <p>{document.postNote}</p>
+          {!document.qbBillId && /not identified in the Health Care employee allocation/i.test(document.postNote) && (
+            <Button onClick={onPushHealthcare} disabled={pushingHealthcare} data-testid="button-push-united-healthcare">
+              {pushingHealthcare ? "Pushing" : "Push the entry"}
+            </Button>
+          )}
         </div>
       )}
       {document.accountReason && (

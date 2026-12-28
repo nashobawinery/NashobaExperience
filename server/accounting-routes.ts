@@ -2750,6 +2750,23 @@ export async function receivePayableEmail(input: {
         }
       } else {
         await markPayableIfAlreadyPosted(id);
+        const { isUnitedHealthcareBill, bookUnitedHealthcareBill } = await import("./uhc-healthcare-post");
+        if (isUnitedHealthcareBill({ text: readable, vendorName: reading.vendorName, filename: file.filename })) {
+          const posted = await db.execute(sql`SELECT qb_bill_id as "qbBillId" FROM accounting_payables WHERE id = ${id}`);
+          if (!(posted.rows[0] as { qbBillId?: string | null } | undefined)?.qbBillId) {
+            try {
+              await bookUnitedHealthcareBill({
+                payableId: id,
+                text: readable,
+                filename: file.filename || "unitedhealthcare.pdf",
+                mime: file.type || "application/pdf",
+                content: file.content,
+              });
+            } catch (error) {
+              console.error("[Payables] UnitedHealthcare bill was saved and could not be booked:", error instanceof Error ? error.message : "booking failed");
+            }
+          }
+        }
       }
       saved.push({ id, duplicate: false });
     } catch (error) {
@@ -4079,6 +4096,53 @@ router.put("/payables/:id", isAdmin, async (req, res) => {
   } catch (error) {
     console.error("Error updating payable:", error);
     res.status(500).json({ message: "Failed to update the document" });
+  }
+});
+
+router.post("/payables/:id/united-healthcare", isAdmin, async (req, res) => {
+  try {
+    await ensureAccountingTables();
+    const result = await db.execute(sql`
+      SELECT qb_bill_id as "qbBillId", stored_filename as "storedFilename", storage_key as "storageKey",
+             original_filename as "originalFilename", mime_type as "mimeType", subject, vendor_name as "vendorName"
+      FROM accounting_payables WHERE id = ${req.params.id}
+    `);
+    const document = result.rows[0] as {
+      qbBillId?: string | null;
+      storedFilename?: string | null;
+      storageKey?: string | null;
+      originalFilename?: string;
+      mimeType?: string | null;
+      subject?: string | null;
+      vendorName?: string | null;
+    } | undefined;
+    if (!document) return res.status(404).json({ message: "Document not found" });
+    if (document.qbBillId) return res.status(400).json({ message: "This invoice is already in QuickBooks." });
+    const content = await loadPayableBytes(document.storedFilename, document.storageKey);
+    if (!content) return res.status(400).json({ message: "The invoice file is missing." });
+    const mime = document.mimeType || "";
+    const name = document.originalFilename || "";
+    const text = /pdf/i.test(`${mime} ${name}`)
+      ? await pdfText(content)
+      : /^text\//i.test(mime) || /\.txt$/i.test(name)
+        ? content.toString("utf8")
+        : String(document.subject || "");
+    const { isUnitedHealthcareBill, bookUnitedHealthcareBill } = await import("./uhc-healthcare-post");
+    if (!isUnitedHealthcareBill({ text, vendorName: document.vendorName, filename: name })) {
+      return res.status(400).json({ message: "This bill is not a UnitedHealthcare invoice." });
+    }
+    const booked = await bookUnitedHealthcareBill({
+      payableId: req.params.id,
+      text,
+      filename: name || "unitedhealthcare.pdf",
+      mime: mime || "application/pdf",
+      content,
+    });
+    if (!booked.posted) return res.status(400).json({ message: booked.note });
+    res.json({ ok: true, note: booked.note });
+  } catch (error) {
+    console.error("Error booking UnitedHealthcare bill:", error instanceof Error ? error.message : "booking failed");
+    res.status(500).json({ message: error instanceof Error ? error.message : "Failed to book the UnitedHealthcare bill" });
   }
 });
 
