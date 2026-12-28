@@ -137,6 +137,9 @@ type Statement = {
   status: string;
   sentAt: string | null;
   emailError: string | null;
+  qbBillId: string | null;
+  qbPaymentId: string | null;
+  postNote: string | null;
 };
 
 type AllocationElection = {
@@ -340,6 +343,7 @@ type HealthcarePayload = {
   uploadRequests: UploadRequest[];
   inquiries: BenefitInquiry[];
   statements: Statement[];
+  gablesQuickBooks?: { connected: boolean; companyName?: string | null; daysUntilRefreshExpiry?: number; needsReconnect?: boolean };
 };
 
 const benefitCategories = ["medical", "dental", "vision"] as const;
@@ -551,6 +555,40 @@ function QuickBooksRenewButton() {
   );
 }
 
+const extraQuickBooksBooks = [
+  { books: "gables", label: "Gables", company: "The Gables of Fitchburg, Ltd" },
+  { books: "jesse", label: "Jesse Rowe", company: "The Jesse Rowe Corporation" },
+  { books: "nvw", label: "NVW", company: "N.V.W. Ltd." },
+  { books: "nvov", label: "NVOV", company: "Nashoba Valley Orchard & Vineyard, LLC" },
+] as const;
+
+type ExtraQuickBooksStatus = { connected: boolean; companyName?: string | null; daysUntilRefreshExpiry?: number; needsReconnect?: boolean };
+
+function ExtraQuickBooksButton({ books, label }: { books: typeof extraQuickBooksBooks[number]["books"]; label: string }) {
+  const { data, isLoading, isError } = useQuery<Record<string, ExtraQuickBooksStatus | undefined>>({
+    queryKey: ["/api/quickbooks/status"],
+  });
+  const status = data?.[books];
+  const days = status?.daysUntilRefreshExpiry;
+  const expired = isError || (!isLoading && (!status?.connected || (days ?? -1) < 0));
+  const connect = async () => {
+    const res = await fetch(`/api/quickbooks/connect?next=accounting&books=${books}`);
+    const payload = await res.json();
+    if (payload.authUrl) window.location.href = payload.authUrl;
+  };
+
+  return (
+    <Button
+      variant={expired || status?.needsReconnect ? "default" : "outline"}
+      size="sm"
+      onClick={connect}
+      data-testid={`button-connect-${books}-quickbooks`}
+    >
+      {expired ? `Connect ${label}` : days === undefined ? label : `${label} · ${days}d`}
+    </Button>
+  );
+}
+
 export default function AccountingPage() {
   const [, setLocation] = useLocation();
   const [section, setSection] = useState<BooksSection>("accounting");
@@ -563,8 +601,23 @@ export default function AccountingPage() {
     const params = new URLSearchParams(window.location.search);
     const qb = params.get("qb");
     if (!qb) return;
-    if (qb === "connected") toast({ title: "QuickBooks renewed", description: "Nashoba Valley Spirits, Ltd is connected." });
-    else toast({ title: "QuickBooks renewal failed", description: params.get("reason") || "Sign in to QuickBooks and try again.", variant: "destructive" });
+    if (qb === "connected") {
+      const books = params.get("books");
+      const extra = extraQuickBooksBooks.find((item) => item.books === books);
+      toast({
+        title: extra ? `${extra.label} QuickBooks connected` : "QuickBooks renewed",
+        description: extra ? `${extra.company} is connected.` : "Nashoba Valley Spirits, Ltd is connected.",
+      });
+    } else {
+      const reason = params.get("reason") || "";
+      const extra = extraQuickBooksBooks.find((item) => reason === `choose_${item.books}`);
+      const description = extra
+        ? `Choose ${extra.company} and try again.`
+        : reason === "choose_nashoba"
+          ? "Choose Nashoba Valley Spirits, Ltd and try again."
+          : reason || "Sign in to QuickBooks and try again.";
+      toast({ title: "QuickBooks connection failed", description, variant: "destructive" });
+    }
     window.history.replaceState({}, "", window.location.pathname);
   }, [toast]);
   const { data, isLoading, error } = useQuery<HealthcarePayload>({
@@ -922,19 +975,24 @@ export default function AccountingPage() {
         billingMonth,
         providerId: selectedProvider?.id,
       });
-      return res.json() as Promise<{ statements: { invoiceNumber: string; email: string; status: string; error?: string }[] }>;
+      return res.json() as Promise<{ statements: { invoiceNumber: string; email: string; status: string; error?: string }[]; gablesQuickBooks?: { note: string; paid: boolean } | null }>;
     },
     onSuccess: async (result) => {
       await invalidate();
       const failed = result.statements.filter((statement) => statement.status !== "sent");
+      const gablesNote = result.gablesQuickBooks?.note;
       if (failed.length > 0) {
         toast({
           title: "Recorded, email did not send",
-          description: failed.map((statement) => `${statement.invoiceNumber} to ${statement.email}: ${statement.error ?? "failed"}`).join(" "),
+          description: [failed.map((statement) => `${statement.invoiceNumber} to ${statement.email}: ${statement.error ?? "failed"}`).join(" "), gablesNote].filter(Boolean).join(" "),
           variant: "destructive",
         });
       } else {
-        toast({ title: "Bill and invoice sent", description: result.statements.map((statement) => `${statement.invoiceNumber} to ${statement.email}`).join(". ") });
+        toast({
+          title: "Bill and invoice sent",
+          description: [result.statements.map((statement) => `${statement.invoiceNumber} to ${statement.email}`).join(". "), gablesNote].filter(Boolean).join(" "),
+          variant: result.gablesQuickBooks && !result.gablesQuickBooks.paid ? "destructive" : "default",
+        });
       }
     },
     onError: (err: Error) => toast({ title: "Could not record the month", description: err.message, variant: "destructive" }),
@@ -982,7 +1040,7 @@ export default function AccountingPage() {
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b bg-background">
-        <div className="container flex h-14 items-center gap-3">
+        <div className="container flex min-h-14 items-center gap-3 py-2">
           <div className="flex h-9 w-9 items-center justify-center rounded-md bg-[#2ca01c] text-white">
             <Calculator className="h-5 w-5" />
           </div>
@@ -990,8 +1048,11 @@ export default function AccountingPage() {
             <h1 className="text-lg font-semibold leading-none">Accounting</h1>
             <p className="text-xs text-muted-foreground mt-1">Nashoba Valley and The Gables</p>
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <QuickBooksRenewButton />
+            {extraQuickBooksBooks.map((item) => (
+              <ExtraQuickBooksButton key={item.books} books={item.books} label={item.label} />
+            ))}
             <Button variant="outline" size="sm" onClick={() => setLocation("/")} data-testid="button-return-hub">
               Return to Hub
             </Button>
@@ -1317,7 +1378,7 @@ export default function AccountingPage() {
                   )}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                     <p className="text-sm text-muted-foreground max-w-xl">
-                      The full bill goes to {(data?.companies ?? []).find((company) => company.paysCarrier)?.billingEmail || "Nashoba accounts payable"}. The Gables invoice goes to {(data?.companies ?? []).find((company) => !company.paysCarrier)?.billingEmail || "The Gables"}, itemized by employer and employee contribution.
+                      The full bill goes to {(data?.companies ?? []).find((company) => company.paysCarrier)?.billingEmail || "Nashoba accounts payable"}. The Gables invoice goes to {(data?.companies ?? []).find((company) => !company.paysCarrier)?.billingEmail || "The Gables"}, itemized by employer and employee contribution. {data?.gablesQuickBooks?.connected ? "Recording the month also enters the Gables bill and pays it from Rollstone checking, using any open credit first." : "Connect Gables QuickBooks to enter and pay that invoice in The Gables books."}
                     </p>
                     <Button onClick={() => sendStatements.mutate()} disabled={!allocation?.ready || sendStatements.isPending} data-testid="button-send-statements">
                       Record and email
@@ -1342,6 +1403,7 @@ export default function AccountingPage() {
                             <p className="font-medium">{statement.invoiceNumber} · {formatMonth(statement.billingMonth)} · {money(statement.totalAmount)}</p>
                             <p className="text-muted-foreground">{statement.recipientName} · {statement.recipientEmail} · employer {money(statement.employerAmount)} · employee {money(statement.employeeAmount)}</p>
                             {statement.emailError && <p className="text-destructive">{statement.emailError}</p>}
+                            {statement.postNote && <p className="text-muted-foreground">{statement.postNote}</p>}
                           </div>
                           <Badge variant={statement.status === "sent" ? "secondary" : "outline"}>{statement.status}</Badge>
                         </div>

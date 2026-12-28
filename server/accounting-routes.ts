@@ -7,7 +7,8 @@ import sgMail from "@sendgrid/mail";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { objectStorageClient } from "./objectStorage";
-import { postQuickBooks, queryQuickBooks, uploadQuickBooksAttachment } from "./quickbooks-routes";
+import { getGablesQuickBooksStatus, postQuickBooks, queryQuickBooks, uploadQuickBooksAttachment } from "./quickbooks-routes";
+import { postAndPayGablesHealthcare } from "./gables-healthcare";
 import { requirePlatformRole } from "./platformAuth";
 import { registerUsFoodsRoutes } from "./us-foods-sync";
 import { markPayableIfAlreadyPosted } from "./payable-posted";
@@ -468,6 +469,9 @@ export async function ensureAccountingTables() {
       updated_at timestamp NOT NULL DEFAULT now(),
       CONSTRAINT uq_accounting_statement_month UNIQUE (billing_month, kind)
     );
+    ALTER TABLE accounting_benefit_statements ADD COLUMN IF NOT EXISTS qb_bill_id varchar;
+    ALTER TABLE accounting_benefit_statements ADD COLUMN IF NOT EXISTS qb_payment_id varchar;
+    ALTER TABLE accounting_benefit_statements ADD COLUMN IF NOT EXISTS post_note text;
   `);
 
   await db.execute(sql`
@@ -1030,7 +1034,8 @@ router.get("/healthcare", isAdmin, async (_req, res) => {
              recipient_email as "recipientEmail", recipient_name as "recipientName",
              total_amount as "totalAmount", employer_amount as "employerAmount",
              employee_amount as "employeeAmount", line_items as "lineItems",
-             status, sent_at as "sentAt", email_error as "emailError"
+             status, sent_at as "sentAt", email_error as "emailError",
+             qb_bill_id as "qbBillId", qb_payment_id as "qbPaymentId", post_note as "postNote"
       FROM accounting_benefit_statements
       ORDER BY billing_month DESC, kind
     `);
@@ -1068,6 +1073,7 @@ router.get("/healthcare", isAdmin, async (_req, res) => {
       uploadRequests: uploadRequests.rows,
       inquiries: inquiries.rows,
       statements: statements.rows,
+      gablesQuickBooks: await getGablesQuickBooksStatus(),
     });
   } catch (error) {
     console.error("Error loading healthcare allocation:", error);
@@ -1809,7 +1815,30 @@ router.post("/healthcare/statements", isAdmin, async (req, res) => {
       }
     }
 
-    res.json({ statements: saved });
+    const gablesDocument = documents.find((document) => document.kind.startsWith("intercompany:"));
+    let gablesQuickBooks: { posted: boolean; paid: boolean; billId?: string; paymentId?: string; note: string } | null = null;
+    if (gablesDocument) {
+      const txnDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+      gablesQuickBooks = await postAndPayGablesHealthcare({
+        invoiceNumber: gablesDocument.invoiceNumber,
+        amount: gablesDocument.total,
+        billingMonth,
+        employer: gablesDocument.employer,
+        employee: gablesDocument.employee,
+        txnDate,
+      });
+      await db.execute(sql`
+        UPDATE accounting_benefit_statements
+        SET qb_bill_id = ${gablesQuickBooks.billId ?? null},
+            qb_payment_id = ${gablesQuickBooks.paymentId ?? null},
+            post_note = ${gablesQuickBooks.note},
+            updated_at = now()
+        WHERE billing_month = ${monthDate(billingMonth)}::date
+          AND kind = ${gablesDocument.kind}
+      `);
+    }
+
+    res.json({ statements: saved, gablesQuickBooks });
   } catch (error) {
     console.error("Error recording healthcare statements:", error);
     res.status(500).json({ message: "Failed to record the bill and invoice" });

@@ -6085,6 +6085,7 @@ export const qbConnection = pgTable("qb_connection", {
   accessTokenExpiresAt: timestamp("access_token_expires_at").notNull(),
   refreshTokenExpiresAt: timestamp("refresh_token_expires_at").notNull(),
   isActive: boolean("is_active").notNull().default(true),
+  booksRole: varchar("books_role").notNull().default("nashoba"),
   lastSyncAt: timestamp("last_sync_at"),
   connectedAt: timestamp("connected_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),

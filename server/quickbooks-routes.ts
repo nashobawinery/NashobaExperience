@@ -36,9 +36,66 @@ function getApiBase() {
   return process.env.QB_ENVIRONMENT === "sandbox" ? QB_API_BASE_SANDBOX : QB_API_BASE_PROD;
 }
 
-async function getActiveConnection() {
-  const [conn] = await db.select().from(qbConnection).where(eq(qbConnection.isActive, true)).limit(1);
+type BooksRole = "nashoba" | "gables" | "jesse" | "nvw" | "nvov";
+
+const BOOKS: Record<BooksRole, { label: string; match: RegExp }> = {
+  nashoba: { label: "Nashoba Valley Spirits, Ltd", match: /nashoba valley spirits/i },
+  gables: { label: "The Gables of Fitchburg, Ltd", match: /gables of fitchburg/i },
+  jesse: { label: "The Jesse Rowe Corporation", match: /jesse rowe/i },
+  nvw: { label: "N.V.W. Ltd.", match: /n\.?\s*v\.?\s*w/i },
+  nvov: { label: "Nashoba Valley Orchard & Vineyard, LLC", match: /orchard\s*&\s*vineyard/i },
+};
+
+function isBooksRole(value: unknown): value is BooksRole {
+  return typeof value === "string" && value in BOOKS;
+}
+
+let qbConnectionColumnsReady: Promise<void> | null = null;
+
+async function ensureQbConnectionColumns() {
+  if (!qbConnectionColumnsReady) {
+    qbConnectionColumnsReady = (async () => {
+      await db.execute(sql`ALTER TABLE qb_connection ADD COLUMN IF NOT EXISTS books_role varchar NOT NULL DEFAULT 'nashoba'`);
+      await db.execute(sql`UPDATE qb_connection SET books_role = 'nashoba' WHERE books_role IS NULL OR books_role = ''`);
+    })().catch((error) => {
+      qbConnectionColumnsReady = null;
+      throw error;
+    });
+  }
+  await qbConnectionColumnsReady;
+}
+
+function booksRoleFromQuery(value: unknown): BooksRole {
+  return isBooksRole(value) ? value : "nashoba";
+}
+
+function companyMatchesBooks(companyName: string | null, booksRole: BooksRole) {
+  return BOOKS[booksRole].match.test(companyName || "");
+}
+
+async function getBooksConnection(booksRole: BooksRole) {
+  await ensureQbConnectionColumns();
+  const [conn] = await db.select().from(qbConnection).where(and(eq(qbConnection.isActive, true), eq(qbConnection.booksRole, booksRole))).limit(1);
   return conn || null;
+}
+
+async function getActiveConnection() {
+  return getBooksConnection("nashoba");
+}
+
+function connectionStatus(conn: typeof qbConnection.$inferSelect | null) {
+  if (!conn) return { connected: false as const };
+  const daysUntilRefreshExpiry = Math.floor((new Date(conn.refreshTokenExpiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+  return {
+    connected: true as const,
+    companyName: conn.companyName,
+    realmId: conn.realmId,
+    lastSyncAt: conn.lastSyncAt,
+    connectedAt: conn.connectedAt,
+    refreshTokenExpiresAt: conn.refreshTokenExpiresAt,
+    daysUntilRefreshExpiry,
+    needsReconnect: daysUntilRefreshExpiry < 7,
+  };
 }
 
 async function refreshTokenIfNeeded(conn: typeof qbConnection.$inferSelect) {
@@ -78,16 +135,19 @@ async function refreshTokenIfNeeded(conn: typeof qbConnection.$inferSelect) {
 
 export function initQuickBooksTokenRenewal() {
   const renew = async () => {
-    const conn = await getActiveConnection();
-    if (!conn) return;
-    const daysLeft = (new Date(conn.refreshTokenExpiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-    if (daysLeft <= 0) {
-      console.warn("[QB] QuickBooks connection expired. Renew it from Accounting.");
-      return;
-    }
-    if (daysLeft < 50) {
-      await refreshTokenIfNeeded({ ...conn, accessTokenExpiresAt: new Date(0) } as typeof conn);
-      console.log("[QB] QuickBooks connection renewed.");
+    await ensureQbConnectionColumns();
+    const connections = await db.select().from(qbConnection).where(eq(qbConnection.isActive, true));
+    for (const conn of connections) {
+      const daysLeft = (new Date(conn.refreshTokenExpiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
+      const label = isBooksRole(conn.booksRole) ? BOOKS[conn.booksRole].label : "QuickBooks";
+      if (daysLeft <= 0) {
+        console.warn(`[QB] ${label} connection expired. Renew it from Accounting.`);
+        continue;
+      }
+      if (daysLeft < 50) {
+        await refreshTokenIfNeeded({ ...conn, accessTokenExpiresAt: new Date(0) } as typeof conn);
+        console.log(`[QB] ${label} connection renewed.`);
+      }
     }
   };
   const run = () => renew().catch((error) => console.error("[QB] Connection renewal failed:", error.message));
@@ -103,21 +163,37 @@ export async function getQuickBooksReport(report: string, params: Record<string,
 }
 
 export async function queryQuickBooks(statement: string) {
-  const conn = await getActiveConnection();
-  if (!conn) throw new Error("QuickBooks is not connected");
+  return queryQuickBooksBooks("nashoba", statement);
+}
+
+export async function postQuickBooks(endpoint: string, body: unknown) {
+  return postQuickBooksBooks("nashoba", endpoint, body);
+}
+
+export async function queryQuickBooksBooks(booksRole: BooksRole, statement: string) {
+  const conn = await getBooksConnection(booksRole);
+  if (!conn) throw new Error(`${BOOKS[booksRole].label} QuickBooks is not connected`);
   const data = await qbApiRequest(conn, "/query?query=" + encodeURIComponent(statement));
   return { companyName: conn.companyName || "QuickBooks", data };
 }
 
-export async function postQuickBooks(endpoint: string, body: unknown) {
-  const conn = await getActiveConnection();
-  if (!conn) throw new Error("QuickBooks is not connected");
+export async function postQuickBooksBooks(booksRole: BooksRole, endpoint: string, body: unknown) {
+  const conn = await getBooksConnection(booksRole);
+  if (!conn) throw new Error(`${BOOKS[booksRole].label} QuickBooks is not connected`);
   return qbApiRequest(conn, endpoint, "POST", body);
 }
 
+export async function getGablesQuickBooksStatus() {
+  return connectionStatus(await getBooksConnection("gables"));
+}
+
 export async function uploadQuickBooksAttachment(input: { entityType: string; entityId: string; filename: string; mimeType: string; content: Buffer }) {
-  const conn = await getActiveConnection();
-  if (!conn) throw new Error("QuickBooks is not connected");
+  return uploadQuickBooksAttachmentBooks("nashoba", input);
+}
+
+export async function uploadQuickBooksAttachmentBooks(booksRole: BooksRole, input: { entityType: string; entityId: string; filename: string; mimeType: string; content: Buffer }) {
+  const conn = await getBooksConnection(booksRole);
+  if (!conn) throw new Error(`${BOOKS[booksRole].label} QuickBooks is not connected`);
   const accessToken = await refreshTokenIfNeeded(conn);
   const boundary = `----Nashoba${crypto.randomBytes(8).toString("hex")}`;
   const filename = input.filename.replace(/["\r\n]/g, "") || "invoice.pdf";
@@ -179,7 +255,7 @@ async function qbApiRequest(conn: typeof qbConnection.$inferSelect, endpoint: st
 
 // ==================== OAuth Routes ====================
 
-const pendingOAuthReturns = new Map<string, { next: string; expires: number }>();
+const pendingOAuthReturns = new Map<string, { next: string; booksRole: BooksRole; expires: number }>();
 
 function oauthReturnPath(next: unknown) {
   return next === "accounting" ? "/accounting/admin" : "/command-center?section=qb-sync";
@@ -187,7 +263,8 @@ function oauthReturnPath(next: unknown) {
 
 router.get("/api/quickbooks/connect", (req: Request, res: Response) => {
   const state = crypto.randomBytes(16).toString("hex");
-  pendingOAuthReturns.set(state, { next: oauthReturnPath(req.query.next), expires: Date.now() + 15 * 60 * 1000 });
+  const booksRole = booksRoleFromQuery(req.query.books);
+  pendingOAuthReturns.set(state, { next: oauthReturnPath(req.query.next), booksRole, expires: Date.now() + 15 * 60 * 1000 });
   const redirectUri = getRedirectUri(req);
   console.log("[QB OAuth] Connect - redirect URI:", redirectUri);
   const authUrl = `${QB_AUTH_URL}?client_id=${process.env.QUICKBOOKS_CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(QB_SCOPES)}&state=${state}`;
@@ -198,9 +275,10 @@ function finishOAuth(res: Response, state: unknown, result: "connected" | "error
   const pending = typeof state === "string" ? pendingOAuthReturns.get(state) : undefined;
   if (typeof state === "string") pendingOAuthReturns.delete(state);
   const next = pending && pending.expires > Date.now() ? pending.next : "/command-center?section=qb-sync";
+  const booksRole = pending?.booksRole ?? "nashoba";
   const join = next.includes("?") ? "&" : "?";
   const reasonQuery = reason ? `&reason=${encodeURIComponent(reason)}` : "";
-  res.redirect(`${next}${join}qb=${result}${reasonQuery}`);
+  res.redirect(`${next}${join}qb=${result}&books=${booksRole}${reasonQuery}`);
 }
 
 router.get("/api/quickbooks/callback", async (req: Request, res: Response) => {
@@ -232,8 +310,8 @@ router.get("/api/quickbooks/callback", async (req: Request, res: Response) => {
 
     const accessTokenExpiresAt = new Date(Date.now() + response.data.expires_in * 1000);
     const refreshTokenExpiresAt = new Date(Date.now() + response.data.x_refresh_token_expires_in * 1000);
-
-    await db.delete(qbConnection);
+    const pending = typeof state === "string" ? pendingOAuthReturns.get(state) : undefined;
+    const booksRole = pending?.booksRole ?? "nashoba";
 
     let companyName = null;
     try {
@@ -246,7 +324,14 @@ router.get("/api/quickbooks/callback", async (req: Request, res: Response) => {
       console.log("[QB OAuth] Could not fetch company name:", (e as any)?.message);
     }
 
-    await db.insert(qbConnection).values({
+    if (!companyMatchesBooks(companyName, booksRole)) {
+      return finishOAuth(res, state, "error", `choose_${booksRole}`);
+    }
+
+    await ensureQbConnectionColumns();
+    const existing = await getBooksConnection(booksRole);
+    const sameRealm = await db.select().from(qbConnection).where(eq(qbConnection.realmId, realmId as string)).limit(1);
+    const values = {
       realmId: realmId as string,
       companyName,
       accessToken: response.data.access_token,
@@ -254,7 +339,16 @@ router.get("/api/quickbooks/callback", async (req: Request, res: Response) => {
       accessTokenExpiresAt,
       refreshTokenExpiresAt,
       isActive: true,
-    });
+      booksRole,
+      updatedAt: new Date(),
+    };
+    if (existing) {
+      await db.update(qbConnection).set(values).where(eq(qbConnection.id, existing.id));
+    } else if (sameRealm[0]) {
+      await db.update(qbConnection).set(values).where(eq(qbConnection.id, sameRealm[0].id));
+    } else {
+      await db.insert(qbConnection).values(values);
+    }
 
     finishOAuth(res, state, "connected");
   } catch (error: any) {
@@ -266,32 +360,29 @@ router.get("/api/quickbooks/callback", async (req: Request, res: Response) => {
 router.get("/api/quickbooks/status", async (_req: Request, res: Response) => {
   try {
     const conn = await getActiveConnection();
+    const gables = connectionStatus(await getBooksConnection("gables"));
+    const jesse = connectionStatus(await getBooksConnection("jesse"));
+    const nvw = connectionStatus(await getBooksConnection("nvw"));
+    const nvov = connectionStatus(await getBooksConnection("nvov"));
     if (!conn) {
-      return res.json({ connected: false });
+      return res.json({ connected: false, gables, jesse, nvw, nvov });
     }
 
-    const now = new Date();
-    const refreshExpires = new Date(conn.refreshTokenExpiresAt);
-    const daysUntilRefreshExpiry = Math.floor((refreshExpires.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-
     res.json({
-      connected: true,
-      companyName: conn.companyName,
-      realmId: conn.realmId,
-      lastSyncAt: conn.lastSyncAt,
-      connectedAt: conn.connectedAt,
-      refreshTokenExpiresAt: conn.refreshTokenExpiresAt,
-      daysUntilRefreshExpiry,
-      needsReconnect: daysUntilRefreshExpiry < 7,
+      ...connectionStatus(conn),
+      gables,
+      jesse,
+      nvw,
+      nvov,
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
 
-router.post("/api/quickbooks/disconnect", async (_req: Request, res: Response) => {
+router.post("/api/quickbooks/disconnect", async (req: Request, res: Response) => {
   try {
-    const conn = await getActiveConnection();
+    const conn = await getBooksConnection(booksRoleFromQuery(req.query.books ?? req.body?.books));
     if (!conn) {
       return res.json({ success: true });
     }

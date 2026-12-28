@@ -551,7 +551,7 @@ function QuickBooksAdmin({
         <div>
           <CardTitle>QuickBooks sync</CardTitle>
           <CardDescription>
-            Nashoba Valley’s QuickBooks is the connected company. Sync stores its vendors and chart of accounts here, and bill reading uses that stored list. The Gables is not connected.
+            Nashoba Valley’s QuickBooks is the connected company. Sync stores its vendors and chart of accounts here, and bill reading uses that stored list. The Gables healthcare bill uses the separate Gables QuickBooks connection.
             {syncedAt ? ` Last sync ${new Date(syncedAt).toLocaleString()}.` : ""}
           </CardDescription>
         </div>
