@@ -8,6 +8,7 @@ import { ToastMenuBrowser } from "@/pages/command-center/ToastMenuBrowser";
 import MusicManager from "@/components/MusicManager";
 import FoodTruckManager from "@/components/FoodTruckManager";
 import SpecialEventsManager from "@/components/SpecialEventsManager";
+import EventBookManager from "@/components/EventBookManager";
 import ActivitiesCenter from "@/components/ActivitiesCenter";
 import { MediaPageHelp } from "@/components/MediaPageHelp";
 import ShelfTalkerPrinter from "@/components/ShelfTalkerPrinter";
@@ -42,6 +43,7 @@ import {
   Tag,
   ArrowLeft,
   UtensilsCrossed,
+  Globe,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -63,7 +65,7 @@ const CHANNEL_TYPES: Record<string, string> = {
   iframe_embed: "Website Embed",
 };
 
-type MediaSection = "nashobatv" | "menu-printer" | "live-music" | "food-trucks" | "special-events" | "shelf-talkers" | "flight-cards";
+type MediaSection = "nashobatv" | "menu-printer" | "live-music" | "food-trucks" | "special-events" | "website" | "shelf-talkers" | "flight-cards";
 type CenterSection = MediaSection | "activities";
 
 const MEDIA_SECTION_FEATURES: Record<MediaSection, string> = {
@@ -72,6 +74,8 @@ const MEDIA_SECTION_FEATURES: Record<MediaSection, string> = {
   "live-music": "live_music",
   "food-trucks": "food_trucks",
   "special-events": "special_events",
+  // Uses the Special Events permission, so everyone who can edit these pages today still can.
+  website: "special_events",
   "shelf-talkers": "shelf_talkers",
   "flight-cards": "flight_cards",
 };
@@ -281,9 +285,9 @@ export default function MediaCenter() {
         )}
       </div>
 
-      <MediaPageHelp page={activeSection} />
+      {activeSection !== "website" && <MediaPageHelp page={activeSection} />}
 
-      <div className="flex items-center gap-2 border-b pb-1">
+      <div className="flex items-center gap-2 flex-wrap border-b pb-1">
         {canAccessSection("nashobatv") && (
           <Button
             variant={activeSection === "nashobatv" ? "default" : "ghost"}
@@ -350,6 +354,17 @@ export default function MediaCenter() {
             Special Events
           </Button>
         )}
+        {canAccessSection("website") && (
+          <Button
+            variant={activeSection === "website" ? "default" : "ghost"}
+            onClick={() => setActiveSection("website")}
+            className="flex items-center gap-2"
+            data-testid="button-section-website"
+          >
+            <Globe className="w-4 h-4" />
+            Website
+          </Button>
+        )}
         {canAccessSection("shelf-talkers") && (
           <Button
             variant={activeSection === "shelf-talkers" ? "default" : "ghost"}
@@ -396,6 +411,8 @@ export default function MediaCenter() {
           <ToastMenuBrowser />
         </div>
       )}
+
+      {activeSection === "website" && canAccessSection("website") && <EventBookManager />}
 
       {activeSection === "special-events" && canAccessSection("special-events") && (
         <SpecialEventsManager />

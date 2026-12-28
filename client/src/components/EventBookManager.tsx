@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MediaPicker } from "@/components/MediaPicker";
 import { AlertTriangle, Check, Copy, ExternalLink, History, ImagePlus, Loader2, Sparkles, Undo2, Upload } from "lucide-react";
-import { EVENT_BOOK_SLUG, EVENT_PAGE_SLUG, pageName, type EventBookChange, type EventBookHistoryItem, type EventBookState } from "@shared/event-book";
+import { EVENT_BOOK_SLUG, EVENT_PAGE_SLUG, EVENT_WHY_SLUG, pageName, type EventBookChange, type EventBookHistoryItem, type EventBookState } from "@shared/event-book";
 
 const API = "/api/media/event-book";
 const HISTORY = `${API}/history`;
@@ -29,8 +29,9 @@ type AiResult =
 const cleanError = (e: Error) => e.message.replace(/^\d{3}: /, "");
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-type View = "page" | "book";
-const SLUG: Record<View, string> = { page: EVENT_PAGE_SLUG, book: EVENT_BOOK_SLUG };
+type View = "page" | "book" | "why";
+const SLUG: Record<View, string> = { page: EVENT_PAGE_SLUG, book: EVENT_BOOK_SLUG, why: EVENT_WHY_SLUG };
+const VIEW_NAME: Record<View, string> = { page: "Web page", book: "Flip book", why: "Why Nashoba" };
 
 function Preview({ view, page, version, onTooFull, onViewing }: { view: View; page: string; version: number; onTooFull: (ids: string[]) => void; onViewing: (ids: string[]) => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -60,7 +61,7 @@ function Preview({ view, page, version, onTooFull, onViewing }: { view: View; pa
       <iframe
         ref={frame}
         key={`${view}-${version}-${page}`}
-        title={view === "page" ? "Draft of the web page" : "Draft of the flip book"}
+        title={`Draft: ${VIEW_NAME[view]}`}
         src={`/${SLUG[view]}?preview=draft&v=${version}&page=${encodeURIComponent(page)}`}
         style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0" }}
         data-testid="iframe-event-book-preview"
@@ -96,6 +97,16 @@ export default function EventBookManager() {
     toast({ title: cleanError(e), variant: "destructive" });
   };
 
+  /** Opens the preview at a page, switching to Why Nashoba or back when the page belongs there. */
+  const show = (id: string, state: EventBookState) => {
+    const why = state.content.pages.find((p) => p.id === id)?.site === "why";
+    if (why !== (view === "why")) {
+      setTooFull([]);
+      setView(why ? "why" : "page");
+    }
+    setPage(id);
+  };
+
   const ai = useMutation({
     mutationFn: async (given: { question: string; answer: string }[]): Promise<AiResult> => {
       const res = await apiRequest("POST", `${API}/ai`, { instruction, answers: given, viewing, draftVersion: book!.draftVersion, ...(photoUrl ? { photoUrl } : {}) });
@@ -108,7 +119,7 @@ export default function EventBookManager() {
       if (r.status !== "changed") return;
       setBook(r.state);
       const first = r.changes.find((c) => c.type !== "removed");
-      if (first) setPage(first.pageId);
+      if (first) show(first.pageId, r.state);
       setInstruction("");
       setAnswers([]);
       setPhotoUrl("");
@@ -138,7 +149,7 @@ export default function EventBookManager() {
     onSuccess: (r) => {
       setBook(r.state);
       setResult(null);
-      toast({ title: "The web page and flip book are live" });
+      toast({ title: "The web page, flip book and Why Nashoba page are live" });
     },
     onError,
   });
@@ -297,7 +308,7 @@ export default function EventBookManager() {
               <ul className="space-y-3">
                 {result.changes.map((c) => (
                   <li key={`${c.type}-${c.pageId}`} className="text-sm border-t pt-3">
-                    <button type="button" className="font-semibold underline underline-offset-4 text-left" disabled={c.type === "removed"} onClick={() => setPage(c.pageId)}>
+                    <button type="button" className="font-semibold underline underline-offset-4 text-left" disabled={c.type === "removed"} onClick={() => show(c.pageId, book)}>
                       {c.pageName}
                     </button>{" "}
                     <span className="text-muted-foreground">{c.type}</span>
@@ -357,7 +368,7 @@ export default function EventBookManager() {
 
         <div className="space-y-3 min-w-0 max-xl:order-first">
           <div className="flex items-center gap-2" role="group" aria-label="Show">
-            {(["page", "book"] as const).map((v) => (
+            {(["page", "book", "why"] as const).map((v) => (
               <Button
                 key={v}
                 size="sm"
@@ -365,12 +376,13 @@ export default function EventBookManager() {
                 aria-pressed={view === v}
                 onClick={() => {
                   if (viewing[0]) setPage(viewing[0]);
+                  setViewing([]);
                   setTooFull([]);
                   setView(v);
                 }}
                 data-testid={`button-event-view-${v}`}
               >
-                {v === "page" ? "Web page" : "Flip book"}
+                {VIEW_NAME[v]}
               </Button>
             ))}
           </div>

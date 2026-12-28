@@ -8,6 +8,8 @@ import { z } from "zod";
 export const EVENT_BOOK_SLUG = "celebrate";
 /** The scrolling web page made from the same content. */
 export const EVENT_PAGE_SLUG = "private-events";
+/** The promotional page. Its pages carry site: "why" and never appear in the web page or flip book above. */
+export const EVENT_WHY_SLUG = "why-nashoba";
 
 /** Photos that ship with the app in public/event-book/img. Key = file name without .jpg. */
 export const EVENT_BOOK_PHOTOS: Record<string, string> = {
@@ -35,6 +37,12 @@ export const EVENT_BOOK_PHOTOS: Record<string, string> = {
   patio: "The winery patio, covered in vines and set for a shower",
   distillery: "Copper stills and columns in the distillery",
   terrace: "The Terrace Bar beside the vineyard",
+  arborceremony: "A fall ceremony under the white arbor, with Bolton’s steeple beyond (photo: Samantha Melanson)",
+  toast: "Glasses poured and waiting for a toast in the Pavilion",
+  jscandle: "J’s Restaurant set by candlelight for a wedding",
+  pavilion80: "The Pavilion set for 80 guests, with room to dance",
+  fallmaples: "Maples in full fall color above the winery roofs",
+  cupcakes: "A cupcake tower dressed with autumn leaves",
   sink: "Granite vanity and framed mirror",
   stalls: "Private stall with stone tile",
 };
@@ -84,6 +92,8 @@ const base = {
   chapter: z.string().max(24).nullish(),
   /** Sparkles when the reader reaches this page. */
   sparkle: z.boolean().optional(),
+  /** Set on pages of the separate "Why Nashoba" page. */
+  site: z.literal("why").nullish(),
 };
 
 export const eventBookPageSchema = z.discriminatedUnion("kind", [
@@ -100,7 +110,7 @@ export const eventBookPageSchema = z.discriminatedUnion("kind", [
 ]);
 
 export const eventBookContentSchema = z
-  .object({ title: short, pages: z.array(eventBookPageSchema).min(4).max(60) })
+  .object({ title: short, pages: z.array(eventBookPageSchema).min(4).max(90) })
   .superRefine((book, ctx) => {
     const seen = new Set<string>();
     for (const page of book.pages) {
@@ -115,7 +125,10 @@ export const eventBookContentSchema = z
       }
     }
     if (book.pages[0]?.kind !== "cover") ctx.addIssue({ code: "custom", message: "The first page must be the cover" });
-    if (book.pages.slice(1).some((p) => p.kind === "cover")) ctx.addIssue({ code: "custom", message: "Only the first page can be a cover" });
+    if (book.pages[0]?.site) ctx.addIssue({ code: "custom", message: "The first page must belong to the web page" });
+    const why = book.pages.filter((p) => p.site === "why");
+    if (why.length && why[0].kind !== "cover") ctx.addIssue({ code: "custom", message: "The first Why Nashoba page must be its cover" });
+    if (book.pages.filter((p) => p.kind === "cover").length > (why.length ? 2 : 1)) ctx.addIssue({ code: "custom", message: "Only the first page can be a cover" });
   });
 
 export type EventBookPage = z.infer<typeof eventBookPageSchema>;
@@ -148,7 +161,7 @@ export interface EventBookHistoryItem {
 }
 
 export function pageName(page: EventBookPage): string {
-  if (page.kind === "cover") return "Cover";
+  if (page.kind === "cover") return page.site ? "Why Nashoba cover" : "Cover";
   if (page.kind === "photo") return page.caption || page.photo.alt;
   if (page.kind === "two-photos") return "Photo page";
   const h = page.blocks.find((b) => b.type === "heading");

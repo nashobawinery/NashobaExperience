@@ -114,7 +114,7 @@ function draw(p){
 }
 function start(content){
 document.title=content.title;
-const pages=content.pages.slice();
+const pages=content.pages.filter(p=>p.site!=='why'); // Why Nashoba is its own page
 if(pages.length%2)pages.splice(-1,0,{id:'',kind:'text',theme:'wine',align:'centered',blocks:[{type:'script',text:'Nashoba Valley Winery'}]}); // pages turn in pairs
 const P=pages.map(draw),ids=pages.map(p=>p.id),SPARK=pages.map(p=>!!p.sparkle);
 const J=pages.flatMap((p,i)=>p.chapter?[[p.chapter,i]]:[]);if(!J.length)J.push(['Start',1]);

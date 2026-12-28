@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import path from "path";
+import { readFile } from "fs/promises";
 import OpenAI from "openai";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -9,12 +10,14 @@ import { mediaEventBooks, mediaEventBookVersions } from "@shared/schema";
 import {
   EVENT_BOOK_SLUG,
   EVENT_PAGE_SLUG,
+  EVENT_WHY_SLUG,
   eventBookContentSchema,
   type EventBookContent,
   type EventBookState,
 } from "@shared/event-book";
 import { SYSTEM_PROMPT, buildRequest, compareBooks, correctionRequest, fingerprint, readReply, requestWords, unexpectedNumbers, type EventBookRequest } from "./event-book-edit";
 import { eventBookSeed } from "./event-book-seed";
+import { hasWhy, withWhy } from "./event-book-why";
 
 const router = Router();
 const API = "/api/media/event-book";
@@ -77,7 +80,7 @@ export async function ensureEventBook(): Promise<void> {
 
   const [created] = await db
     .insert(mediaEventBooks)
-    .values({ slug: EVENT_BOOK_SLUG, draftContent: eventBookContentSchema.parse(eventBookSeed) })
+    .values({ slug: EVENT_BOOK_SLUG, draftContent: eventBookContentSchema.parse(withWhy(eventBookSeed)) })
     .onConflictDoNothing()
     .returning();
   if (created) {
@@ -89,6 +92,15 @@ export async function ensureEventBook(): Promise<void> {
       content: created.draftContent,
       summary: "Starting version",
     });
+    return;
+  }
+  const book = await getBook();
+  if (!hasWhy(book.draftContent)) {
+    try {
+      await saveDraft(book, book.draftVersion, withWhy(book.draftContent), { action: "start", summary: "Added the Why Nashoba page", createdBy: "Setup" });
+    } catch (err) {
+      if (!(err instanceof UserError)) throw err; // another copy of the server just added it
+    }
   }
 }
 
@@ -253,7 +265,8 @@ router.post(`${API}/restore`, canEdit, async (req, res) => {
       sourceVersion = row.sourceVersion;
       summary = target === "previous" ? "Undid the last change" : `Restored: ${row.summary}`;
     }
-    const saved = await saveDraft(book, draftVersion, content, { action: "restore", summary, sourceVersion, createdBy: userName(req) });
+    // Versions from before the Why Nashoba page existed keep today's copy of it.
+    const saved = await saveDraft(book, draftVersion, withWhy(content, book.draftContent), { action: "restore", summary, sourceVersion, createdBy: userName(req) });
     res.json({ message: summary, state: toState(saved) });
   } catch (e) {
     fail(res, e, "Going back");
@@ -296,6 +309,23 @@ router.get(`/${EVENT_BOOK_SLUG}`, (_req, res) => {
 // The web page: https://nashobawinery.org/private-events
 router.get(`/${EVENT_PAGE_SLUG}`, (_req, res) => {
   res.set("Cache-Control", "no-cache").sendFile(path.join(process.cwd(), "public", "event-book", "page.html"));
+});
+
+// The promotional page: https://nashobawinery.org/why-nashoba
+// It is the same file as the web page, which shows the "why" pages at this address. Only the title and sharing details differ.
+const WHY_HEAD = `<title>Why Nashoba | Nashoba Valley Winery</title>
+<meta name="description" content="Why couples, families and companies celebrate at Nashoba Valley Winery in Bolton, Massachusetts.">
+<meta property="og:title" content="Why celebrate at Nashoba">
+<meta property="og:description" content="A family-owned farm, winery, distillery and brewery with an award-winning restaurant in Bolton, MA.">
+<meta property="og:image" content="https://nashobawinery.org/event-book/img/sunset.jpg">
+<meta property="og:url" content="https://nashobawinery.org/${EVENT_WHY_SLUG}">`;
+router.get(`/${EVENT_WHY_SLUG}`, async (_req, res) => {
+  try {
+    const page = await readFile(path.join(process.cwd(), "public", "event-book", "page.html"), "utf8");
+    res.set("Cache-Control", "no-cache").type("html").send(page.replace(/<title>[\s\S]*?(?=<meta name="viewport")/, () => `${WHY_HEAD}\n`));
+  } catch (e) {
+    fail(res, e, "Loading the page");
+  }
 });
 
 export default router;

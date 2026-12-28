@@ -10,6 +10,7 @@ export const SUPPORT_SOURCES: Record<string, SupportSource> = {
   widget: { label: "Chat widget" },
   contact_form: { label: "Contact form" },
   private_events: { label: "Private Events page", path: "/private-events" },
+  why_nashoba: { label: "Why Nashoba page", path: "/why-nashoba" },
 };
 
 export const supportSource = (key?: string | null): SupportSource | undefined =>

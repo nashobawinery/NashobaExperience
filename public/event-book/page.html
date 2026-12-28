@@ -32,16 +32,17 @@ a:focus-visible{outline:3px solid var(--wine);outline-offset:3px}
 <body>
 <style>
 #nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;background:var(--forest);color:#fff;padding:0 clamp(16px,3vw,40px)}
-#nav[hidden]{display:none}
 #links{flex:1;display:flex;gap:0;overflow-x:auto;scrollbar-width:none}
-#links a{flex:none;padding:18px clamp(7px,.72vw,12px);text-decoration:none;font-size:16px;border-bottom:3px solid #0000}
+#links a{white-space:nowrap;flex:none;padding:18px clamp(5px,.44vw,12px);text-decoration:none;font-size:clamp(14px,1.1vw,16px);border-bottom:3px solid #0000}
 #links a:hover,#links a[aria-current=true]{border-color:#fff}
 #nav .btn{flex:none;min-height:44px;padding:0 16px;font-size:16px}
-#hero{display:grid;grid-template-columns:1.15fr 1fr;min-height:min(660px,calc(100svh - 62px));background:var(--forest);color:var(--ground)}
+#hero{position:relative;display:grid;grid-template-columns:1.15fr 1fr;min-height:min(660px,calc(100svh - 62px));background:var(--forest);color:var(--ground)}
 #hero>div{align-self:center;padding:56px clamp(20px,5vw,80px);display:grid;gap:18px}
-#hero h1{color:inherit}#hero img{height:100%;max-height:760px}
+#hero h1{color:inherit}#hero img{position:absolute;top:0;right:0;width:46.5%;height:100%}
+#hero.why{grid-template-columns:1fr;min-height:min(780px,calc(100svh - 62px))}#hero.why>div{align-self:end;position:relative;z-index:1;width:100%;padding-top:42vh}#hero.why::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 72% 95% at 0 100%,#0f2018f2 35%,#0f201800)}
+#hero.why img{width:100%;object-position:50% 78%}#hero.why h1{font-size:clamp(56px,7vw,100px)}
 #hero .t{font-size:22px;max-width:36ch}
-@media(max-width:820px){#hero{grid-template-columns:1fr;min-height:0}#hero img{height:44svh;order:-1}#hero>div{padding:36px 20px 44px}}
+@media(max-width:820px){#hero{grid-template-columns:1fr;min-height:0}#hero img,#hero.why img{position:static;width:100%;height:44svh;order:-1}#hero.why{min-height:0}#hero.why img{height:54svh;object-position:50% 60%}#hero.why>div{padding-top:32px}#hero.why::after{content:none}#hero>div{padding:36px 20px 44px}}
 </style>
 <nav id="nav" aria-label="Private events" hidden><div id="links"></div><a class="btn" href="/celebrate" target="_blank" rel="noopener" data-book>Flip book</a></nav>
 <main id="main"><p style="padding:80px 24px;text-align:center" id="wait">Loading private events</p></main>
@@ -76,6 +77,8 @@ th:first-child,td:first-child{text-align:left;padding-left:0}
 #places td:first-child{font-weight:600}#places table{font-size:20px}
 .promo{background:var(--wine);color:#fff;text-align:center;padding:clamp(44px,6vw,80px) 24px;display:grid;gap:16px;justify-items:center}
 .promo h2{color:#fff}.promo .btn{background:#fff;color:var(--wine)}.promo .btn:hover{background:var(--pale)}
+.awards .in{max-width:1320px;margin:auto;gap:30px;justify-items:center;text-align:center}.awards .two{grid-template-columns:repeat(4,1fr);gap:28px;width:100%}.awards .big{font-size:clamp(44px,5vw,72px)}.awards .q,.awards .n{color:inherit}
+@media(max-width:820px){.awards .two{grid-template-columns:1fr 1fr}}
 .last{text-align:center;justify-items:center;padding-block:clamp(60px,8vw,120px)}.last p{font-size:20px}
 .ask{display:grid;grid-template-columns:1fr 1.15fr;max-width:1400px;margin:auto}
 form{display:grid;grid-template-columns:1fr 1fr;gap:18px 20px;align-content:start;padding:clamp(40px,5.5vw,84px) clamp(20px,5vw,80px) clamp(40px,5.5vw,84px) 0}
@@ -94,6 +97,8 @@ form .trap{position:absolute;left:-9999px}
 <script>
 {
 const q=new URLSearchParams(location.search),PREVIEW=q.get('preview')==='draft',$=i=>document.getElementById(i);
+// The same file serves the separate promotional page at /why-nashoba, which shows only the pages marked site: "why".
+const WHY=/\/why-nashoba\/?$/.test(location.pathname);
 const isPhoto=p=>p&&(p.kind==='photo'||p.kind==='two-photos'),body=p=>p.blocks.map(b=>B[b.type]?B[b.type](b):'').join('');
 const pic=p=>p.kind==='photo'?`<figure class="pic" data-p="${esc(p.id)}">${img(p.photo)}${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`:`<figure class="pic duo" data-p="${esc(p.id)}">${p.photos.map(x=>img(x)).join('')}</figure>`;
 const words=(p,c='')=>`<div class="in ${c}" id="${esc(p.id)}" data-p="${esc(p.id)}">${body(p)}</div>`;
@@ -120,7 +125,7 @@ function ticket(f){
   const v=n=>f.elements[n].value.trim(),guests=v('guests')&&(/^\d+$/.test(v('guests'))?`${v('guests')} guests`:v('guests'));
   const lines=[['Event',v('event')],['Place',v('place')],['Date',v('date')],['Guests',v('guests')],['Phone',v('phone')]].filter(x=>x[1]).map(x=>x.join(': '));
   return {name:v('name'),email:v('email'),subject:'Private event: '+[v('event'),v('date'),guests].filter(Boolean).join(', '),
-    initialMessage:lines.join('\n')+(v('message')?`\n\n${v('message')}`:''),metadata:{phone:v('phone')||undefined,source:'private_events'}};
+    initialMessage:lines.join('\n')+(v('message')?`\n\n${v('message')}`:''),metadata:{phone:v('phone')||undefined,source:WHY?'why_nashoba':'private_events'}};
 }
 function wireForm(){
   const f=$('ask');if(!f)return;
@@ -135,7 +140,7 @@ function wireForm(){
         if(!r.ok){const e=new Error('Support answered '+r.status);if(r.status===400||r.status===429)e.say=(await r.json().catch(()=>({}))).message;throw e}
       }
       const d=document.createElement('div');d.className='sent';
-      d.innerHTML=TEST?`<h2 tabindex="-1">The form works</h2><p>This is a preview, so nothing was sent. The support ticket would read:</p><pre><b>${esc(t.subject)}</b>\n${esc(t.name)}, ${esc(t.email)}\nFrom: Private Events page\n\n${esc(t.initialMessage)}</pre>`
+      d.innerHTML=TEST?`<h2 tabindex="-1">The form works</h2><p>This is a preview, so nothing was sent. The support ticket would read:</p><pre><b>${esc(t.subject)}</b>\n${esc(t.name)}, ${esc(t.email)}\nFrom: ${WHY?'Why Nashoba':'Private Events'} page\n\n${esc(t.initialMessage)}</pre>`
         :`<h2 tabindex="-1">Thank you, ${esc(t.name)}</h2><p>We have your message and will reply to <b>${esc(t.email)}</b>, usually within 48 hours.</p><p>If you don’t see our confirmation email, check your spam folder.</p>`;
       f.replaceWith(d);d.querySelector('h2').focus({preventScroll:true});
       const top=d.getBoundingClientRect().top;if(top<70||top>innerHeight-160)scrollTo({top:top+scrollY-90});
@@ -147,12 +152,14 @@ function wireForm(){
   b.onclick=e=>{e.preventDefault();send()};
 }
 
-function start({pages}){
+function start({pages:all}){
+  const pages=all.filter(p=>(p.site==='why')===WHY),hasWhy=all.some(p=>p.site==='why');
+  if(!pages.length){$('wait').textContent='This page is on its way. For weddings and private events, write to support@nashobawinery.com.';return}
   const at=id=>pages.findIndex(p=>p.id===id),photoOf=i=>isPhoto(pages[i-1])?(pages[i-1].photo||pages[i-1].photos[0]):null;
   const out=[],askPage=pages.find(hasForm);
   for(let i=0;i<pages.length;i++){
     const p=pages[i],n=pages[i+1];
-    if(p.kind==='cover')out.push(`<header id="hero" data-p="${esc(p.id)}"><div><p class="script">${esc(p.script)}</p><h1>${esc(p.title)}</h1><p class="t">${esc(p.text)}</p><p class="btns">${book}${askPage?`<a class="btn alt" href="#${esc(askPage.id)}">Ask about a date</a>`:''}</p></div>${img(p.photo)}</header>`);
+    if(p.kind==='cover')out.push(`<header id="hero"${WHY?' class="why"':''} data-p="${esc(p.id)}"><div><p class="script">${esc(p.script)}</p><h1>${esc(p.title)}</h1><p class="t">${esc(p.text)}</p><p class="btns">${WHY?`<a class="btn" href="/private-events">See places and prices</a>`:hasWhy?`<a class="btn" href="/why-nashoba">Why Nashoba?</a>`+book.replace('class="btn"','class="btn alt"'):book}${askPage?`<a class="btn alt" href="#${esc(askPage.id)}">Ask about a date</a>`:''}</p></div>${img(p.photo)}</header>`);
     else if(isPhoto(p)&&n?.id==='places-and-prices')continue; // the comparison shows every place instead
     else if(p.id==='places-and-prices'){
       const cards=PLACES.map(at).filter(k=>k>0&&photoOf(k)).map(k=>`<a href="#${esc(pages[k].id)}">${img(photoOf(k))}<span>${esc(pages[k].chapter||'')}</span></a>`).join('');
@@ -163,13 +170,15 @@ function start({pages}){
     else if(isPhoto(p))out.push(`<section>${pic(p)}</section>`);
     else if(p.align==='centered')out.push(`<section class="wine">${words(p,'last')}</section>`);
     else if(n?.kind==='text'&&n!==askPage&&p.theme==='paper'&&n.theme==='paper'&&n.id!=='places-and-prices'){out.push(`<section><div class="pair2">${words(p)}${words(n)}</div></section>`);i++}
-    else out.push(`<section class="${p.theme==='wine'?'wine':''}">${words(p,'top')}</section>`);
+    else out.push(`<section class="${p.theme==='wine'?'wine':''}${WHY&&p.blocks.some(b=>b.type==='stats')?' awards':''}">${words(p,'top')}</section>`);
   }
-  const promo=`<section class="promo"><h2>Turn the pages</h2><p>See it all as a book, with music.</p>${book}</section>`;
+  const why=!WHY&&hasWhy?`<p class="btns"><a class="btn" href="/why-nashoba">Why Nashoba?</a></p>`:'';
+  const promo=WHY?'':`<section class="promo"><h2>Turn the pages</h2><p>See it all as a book, with music.</p>${book}${why}</section>`;
   const lastPage=pages[pages.length-1],end=lastPage===askPage||lastPage?.align==='centered'?out.length-1:out.length;
   out.splice(end,0,promo);
   $('main').innerHTML=out.join('');
-  $('links').innerHTML=pages.filter(p=>p.chapter).map(p=>`<a href="#${p.id==='places-and-prices'?'places':esc(p.id)}">${esc(p.chapter)}</a>`).join('');
+  $('links').innerHTML=(!WHY&&hasWhy?'<a href="/why-nashoba">Why Nashoba?</a>':'')+pages.filter(p=>p.chapter).map(p=>`<a href="#${p.id==='places-and-prices'?'places':esc(p.id)}">${esc(p.chapter)}</a>`).join('');
+  if(WHY){const b=$('nav').querySelector('.btn');b.textContent='Places and prices';b.href='/private-events';b.removeAttribute('data-book');b.removeAttribute('target')}
   $('nav').hidden=false;wireForm();
   if(PREVIEW)document.querySelectorAll('[data-book]').forEach(a=>a.href+='?preview=draft');
   // Menu links scroll this page only. The browser's own jump would also move the staff screen around it and hide the menu bar.
