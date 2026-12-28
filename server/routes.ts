@@ -67,6 +67,7 @@ import { initComplianceReminders, sendComplianceReminders } from "./complianceRe
 import { initFoodTruckPermitReminders } from "./foodTruckPermitReminders";
 import { initMusicPerformanceReminders } from "./music-performance-reminders";
 import { scheduleTicketReminders, sendManualAgentNotification } from "./supportTicketReminders";
+import { escapeHtml, limitPerVisitor, mayEmailReceipt, readPublicRequest } from "./support-intake";
 import { initMaintenanceReminders } from "./maintenanceReminders";
 import { initContractReminders } from "./contractReminders";
 import { scheduleNightlySync } from "./nightlySync";
@@ -14027,19 +14028,21 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
   // ============================================
 
   // Public: Create a new support request (starts a conversation)
-  app.post('/api/support/requests', async (req, res) => {
+  app.post('/api/support/requests', limitPerVisitor('support', 8, 15), async (req, res) => {
     try {
-      const { email, name, subject, initialMessage, metadata } = req.body;
-      
-      if (!subject || !initialMessage) {
-        return res.status(400).json({ message: 'Subject and initial message are required' });
+      const parsed = readPublicRequest(req.body);
+      if (!parsed.ok) {
+        return res.status(400).json({ message: parsed.message });
       }
+      const { email, name, phone, subject, message: initialMessage, source } = parsed.data;
 
       const request = await storage.createSupportRequest({
         customerEmail: email || null,
         customerName: name || null,
+        customerPhone: phone,
         subject,
         initialMessage,
+        source,
         status: 'new'
       });
 
@@ -14113,7 +14116,8 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
           email || null,
           categoryNames.length > 0 ? categoryNames : null,
           'chat',
-          draft || null
+          draft || null,
+          source
         );
         
         // Mark that agents were notified
@@ -14123,7 +14127,7 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
       }).catch(err => console.error('[Support] Failed to generate AI draft or notify agents:', err));
 
       // Send confirmation receipt to customer (non-blocking)
-      if (email) {
+      if (email && mayEmailReceipt(email)) {
         sendSupportRequestReceipt(
           email,
           name || null,
@@ -14155,12 +14159,15 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
   });
 
   // Public: Add a customer message to an existing request
-  app.post('/api/support/requests/:id/messages', async (req, res) => {
+  app.post('/api/support/requests/:id/messages', limitPerVisitor('support-reply', 30, 15), async (req, res) => {
     try {
       const { content, senderName, senderEmail } = req.body;
       
-      if (!content) {
+      if (typeof content !== 'string' || !content.trim()) {
         return res.status(400).json({ message: 'Message content is required' });
+      }
+      if (content.length > 6000) {
+        return res.status(400).json({ message: 'Please keep the message under 6,000 characters' });
       }
 
       const request = await storage.getSupportRequest(req.params.id);
@@ -14613,7 +14620,7 @@ ${webSourcesContext}`
             text: `Hello ${ticket.customerName || 'Valued Customer'},\n\n${content}\n\n---\nNashoba Valley Support\nReference: #${ticket.id.slice(0, 8)}`,
             html: `
               <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                <p>Hello ${ticket.customerName || 'Valued Customer'},</p>
+                <p>Hello ${escapeHtml(ticket.customerName || 'Valued Customer')},</p>
                 <div style="white-space: pre-wrap; margin: 20px 0;">${content.replace(/\n/g, '<br>')}</div>
                 <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;">
                 <p style="color: #666; font-size: 12px;">
@@ -14856,7 +14863,7 @@ ${webSourcesContext}`
             text: `Hello ${ticket.customerName || 'Valued Customer'},\n\n${content}\n\n---\n${agentName}\nNashoba Valley Support\nReference: #${ticket.id.slice(0, 8)}`,
             html: `
               <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                <p>Hello ${ticket.customerName || 'Valued Customer'},</p>
+                <p>Hello ${escapeHtml(ticket.customerName || 'Valued Customer')},</p>
                 <div style="white-space: pre-wrap; margin: 20px 0;">${content.replace(/\n/g, '<br>')}</div>
                 <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;">
                 <p style="color: #666; font-size: 12px;">
@@ -15958,7 +15965,7 @@ ${webSourcesContext}`
               text: `Hello ${ticket.customerName || 'Valued Customer'},\n\n${replyContent}\n\n---\nNashoba Valley Support\nReference: #${ticket.id.slice(0, 8)}`,
               html: `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                  <p>Hello ${ticket.customerName || 'Valued Customer'},</p>
+                  <p>Hello ${escapeHtml(ticket.customerName || 'Valued Customer')},</p>
                   <div style="white-space: pre-wrap; margin: 20px 0;">${replyContent.replace(/\n/g, '<br>')}</div>
                   <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;">
                   <p style="color: #666; font-size: 12px;">
@@ -17706,7 +17713,7 @@ ${webSourcesContext}`
         });
 
         // A bill copy is forwarded by the Accounts Payable mailbox. A receipt back to that mailbox would be sent on to QuickBooks.
-        if (fromEmail && !isBillCopy) {
+        if (fromEmail && !isBillCopy && mayEmailReceipt(fromEmail)) {
           sendSupportRequestReceipt(
             fromEmail,
             fromName || null,

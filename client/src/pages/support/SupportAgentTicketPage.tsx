@@ -37,6 +37,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { supportSource } from "@shared/support-sources";
 
 type SupportMessage = {
   id: string;
@@ -449,7 +450,7 @@ export default function SupportAgentTicketPage() {
                 <Label className="text-xs text-muted-foreground">Source</Label>
                 <p className="text-sm font-medium flex items-center gap-1">
                   {ticket.source === 'email' ? <Mail className="h-3 w-3" /> : ticket.source === 'phone' ? <Phone className="h-3 w-3" /> : <MessageSquare className="h-3 w-3" />}
-                  {ticket.source === 'phone' ? 'Phone' : ticket.source === 'email' ? 'Email' : ticket.source || 'Unknown'}
+                  {ticket.source === 'phone' ? 'Phone' : ticket.source === 'email' ? 'Email' : supportSource(ticket.source)?.label || ticket.source || 'Unknown'}
                 </p>
               </div>
               <div>

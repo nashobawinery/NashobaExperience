@@ -32,6 +32,7 @@ a:focus-visible{outline:3px solid var(--wine);outline-offset:3px}
 <body>
 <style>
 #nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;background:var(--forest);color:#fff;padding:0 clamp(16px,3vw,40px)}
+#nav[hidden]{display:none}
 #links{flex:1;display:flex;gap:0;overflow-x:auto;scrollbar-width:none}
 #links a{flex:none;padding:18px clamp(7px,.72vw,12px);text-decoration:none;font-size:16px;border-bottom:3px solid #0000}
 #links a:hover,#links a[aria-current=true]{border-color:#fff}

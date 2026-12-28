@@ -4,6 +4,8 @@ import crypto from "crypto";
 import { storage } from "./storage";
 import { mailboxesForCategories } from "./support-category-route";
 import { generateUnsubscribeUrl } from "./unsubscribe-routes";
+import { escapeClipped, escapeHtml } from "./support-intake";
+import { supportSource } from "@shared/support-sources";
 
 interface EmailCustomization {
   subject?: string | null;
@@ -1938,7 +1940,15 @@ interface SupportAgentNotificationData {
   message: string;
   category: string | null;
   source: 'chat' | 'email' | 'form' | 'phone';
+  ticketSource?: string | null;
   aiDraft?: string | null;
+}
+
+/** Names where a ticket came from, with a link when it was sent from one of our web pages. */
+function describeSource(source: 'chat' | 'email' | 'form' | 'phone', ticketSource?: string | null) {
+  const page = source === 'chat' || source === 'form' ? supportSource(ticketSource) : undefined;
+  const sourceLabel = page?.label ?? (source === 'email' ? 'Email' : source === 'form' ? 'Contact Form' : source === 'phone' ? 'Phone' : 'Chat Widget');
+  return { sourceLabel, pageUrl: page?.path ? `${getBaseUrl()}${page.path}` : null };
 }
 
 /**
@@ -1957,7 +1967,7 @@ export function generateSupportAgentNotificationEmail(data: SupportAgentNotifica
   const forwardUrl = `${baseUrl}/support/agent/ticket/${data.ticketId}?token=${data.accessToken}&action=forward`;
   const spamUrl = `${baseUrl}/support/agent/ticket/${data.ticketId}?token=${data.accessToken}&action=spam`;
   
-  const sourceLabel = data.source === 'email' ? 'Email' : data.source === 'form' ? 'Contact Form' : data.source === 'phone' ? 'Phone' : 'Chat Widget';
+  const { sourceLabel, pageUrl } = describeSource(data.source, data.ticketSource);
   
   const html = `
     <!DOCTYPE html>
@@ -1970,7 +1980,7 @@ export function generateSupportAgentNotificationEmail(data: SupportAgentNotifica
         ${generateBrandedEmailHeader('New Support Ticket', 'Action required')}
         
         <div class="content">
-          <p style="margin: 0 0 20px;">Hi ${data.agentName},</p>
+          <p style="margin: 0 0 20px;">Hi ${escapeHtml(data.agentName)},</p>
           
           <p style="margin: 0 0 20px;">A new support ticket has been assigned to you:</p>
           
@@ -1982,20 +1992,20 @@ export function generateSupportAgentNotificationEmail(data: SupportAgentNotifica
               </tr>
               <tr>
                 <td style="padding: 5px 0;"><strong>Subject:</strong></td>
-                <td style="padding: 5px 0;">${data.ticketSubject}</td>
+                <td style="padding: 5px 0;">${escapeHtml(data.ticketSubject)}</td>
               </tr>
               <tr>
                 <td style="padding: 5px 0;"><strong>From:</strong></td>
-                <td style="padding: 5px 0;">${data.customerName || 'Anonymous'} ${data.customerEmail ? `(${data.customerEmail})` : ''}</td>
+                <td style="padding: 5px 0;">${escapeHtml(data.customerName || 'Anonymous')} ${data.customerEmail ? `(${escapeHtml(data.customerEmail)})` : ''}</td>
               </tr>
               <tr>
                 <td style="padding: 5px 0;"><strong>Source:</strong></td>
-                <td style="padding: 5px 0;">${sourceLabel}</td>
+                <td style="padding: 5px 0;">${pageUrl ? `<a href="${pageUrl}">${sourceLabel}</a>` : sourceLabel}</td>
               </tr>
               ${data.category ? `
               <tr>
                 <td style="padding: 5px 0;"><strong>Category:</strong></td>
-                <td style="padding: 5px 0;">${data.category}</td>
+                <td style="padding: 5px 0;">${escapeHtml(data.category)}</td>
               </tr>
               ` : ''}
             </table>
@@ -2003,7 +2013,7 @@ export function generateSupportAgentNotificationEmail(data: SupportAgentNotifica
           
           <div style="background-color: #f8f9fa; border-radius: 8px; padding: 15px; margin: 20px 0;">
             <p style="margin: 0 0 10px; font-weight: bold; color: ${BRAND_COLORS.burgundy};">Message:</p>
-            <p style="margin: 0; white-space: pre-wrap;">${data.message.length > 500 ? data.message.substring(0, 500) + '...' : data.message}</p>
+            <p style="margin: 0; white-space: pre-wrap;">${escapeClipped(data.message, 500)}</p>
           </div>
           
           ${data.aiDraft ? `
@@ -2011,7 +2021,7 @@ export function generateSupportAgentNotificationEmail(data: SupportAgentNotifica
             <p style="margin: 0 0 10px; font-weight: bold; color: #7c3aed; display: flex; align-items: center;">
               &#10024; AI Suggested Response
             </p>
-            <p style="margin: 0; white-space: pre-wrap; font-size: 14px; color: #374151;">${data.aiDraft.length > 300 ? data.aiDraft.substring(0, 300) + '...' : data.aiDraft}</p>
+            <p style="margin: 0; white-space: pre-wrap; font-size: 14px; color: #374151;">${escapeClipped(data.aiDraft, 300)}</p>
             <p style="margin: 10px 0 0; font-size: 12px; color: #6b7280;">Click "Reply Now" to review and edit this response before sending.</p>
           </div>
           ` : ''}
@@ -2071,7 +2081,7 @@ A new support ticket has been assigned to you:
 Ticket ID: #${data.ticketId.substring(0, 8)}
 Subject: ${data.ticketSubject}
 From: ${data.customerName || 'Anonymous'} ${data.customerEmail ? `(${data.customerEmail})` : ''}
-Source: ${sourceLabel}
+Source: ${sourceLabel}${pageUrl ? ` (${pageUrl})` : ''}
 ${data.category ? `Category: ${data.category}` : ''}
 
 Message:
@@ -2142,28 +2152,25 @@ async function sendCategoryRoutingEmail(data: {
   customerEmail: string | null;
   category: string | null;
   source: 'chat' | 'email' | 'form' | 'phone';
+  ticketSource?: string | null;
 }): Promise<void> {
   const viewUrl = `${getBaseUrl()}/support`;
-  const sourceLabel = data.source === 'email' ? 'Email' : data.source === 'form' ? 'Contact Form' : data.source === 'phone' ? 'Phone' : 'Chat Widget';
+  const { sourceLabel, pageUrl } = describeSource(data.source, data.ticketSource);
   const preview = data.message.length > 500 ? `${data.message.slice(0, 500)}...` : data.message;
-  const safePreview = preview
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
   const subject = `New Support Ticket: ${data.ticketSubject}`;
   const html = `
-    <p>A new ${data.category || "support"} ticket is waiting.</p>
-    <p><strong>Subject:</strong> ${data.ticketSubject}</p>
-    <p><strong>From:</strong> ${data.customerName || "Unknown"}${data.customerEmail ? ` (${data.customerEmail})` : ""}</p>
-    <p><strong>Source:</strong> ${sourceLabel}</p>
-    <p style="white-space: pre-wrap;">${safePreview}</p>
+    <p>A new ${escapeHtml(data.category || "support")} ticket is waiting.</p>
+    <p><strong>Subject:</strong> ${escapeHtml(data.ticketSubject)}</p>
+    <p><strong>From:</strong> ${escapeHtml(data.customerName || "Unknown")}${data.customerEmail ? ` (${escapeHtml(data.customerEmail)})` : ""}</p>
+    <p><strong>Source:</strong> ${pageUrl ? `<a href="${pageUrl}">${sourceLabel}</a>` : sourceLabel}</p>
+    <p style="white-space: pre-wrap;">${escapeClipped(data.message, 500)}</p>
     <p><a href="${viewUrl}">Open Customer Support</a></p>
   `;
   const text = [
     `A new ${data.category || "support"} ticket is waiting.`,
     `Subject: ${data.ticketSubject}`,
     `From: ${data.customerName || "Unknown"}${data.customerEmail ? ` (${data.customerEmail})` : ""}`,
-    `Source: ${sourceLabel}`,
+    `Source: ${sourceLabel}${pageUrl ? ` (${pageUrl})` : ""}`,
     "",
     preview,
     "",
@@ -2180,7 +2187,8 @@ export async function notifySupportAgents(
   customerEmail: string | null,
   category: string | string[] | null,
   source: 'chat' | 'email' | 'form' | 'phone',
-  aiDraft?: string | null
+  aiDraft?: string | null,
+  ticketSource?: string | null
 ): Promise<void> {
   try {
     const names = (Array.isArray(category) ? category : category ? [category] : [])
@@ -2228,6 +2236,7 @@ export async function notifySupportAgents(
         category: categoryLabel,
         source,
         aiDraft,
+        ticketSource,
         accessToken: token
       });
       
@@ -2252,6 +2261,7 @@ export async function notifySupportAgents(
           customerEmail,
           category: categoryLabel,
           source,
+          ticketSource,
         });
         console.log(`[Support Email] Category notification sent to ${routingEmail}`);
       } catch (emailError) {
@@ -2309,23 +2319,23 @@ export async function sendForwardedTicketNotification(
           ${generateBrandedEmailHeader('Ticket Forwarded to You', 'Support Request')}
           
           <div class="content">
-            <p style="margin: 0 0 20px;">Hi ${toAgent.displayName},</p>
+            <p style="margin: 0 0 20px;">Hi ${escapeHtml(toAgent.displayName)},</p>
             
-            <p style="margin: 0 0 20px;"><strong>${fromAgentName}</strong> has forwarded a support ticket to you${note ? ` with the following note:` : '.'}</p>
+            <p style="margin: 0 0 20px;"><strong>${escapeHtml(fromAgentName)}</strong> has forwarded a support ticket to you${note ? ` with the following note:` : '.'}</p>
             
             ${note ? `
               <div style="background: #f8f9fa; border-left: 4px solid ${BRAND_COLORS.burgundy}; padding: 15px; margin: 0 0 20px; font-style: italic;">
-                "${note}"
+                "${escapeHtml(note)}"
               </div>
             ` : ''}
             
             <div class="info-box" style="background: #f8f9fa; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; margin: 20px 0;">
               <h3 style="margin: 0 0 15px; color: ${BRAND_COLORS.burgundy};">Ticket Details</h3>
-              <p style="margin: 0 0 8px;"><strong>Subject:</strong> ${ticket.subject}</p>
-              <p style="margin: 0 0 8px;"><strong>From:</strong> ${ticket.customerName || 'Unknown'} ${ticket.customerEmail ? `&lt;${ticket.customerEmail}&gt;` : ''}</p>
-              ${ticket.category ? `<p style="margin: 0 0 8px;"><strong>Category:</strong> ${ticket.category}</p>` : ''}
+              <p style="margin: 0 0 8px;"><strong>Subject:</strong> ${escapeHtml(ticket.subject)}</p>
+              <p style="margin: 0 0 8px;"><strong>From:</strong> ${escapeHtml(ticket.customerName || 'Unknown')} ${ticket.customerEmail ? `&lt;${escapeHtml(ticket.customerEmail)}&gt;` : ''}</p>
+              ${ticket.category ? `<p style="margin: 0 0 8px;"><strong>Category:</strong> ${escapeHtml(ticket.category)}</p>` : ''}
               <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 15px 0;" />
-              <p style="margin: 0; white-space: pre-wrap; font-size: 14px;">${ticket.initialMessage.slice(0, 500)}${ticket.initialMessage.length > 500 ? '...' : ''}</p>
+              <p style="margin: 0; white-space: pre-wrap; font-size: 14px;">${escapeClipped(ticket.initialMessage, 500)}</p>
             </div>
             
             <div style="text-align: center; margin: 30px 0;">
@@ -2571,7 +2581,7 @@ export async function sendSupportRequestReceipt(
         <h2 style="margin: 0 0 20px; color: ${BRAND_COLORS.burgundy}; font-size: 20px;">We've Received Your Request</h2>
         
         <p style="margin: 0 0 20px; color: ${BRAND_COLORS.text}; line-height: 1.6;">
-          Hi ${displayName},
+          Hi ${escapeHtml(displayName)},
         </p>
         
         <p style="margin: 0 0 20px; color: ${BRAND_COLORS.text}; line-height: 1.6;">
@@ -2580,9 +2590,9 @@ export async function sendSupportRequestReceipt(
         
         <div style="background-color: ${BRAND_COLORS.cream}; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid ${BRAND_COLORS.burgundy};">
           <p style="margin: 0 0 10px; font-weight: bold; color: ${BRAND_COLORS.burgundy};">Reference Number: ${ticketRef}</p>
-          ${subject ? `<p style="margin: 0 0 10px; color: ${BRAND_COLORS.text};"><strong>Subject:</strong> ${subject}</p>` : ''}
+          ${subject ? `<p style="margin: 0 0 10px; color: ${BRAND_COLORS.text};"><strong>Subject:</strong> ${escapeHtml(subject)}</p>` : ''}
           <p style="margin: 0; color: ${BRAND_COLORS.text};"><strong>Your Message:</strong></p>
-          <p style="margin: 10px 0 0; color: ${BRAND_COLORS.text}; font-style: italic; white-space: pre-wrap;">${message.slice(0, 300)}${message.length > 300 ? '...' : ''}</p>
+          <p style="margin: 10px 0 0; color: ${BRAND_COLORS.text}; font-style: italic; white-space: pre-wrap;">${escapeClipped(message, 300)}</p>
         </div>
         
         <p style="margin: 0 0 20px; color: ${BRAND_COLORS.text}; line-height: 1.6;">

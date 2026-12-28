@@ -4,6 +4,7 @@ import { supportRequests, supportAgents } from "@shared/schema";
 import { storage } from "./storage";
 import { notifySupportAgents } from "./email";
 import crypto from "crypto";
+import { escapeClipped, escapeHtml } from "./support-intake";
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 
@@ -202,7 +203,7 @@ async function sendReminderEmail(agent: any, ticket: any, token: string, baseUrl
       ${urgentBanner}
       
       <div style="padding: 30px;">
-        <p style="margin: 0 0 20px;">Hi ${agent.displayName},</p>
+        <p style="margin: 0 0 20px;">Hi ${escapeHtml(agent.displayName)},</p>
         
         <p style="margin: 0 0 20px;">
           ${isEscalation 
@@ -212,12 +213,12 @@ async function sendReminderEmail(agent: any, ticket: any, token: string, baseUrl
         </p>
         
         <div style="background-color: ${BRAND_COLORS.cream}; padding: 20px; border-radius: 8px; margin: 20px 0;">
-          <p style="margin: 0 0 10px;"><strong>From:</strong> ${ticket.customerName || 'Guest'} ${ticket.customerEmail ? `(${ticket.customerEmail})` : ''}</p>
-          ${ticket.subject ? `<p style="margin: 0 0 10px;"><strong>Subject:</strong> ${ticket.subject}</p>` : ''}
+          <p style="margin: 0 0 10px;"><strong>From:</strong> ${escapeHtml(ticket.customerName || 'Guest')} ${ticket.customerEmail ? `(${escapeHtml(ticket.customerEmail)})` : ''}</p>
+          ${ticket.subject ? `<p style="margin: 0 0 10px;"><strong>Subject:</strong> ${escapeHtml(ticket.subject)}</p>` : ''}
           <p style="margin: 0 0 10px;"><strong>Status:</strong> ${ticket.status}</p>
           <p style="margin: 0 0 10px;"><strong>Age:</strong> ${ticketAge} hours</p>
           <p style="margin: 0 0 10px; font-weight: bold; color: ${BRAND_COLORS.burgundy};">Message:</p>
-          <p style="margin: 0; white-space: pre-wrap;">${ticket.initialMessage?.substring(0, 300) || ''}${(ticket.initialMessage?.length || 0) > 300 ? '...' : ''}</p>
+          <p style="margin: 0; white-space: pre-wrap;">${escapeClipped(ticket.initialMessage, 300)}</p>
         </div>
         
         <div style="text-align: center; margin: 30px 0;">

@@ -58,6 +58,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import TicketSource from "@/components/support/TicketSource";
 import type { SupportRequest, SupportMessage, SupportCannedResponse, SupportAgent, SupportAttachment, EmailDeliveryLog, SupportCategory } from "@shared/schema";
 
 type SupportRequestWithMessages = SupportRequest & { messages: SupportMessage[] };
@@ -354,6 +355,7 @@ function RequestList({
                           <Badge className={status.className} variant="secondary">
                             {status.label}
                           </Badge>
+                          <TicketSource source={request.source} />
                           {request.categoryId && categoryNameById.get(request.categoryId) && (
                             <Badge variant="outline" className="text-xs">
                               {categoryNameById.get(request.categoryId)}
@@ -687,6 +689,7 @@ function ChatView({ requestId, onBack }: { requestId: string; onBack: () => void
                   Phone
                 </Badge>
               )}
+              <TicketSource source={request.source} link />
               {categoryName && (
                 <Badge variant="outline" className="shrink-0">{categoryName}</Badge>
               )}
