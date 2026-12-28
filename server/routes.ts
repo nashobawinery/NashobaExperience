@@ -52,6 +52,7 @@ import nashobatvRouter from "./nashobatv-routes";
 import mediaMusicRouter from "./media-music-routes";
 import mediaFoodTruckRouter from "./media-food-truck-routes";
 import mediaEventsRouter from "./media-events-routes";
+import eventBookRouter, { ensureEventBook } from "./event-book-routes";
 import quickbooksRouter, { initQuickBooksTokenRenewal } from "./quickbooks-routes";
 import googleReviewsRouter, { generateReviewDraft, handleInboundReviewReply, notifyNewReview, syncConnectedGoogleReviews } from "./google-reviews";
 import { initUsFoodsDailyCheck } from "./us-foods-sync";
@@ -225,6 +226,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     console.error("[RCC] website report setup failed:", err);
   }
 
+  try {
+    await ensureEventBook();
+  } catch (err) {
+    console.error("[DB] ensureEventBook failed:", err);
+  }
+
   const isAdmin = requirePlatformRole(['super_admin']);
 
   // Health check endpoint for deployment verification (responds immediately)
@@ -312,6 +319,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(mediaPageHelpRouter);
   app.use(marketingRouter);
   app.use(mediaEventsRouter);
+  app.use(eventBookRouter);
   app.use(mediaFlyerRouter);
   app.use(quickbooksRouter);
   app.use(googleReviewsRouter);

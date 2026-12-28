@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Celebrate at Nashoba</title>
+<meta name="description" content="Weddings and private events at Nashoba Valley Winery in Bolton, Massachusetts: venues, menus and prices.">
+<meta property="og:title" content="Celebrate at Nashoba">
+<meta property="og:description" content="Weddings and private events at a working winery, distillery and brewery in Bolton, MA.">
+<meta property="og:image" content="https://nashobawinery.org/event-book/img/fallvines.jpg">
+<meta property="og:url" content="https://nashobawinery.org/celebrate">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Pinyon+Script&family=Source+Sans+3:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--wine:#4a0f22;--deep:#2b0713;--gold:#e9c987;--goldd:#b98a3c;--paper:#fffdf8;--ink:#2a1d20;--burg:#7a1c37}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(ellipse at 50% 38%,#7a1c37 0,var(--wine) 45%,var(--deep) 100%);color:var(--gold);font:16px/1.45 'Source Sans 3',Arial,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+h1,h2,h3,p,ul{margin:0}
+h1,h2{font-family:'Cormorant Garamond',Georgia,serif;font-weight:600;line-height:1.03;font-variant-numeric:lining-nums;text-wrap:balance}
+button{font:600 15px 'Source Sans 3',Arial,sans-serif;color:var(--gold);background:none;border:1px solid #e9c98766;border-radius:99px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{background:#e9c98722}
+button:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+#dust{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="dust" aria-hidden="true"></canvas>
+<style>
+#stage{flex:1;position:relative;display:grid;place-items:center;perspective:2400px;touch-action:pan-y}
+#book{position:relative;width:var(--bw);height:var(--ph);transform-style:preserve-3d;transition:transform 1s cubic-bezier(.45,.05,.25,1)}
+.leaf{position:absolute;top:0;left:var(--off);width:var(--pw);height:100%;transform-style:preserve-3d;transform-origin:0 50%;transition:transform 1.05s cubic-bezier(.42,.02,.28,1)}
+.leaf.on{transform:rotateY(-180deg)}
+.leaf.far{visibility:hidden}
+.pg{position:absolute;inset:0;overflow:hidden;background:var(--paper);color:var(--ink);backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:2px 9px 9px 2px;box-shadow:0 18px 50px #0007}
+.pg.b{transform:rotateY(180deg);border-radius:9px 2px 2px 9px}
+.pg::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#0003 0,#0000 6%);border-radius:inherit}
+.pg.b::after{background:linear-gradient(270deg,#0003 0,#0000 6%)}
+.leaf .sh{position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#0000 30%,#0008);opacity:0}
+.leaf.turn .sh{animation:sh 1.05s ease-in-out}
+@keyframes sh{50%{opacity:.75}}
+.in{position:absolute;inset:0;overflow-y:auto;padding:clamp(20px,5.2cqh,40px) clamp(20px,7cqw,42px);display:flex;flex-direction:column;gap:clamp(8px,1.9cqh,15px);scrollbar-width:thin}
+.pg{container-type:size}
+.mid{justify-content:safe center;gap:clamp(14px,3.6cqh,28px)}.pg .mid p:not(.big){font-size:clamp(16px,4cqw,19px)}
+.pg h2{color:var(--burg);font-size:clamp(30px,8.6cqw,44px)}
+.pg h3{color:var(--goldd);color:#8a5f16;font-size:17px;line-height:1.25}
+.pg p,.pg li{font-size:clamp(15px,3.5cqw,17px)}
+.pg .s{font-size:14px;line-height:1.35}
+.pg .n{font-size:13px;color:#6d5a5e;margin-top:auto}
+.pg ul{padding-left:18px;display:grid;gap:5px}
+.pg table{width:100%;border-collapse:collapse;font-size:clamp(14px,3.4cqw,16.5px);font-variant-numeric:tabular-nums}
+.pg th,.pg td{text-align:right;padding:6px 0 6px 8px;border-bottom:1px solid #d9c293;vertical-align:top}
+.pg th{font-weight:600;color:#6d5a5e;font-size:14px}
+.pg th:first-child,.pg td:first-child{text-align:left;padding-left:0}
+.pg .big{font:700 clamp(32px,9.5cqw,50px)/1.05 'Source Sans 3',Arial,sans-serif;color:var(--burg)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px}
+.full{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cap{position:absolute;inset:auto 0 0;padding:70px 26px 24px;background:linear-gradient(#0000,#1c040ce0);color:#fff;font:600 clamp(25px,7cqw,36px)/1.05 'Cormorant Garamond',Georgia,serif}
+.wine{background:linear-gradient(150deg,#6a1730,#3b0a1a);color:#fff3da}
+.pg.wine h2,.pg.wine .big,.pg.wine h3{color:var(--gold)}.wine .n{color:#ecd3b0}
+.strip{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.strip img,.pair img{width:100%;height:clamp(96px,30cqh,220px);object-fit:cover;border-radius:4px;display:block}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stack{position:absolute;inset:0;display:grid;grid-template-rows:repeat(2,minmax(0,1fr));gap:6px;background:var(--gold)}
+.stack img{width:100%;height:100%;object-fit:cover}
+.frame{position:absolute;inset:14px;border:1px solid var(--gold);border-radius:4px;pointer-events:none}
+.frame::before{content:"";position:absolute;inset:4px;border:1px solid #e9c98777}
+.cover .full{height:58%}
+.cover .t{position:absolute;inset:58% 0 0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;padding:10px 32px 24px}
+.foil{background:linear-gradient(105deg,#c79a4b 0,#fff3cf 22%,#d5a955 42%,#fff8e2 58%,#b98a3c 78%,#f7e3ae 100%) 0/220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:foil 7s linear infinite alternate}
+@keyframes foil{to{background-position:100% 0}}
+.cover h1{font-size:clamp(38px,12.4cqw,62px)}
+.pg .script{font:400 clamp(26px,8cqw,40px)/1 'Pinyon Script',cursive;color:var(--gold)}
+.wine a{color:#fff3da}
+nav{position:relative;z-index:10;display:flex;justify-content:center;align-items:center;gap:10px;padding:8px 16px max(12px,env(safe-area-inset-bottom,0px));flex-wrap:wrap}
+#jump{display:flex;gap:4px;overflow-x:auto;justify-content:safe center;padding:12px 16px 0;position:relative;z-index:10;scrollbar-width:none}
+#jump button{flex:none;border-color:#0000;padding:0 clamp(8px,.8vw,13px)}
+#jump button[aria-current=true]{border-color:var(--gold);color:#fff}
+#pos{min-width:96px;text-align:center;font-variant-numeric:tabular-nums}
+#open{background:linear-gradient(105deg,#c79a4b,#fff3cf 45%,#cfa04a);color:#3b0a1a;border:0;padding:0 24px;font-weight:700}
+#vol{width:84px;accent-color:var(--gold);height:44px}
+@media(max-width:520px){#vol{display:none}nav{gap:6px}#pos{min-width:64px;font-size:14px}nav button{padding:0 13px}}
+.pg h2,.pg h3,.pg p,.pg li,.pg td{overflow-wrap:anywhere}
+.pg .q{font:600 clamp(26px,7.4cqw,36px)/1.1 'Cormorant Garamond',Georgia,serif;color:#8a5f16}.wine .q{color:var(--gold)}
+.ctr{align-items:center;justify-content:safe center;text-align:center}
+</style>
+<div id="jump" role="group" aria-label="Jump to a chapter"></div>
+<main id="stage" aria-label="Brochure"><div id="book"></div></main>
+<nav aria-label="Book controls">
+<button id="prev">Back</button>
+<span id="pos" aria-live="polite">Cover</span>
+<button id="next">Next</button>
+<button id="open">Open the book</button>
+<button id="snd" aria-pressed="false">Play music</button>
+<input id="vol" type="range" min="0" max="100" value="45" aria-label="Music volume">
+</nav>
+<canvas id="fx" aria-hidden="true"></canvas>
+<audio id="aud" src="/event-book/jazz.mp3" loop preload="auto"></audio>
+<script src="/event-book/blocks.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), still=matchMedia('(prefers-reduced-motion:reduce)');
+
+// Content comes from the server as data. Everything is escaped here, so nothing typed or written by AI can run as code.
+const q=new URLSearchParams(location.search),PREVIEW=q.get('preview')==='draft';
+const frame='<div class="frame"></div>';
+function draw(p){
+ if(p.kind==='cover')return['cover wine',img(p.photo,'full')+`<div class="t"><p class="script">${esc(p.script)}</p><h1 class="foil">${esc(p.title)}</h1><p>${esc(p.text)}</p></div>${frame}`];
+ if(p.kind==='photo')return['',img(p.photo,'full')+(p.caption?`<div class="cap">${esc(p.caption)}</div>`:'')];
+ if(p.kind==='two-photos')return['',`<div class="stack">${p.photos.map(x=>img(x)).join('')}</div>`];
+ return[p.theme==='wine'?'wine':'',`<div class="in ${p.align==='middle'?'mid':p.align==='centered'?'ctr':''}">${p.blocks.map(b=>B[b.type]?B[b.type](b):'').join('')}</div>${p.align==='centered'?frame:''}`];
+}
+function start(content){
+document.title=content.title;
+const pages=content.pages.slice();
+if(pages.length%2)pages.splice(-1,0,{id:'',kind:'text',theme:'wine',align:'centered',blocks:[{type:'script',text:'Nashoba Valley Winery'}]}); // pages turn in pairs
+const P=pages.map(draw),ids=pages.map(p=>p.id),SPARK=pages.map(p=>!!p.sparkle);
+const J=pages.flatMap((p,i)=>p.chapter?[[p.chapter,i]]:[]);if(!J.length)J.push(['Start',1]);
+document.head.insertAdjacentHTML('beforeend','<style>.wide{width:100%;height:clamp(96px,30cqh,220px);object-fit:cover;border-radius:4px;display:block}</style>');
+
+const book=$('book'),stage=$('stage'); let dbl,cur=0,leaves=[],busy=0;   // cur = leaves turned
+const max=()=>dbl?leaves.length:leaves.length-1;
+const pageAt=()=>dbl?Math.min(P.length-1,cur*2):cur;
+function face(p,b){return p?`<section class="pg ${b?'b ':''}${p[0]}">${p[1]}</section>`:'<section class="pg b wine"></section>'}
+function layout(){
+  const w=stage.clientWidth,h=stage.clientHeight,was=pageAt(),d=w>=900; let ph=Math.max(300,h-24),pw;
+  if(d){pw=Math.min(ph*.78,(w-60)/2,560);ph=Math.min(ph,pw*1.42)}else{pw=Math.min(w-28,ph*.8,560);ph=Math.min(ph,pw*1.75)}
+  const s=book.style;s.setProperty('--pw',pw+'px');s.setProperty('--ph',ph+'px');s.setProperty('--bw',(d?2*pw:pw)+'px');s.setProperty('--off',(d?pw:0)+'px');
+  if(d!==dbl){dbl=d;const n=dbl?P.length/2:P.length;
+    book.innerHTML=Array.from({length:n},(_,i)=>`<div class="leaf">${dbl?face(P[2*i])+face(P[2*i+1],1):face(P[i])+face(null)}<div class="sh"></div></div>`).join('');
+    leaves=[...book.children];cur=dbl?Math.ceil(was/2):was;}
+  paint();
+}
+function paint(turning=-1){
+  if(PREVIEW)parent.postMessage({type:'event-book-preview',viewing:(dbl?[cur*2-1,cur*2]:[cur]).map(i=>ids[i]).filter(Boolean)},location.origin);
+  leaves.forEach((l,i)=>{const on=i<cur;l.classList.toggle('on',on);
+    l.style.zIndex=i===turning?99:on?i:leaves.length-i;
+    l.classList.toggle('far',i!==turning&&(dbl?(i<cur-2||i>cur+1):(on||i>cur+1)));
+    const [a,b]=l.querySelectorAll('.pg');a.inert=i!==cur;b.inert=!(dbl&&i===cur-1)});
+  book.style.transform=dbl?`translateX(${cur===0?'-25%':cur===leaves.length?'25%':'0'})`:'';
+  const p=pageAt(),end=cur===max();
+  $('pos').textContent=cur===0?'Cover':dbl?(end?'Back cover':`${cur*2-1}–${cur*2} of ${P.length-2}`):(end?'Back cover':`${cur} of ${P.length-2}`);
+  $('prev').disabled=cur===0;$('next').disabled=end;$('open').hidden=cur!==0;$('next').hidden=cur===0;$('prev').hidden=cur===0;
+  let k=-1;J.forEach((j,i)=>{if(p>=(dbl?Math.ceil(j[1]/2)*2:j[1])||(end&&i===J.length-1))k=i});if(cur===0)k=-1;
+  [...$('jump').children].forEach((b,i)=>b.setAttribute('aria-current',i===k));
+  const jb=$('jump'),c=jb.children[Math.max(0,k)];jb.scrollTo({left:c.offsetLeft-jb.clientWidth/2+c.offsetWidth/2,behavior:still.matches?'auto':'smooth'});
+}
+function go(to){
+  to=Math.max(0,Math.min(max(),to)); if(to===cur||busy)return;
+  const from=cur,fwd=to>cur,t=fwd?to-1:to; music(1);
+  if(Math.abs(to-from)>1){cur=fwd?to-1:to+1;leaves.forEach(l=>l.style.transition='none');paint();book.offsetWidth;leaves.forEach(l=>l.style.transition='')}
+  cur=to;const quick=still.matches;busy=!quick;
+  leaves[t].classList.add('turn');paint(quick?-1:t);swish();
+  if(from===0||SPARK[pageAt()]||(dbl&&SPARK[pageAt()-1])||cur===max())burst();
+  if(!quick)setTimeout(()=>{leaves[t]?.classList.remove('turn');busy=0;paint()},1080);
+}
+$('next').onclick=()=>go(cur+1);$('prev').onclick=()=>go(cur-1);$('open').onclick=()=>go(1);
+$('jump').innerHTML=J.map(j=>`<button>${esc(j[0])}</button>`).join('');
+[...$('jump').children].forEach((b,i)=>b.onclick=()=>go(dbl?Math.ceil(J[i][1]/2):J[i][1]));
+addEventListener('keydown',e=>{if(e.target.id==='vol')return;if(e.key==='ArrowRight'||e.key==='PageDown')go(cur+1);if(e.key==='ArrowLeft'||e.key==='PageUp')go(cur-1);if(e.key==='Home')go(0);if(e.key==='End')go(max())});
+let sx=null,sy;stage.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY});
+stage.addEventListener('pointerup',e=>{if(sx===null)return;const dx=e.clientX-sx,dy=e.clientY-sy;sx=null;
+  if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)){go(cur+(dx<0?1:-1));return}
+  if(Math.hypot(dx,dy)<8&&!e.target.closest('a')&&!getSelection().toString()){const r=book.getBoundingClientRect();if(cur===0)go(1);else if(e.clientX>r.left+r.width*(dbl?.5:.35))go(cur+1);else go(cur-1)}});
+stage.addEventListener('pointercancel',()=>sx=null);
+
+// Sound
+const aud=$('aud');let off=PREVIEW?1:0,ac;aud.volume=.45;
+function label(){const on=!aud.paused;$('snd').textContent=on?'Mute music':'Play music';$('snd').setAttribute('aria-pressed',on)}
+function music(auto){if(auto&&(off||!aud.paused))return;aud.play().then(label,()=>{});}
+aud.onplay=aud.onpause=label;
+$('snd').onclick=()=>{if(aud.paused){off=0;music()}else{off=1;aud.pause()}};
+$('vol').oninput=e=>{aud.volume=e.target.value/100};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(!aud.paused){aud.pause();aud.dataset.r=1}}else if(aud.dataset.r){delete aud.dataset.r;if(!off)music()}});
+function swish(){if(off)return;try{ac??=new AudioContext();ac.resume();const n=ac.sampleRate*.55|0,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<n;i++){const t=i/n;d[i]=(Math.random()*2-1)*Math.sin(Math.PI*t)**2*(.6+.4*Math.random())}
+  const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=b;f.type='bandpass';f.Q.value=.7;f.frequency.setValueAtTime(900,ac.currentTime);f.frequency.exponentialRampToValueAtTime(4200,ac.currentTime+.45);g.gain.value=.16*(aud.volume+.2);s.connect(f).connect(g).connect(ac.destination);s.start()}catch{}}
+
+// Gold dust and sparkles
+const dc=$('dust'),fc=$('fx'),D=dc.getContext('2d'),X=fc.getContext('2d');let W,H,dust=[],sp=[],raf;
+function size(){W=innerWidth;H=innerHeight;for(const c of[dc,fc]){c.width=W;c.height=H}if(!dust.length)dust=Array.from({length:70},()=>({x:Math.random(),y:Math.random(),r:.6+Math.random()*2,s:.00012+Math.random()*.0003,p:Math.random()*7}))}
+function star(c,x,y,r,a){c.globalAlpha=a;c.beginPath();c.moveTo(x,y-r);c.quadraticCurveTo(x,y,x+r,y);c.quadraticCurveTo(x,y,x,y+r);c.quadraticCurveTo(x,y,x-r,y);c.quadraticCurveTo(x,y,x,y-r);c.fill()}
+function tick(t=0){D.clearRect(0,0,W,H);D.fillStyle='#f4d998';
+  for(const q of dust){q.y-=q.s;if(q.y<-.02)q.y=1.02;const a=.25+.6*Math.abs(Math.sin(t/1400+q.p));star(D,(q.x+Math.sin(t/4000+q.p)*.012)*W,q.y*H,q.r*2.6,a)}
+  X.clearRect(0,0,W,H);sp=sp.filter(q=>q.l>0);for(const q of sp){q.x+=q.vx;q.y+=q.vy;q.vy+=.09;q.vx*=.985;q.l-=.011;X.fillStyle=q.c;star(X,q.x,q.y,q.r*(.6+.4*Math.sin(q.l*30)),Math.min(1,q.l*1.6))}
+  if(!still.matches)raf=requestAnimationFrame(tick)}
+function burst(){if(still.matches)return;for(let i=0;i<150;i++){const a=Math.random()*6.283,v=2+Math.random()*9;sp.push({x:W/2,y:H*.45,vx:Math.cos(a)*v,vy:Math.sin(a)*v-3,r:3+Math.random()*8,l:.7+Math.random()*.5,c:['#fff3cf','#e9c987','#f6b7c4','#ffffff'][i%4]})}}
+still.addEventListener('change',()=>{cancelAnimationFrame(raf);tick()});
+const ro=new ResizeObserver(()=>{size();layout()});size();layout();ro.observe(stage);tick();
+if(PREVIEW){
+  const at=ids.indexOf(q.get('page'));if(at>0){cur=dbl?Math.ceil(at/2):at;leaves.forEach(l=>l.style.transition='none');paint();book.offsetWidth;leaves.forEach(l=>l.style.transition='')}
+  const report=()=>parent.postMessage({type:'event-book-preview',tooFull:[...document.querySelectorAll('.pg .in')].filter(e=>e.scrollHeight>e.clientHeight+6).map(e=>{const l=e.closest('.leaf'),i=leaves.indexOf(l);return ids[dbl?i*2+(e.closest('.pg').classList.contains('b')?1:0):i]}).filter(Boolean)},location.origin);
+  (document.fonts?.ready||Promise.resolve()).then(()=>setTimeout(report,300));
+}
+}
+const message=t=>{$('stage').innerHTML=`<p style="max-width:34ch;text-align:center;font-size:20px">${t}</p>`;document.querySelector('nav').hidden=true;$('snd').parentElement.style.display='none'};
+fetch(PREVIEW?'/api/media/event-book':'/api/public/event-book',{credentials:'same-origin'}).then(async r=>{
+  if(r.ok)start((await r.json()).content);
+  else if(PREVIEW)message('Please sign in to see the draft.');
+  else message(r.status===404?'Our event book is on its way. For weddings and private events, write to support@nashobawinery.com.':'The event book didn’t load. Please refresh, or write to support@nashobawinery.com.');
+}).catch(e=>{console.error(e);message('The event book didn’t load. Please refresh, or write to support@nashobawinery.com.')});
+}
+</script>
+</body>
+</html>

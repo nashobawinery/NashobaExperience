@@ -29,9 +29,11 @@ import {
   Image,
   Printer,
   Eye,
+  BookOpen,
 } from "lucide-react";
 import type { SpecialEvent } from "@shared/schema";
 import EventFlyerPrinter from "./EventFlyerPrinter";
+import EventBookManager from "./EventBookManager";
 import { MediaDayBannersSection } from "@/components/media/MediaDayBannersSection";
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -263,7 +265,7 @@ export default function SpecialEventsManager() {
       />
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <div className="flex items-center justify-between gap-4 flex-wrap">
-          <TabsList>
+          <TabsList className="h-auto flex-wrap justify-start">
             <TabsTrigger value="events" className="flex items-center gap-2" data-testid="tab-special-events">
               <CalendarDays className="h-4 w-4" /> Events
             </TabsTrigger>
@@ -272,6 +274,9 @@ export default function SpecialEventsManager() {
             </TabsTrigger>
             <TabsTrigger value="flyer" className="flex items-center gap-2" data-testid="tab-events-flyer">
               <Printer className="h-4 w-4" /> Flyer Printer
+            </TabsTrigger>
+            <TabsTrigger value="book" className="flex items-center gap-2" data-testid="tab-event-book">
+              <BookOpen className="h-4 w-4" /> Event Book
             </TabsTrigger>
           </TabsList>
 
@@ -435,6 +440,10 @@ export default function SpecialEventsManager() {
         <TabsContent value="flyer" className="mt-6">
           <TabHelp>Print a flyer for a special event.</TabHelp>
           <EventFlyerPrinter mode="events" />
+        </TabsContent>
+
+        <TabsContent value="book" className="mt-6">
+          <EventBookManager />
         </TabsContent>
       </Tabs>
 

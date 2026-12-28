@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, decimal, integer, boolean, timestamp, jsonb, unique, pgEnum, index, serial, date, numeric, uniqueIndex, real, customType, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import type { EventBookContent } from "./event-book";
 
 // Define enums for consistent data
 export const categoryEnum = pgEnum("category", ["wine", "spirits", "beer", "canned_cocktail", "canned_wine", "cider"]);
@@ -7280,3 +7281,33 @@ export type FarmScout = typeof farmScouts.$inferSelect;
 export type FarmScoutReport = typeof farmScoutReports.$inferSelect;
 export type FarmScoutReportPage = typeof farmScoutReportPages.$inferSelect;
 export type FarmScoutFinding = typeof farmScoutFindings.$inferSelect;
+
+// ─── Event Book (Media Center > Special Events) ─────────────────────────────
+
+export const mediaEventBooks = pgTable("media_event_books", {
+  id: serial("id").primaryKey(),
+  slug: varchar("slug", { length: 80 }).notNull().unique(),
+  draftContent: jsonb("draft_content").$type<EventBookContent>().notNull(),
+  draftVersion: integer("draft_version").notNull().default(1),
+  publishedContent: jsonb("published_content").$type<EventBookContent>(),
+  publishedVersion: integer("published_version"),
+  publishedAt: timestamp("published_at"),
+  publishedBy: varchar("published_by", { length: 255 }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const mediaEventBookVersions = pgTable("media_event_book_versions", {
+  id: serial("id").primaryKey(),
+  bookId: integer("book_id").notNull(),
+  version: integer("version").notNull(),
+  sourceVersion: integer("source_version").notNull(),
+  action: varchar("action", { length: 20 }).notNull(),
+  content: jsonb("content").$type<EventBookContent>().notNull(),
+  summary: text("summary").notNull(),
+  instruction: text("instruction"),
+  createdBy: varchar("created_by", { length: 255 }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [
+  index("idx_event_book_versions_book").on(table.bookId),
+]);
