@@ -5639,6 +5639,8 @@ export const toastMenuItems = pgTable("toast_menu_items", {
   isSpecial: boolean("is_special").default(false),
   sizePrices: text("size_prices"),
   suggestedPairing: text("suggested_pairing"),
+  toastDescription: text("toast_description"),
+  toastPairing: text("toast_pairing"),
   displayOrder: integer("display_order"),
   syncedAt: timestamp("synced_at").notNull().defaultNow(),
 }, (table) => [

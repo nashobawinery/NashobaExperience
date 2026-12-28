@@ -36,7 +36,7 @@ import { initCardStatementReminder } from "./card-spend";
 import spotInventoryRouter from "./spot-inventory-routes";
 import reactivationRouter from "./reactivation/routes";
 import loyaltyRouter from "./reactivation/loyalty-routes";
-import toastApiRouter from "./reactivation/toast-routes";
+import toastApiRouter, { ensureToastMenuTextColumns, initToastMenuHourlySync } from "./reactivation/toast-routes";
 import targetingRouter from "./reactivation/targeting-routes";
 import shopifyRouter from "./shopify/shopify-routes";
 import smsCampaignRouter from "./sms-campaign-routes";
@@ -235,6 +235,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   try { await ensureWebsite(); } catch (err) { console.error("[DB] ensureWebsite failed:", err); }
+
+  try { await ensureToastMenuTextColumns(); } catch (err) { console.error("[DB] ensureToastMenuTextColumns failed:", err); }
 
   const isAdmin = requirePlatformRole(['super_admin']);
 
@@ -20759,6 +20761,7 @@ Return ONLY valid JSON in this exact format (no markdown, no explanation):
 
   initFoodTruckPermitReminders();
   initMusicPerformanceReminders();
+  initToastMenuHourlySync();
 
   const httpServer = createServer(app);
   return httpServer;

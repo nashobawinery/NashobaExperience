@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ToastSyncDialog } from "@/components/ToastSyncDialog";
 import { useToast } from "@/hooks/use-toast";
+import { differsFromToast } from "@shared/toast-menu-text";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -353,8 +354,22 @@ interface ToastMenuItemData {
   isSpecial: boolean | null;
   sizePrices: string | null;
   suggestedPairing: string | null;
+  toastDescription?: string | null;
+  toastPairing?: string | null;
   displayOrder: number | null;
   syncedAt: string;
+}
+
+function itemDiffersFromToast(item: ToastMenuItemData): boolean {
+  return differsFromToast({ text: item.description, fromToast: item.toastDescription ?? null })
+    || differsFromToast({ text: item.suggestedPairing, fromToast: item.toastPairing ?? null });
+}
+
+function toastWordingPatch(item: ToastMenuItemData): { description?: string; suggestedPairing?: string } {
+  const patch: { description?: string; suggestedPairing?: string } = {};
+  if (differsFromToast({ text: item.description, fromToast: item.toastDescription ?? null })) patch.description = item.toastDescription ?? "";
+  if (differsFromToast({ text: item.suggestedPairing, fromToast: item.toastPairing ?? null })) patch.suggestedPairing = item.toastPairing ?? "";
+  return patch;
 }
 
 interface MenuDetailData {
@@ -1879,6 +1894,29 @@ export function ToastMenuBrowser() {
                 : `${groups.length} courses, ${totalItems} items`}
             </p>
           </div>
+          {(() => {
+            const changed = groups.flatMap((g) => g.items).filter(itemDiffersFromToast);
+            if (!changed.length) return null;
+            return (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  if (!window.confirm(`Use Toast's wording for ${changed.length} item${changed.length === 1 ? "" : "s"}?`)) return;
+                  try {
+                    for (const item of changed) {
+                      await apiRequest("PATCH", `/api/toast/menu-items/${item.id}/overrides`, toastWordingPatch(item));
+                    }
+                    queryClient.invalidateQueries({ predicate: (query) => String(query.queryKey[0] ?? "").startsWith("/api/toast/") });
+                  } catch (err: any) {
+                    toast({ title: "Update failed", description: err.message, variant: "destructive" });
+                  }
+                }}
+                data-testid="button-use-toast-wording-all"
+              >
+                Use Toast's wording for all
+              </Button>
+            );
+          })()}
           <div className="flex items-center gap-2 flex-wrap">
             {hasPendingChanges && (
               <Button
@@ -2949,6 +2987,33 @@ export function ToastMenuBrowser() {
                           data-testid={`input-pairing-${item.id}`}
                         />
                       </div>
+                      {itemDiffersFromToast(item) && (
+                        <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-2 space-y-1" data-testid={`toast-wording-diff-${item.id}`}>
+                          <p className="text-xs font-semibold text-amber-800 dark:text-amber-200">Different from Toast</p>
+                          {differsFromToast({ text: item.description, fromToast: item.toastDescription ?? null }) && (
+                            <p className="text-xs text-muted-foreground whitespace-pre-line">Toast description: {item.toastDescription || "(none)"}</p>
+                          )}
+                          {differsFromToast({ text: item.suggestedPairing, fromToast: item.toastPairing ?? null }) && (
+                            <p className="text-xs text-muted-foreground">Toast pairing: {item.toastPairing || "(none)"}</p>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={async () => {
+                              try {
+                                await apiRequest("PATCH", `/api/toast/menu-items/${item.id}/overrides`, toastWordingPatch(item));
+                                queryClient.invalidateQueries({ predicate: (query) => String(query.queryKey[0] ?? "").startsWith("/api/toast/") });
+                              } catch (err: any) {
+                                toast({ title: "Update failed", description: err.message, variant: "destructive" });
+                              }
+                            }}
+                            data-testid={`button-use-toast-wording-${item.id}`}
+                          >
+                            Use Toast's wording
+                          </Button>
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 mt-1">
                         <DollarSign className="w-3 h-3 text-muted-foreground shrink-0" />
                         <Input

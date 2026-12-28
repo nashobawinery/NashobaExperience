@@ -3,6 +3,7 @@ import { db } from "../db";
 import { sql, eq, and, inArray, or } from "drizzle-orm";
 import { isPlatformAuthenticated, requirePlatformRole } from "../platformAuth";
 import { toastMenus, toastMenuGroups, toastMenuItems, staffPrintMenus, toastMenuEmbedConfigs, toastProductMap, products } from "@shared/schema";
+import { chooseText } from "@shared/toast-menu-text";
 import {
   toastApiRequest,
   toastApiWrite,
@@ -494,6 +495,11 @@ function ensureEmbedConfigColumns(): Promise<void> {
   return ensureEmbedConfigColumnsPromise;
 }
 
+export async function ensureToastMenuTextColumns(): Promise<void> {
+  await db.execute(sql`ALTER TABLE toast_menu_items ADD COLUMN IF NOT EXISTS toast_description text`);
+  await db.execute(sql`ALTER TABLE toast_menu_items ADD COLUMN IF NOT EXISTS toast_pairing text`);
+}
+
 router.get("/status", isAuthenticated, async (_req, res) => {
   try {
     const hasClientId = !!process.env.TOAST_CLIENT_ID;
@@ -718,364 +724,405 @@ router.get("/menus/available", isAuthenticated, async (req, res) => {
   }
 });
 
+export type ToastMenuSyncInput = {
+  restaurantGuid: string;
+  menuGuids?: string[] | null;
+  groupGuids?: string[] | null;
+  itemGuids?: string[] | null;
+};
+
+export type ToastMenuSyncResult = {
+  success: true;
+  menuCount: number;
+  groupCount: number;
+  itemCount: number;
+  syncedAt: string;
+};
+
+export async function syncToastMenus({ restaurantGuid, menuGuids, groupGuids, itemGuids }: ToastMenuSyncInput): Promise<ToastMenuSyncResult> {
+  if (!restaurantGuid) {
+    throw Object.assign(new Error("restaurantGuid is required"), { status: 400 });
+  }
+
+  await ensureToastMenuTextColumns();
+
+  const selectedGuids: string[] | null = Array.isArray(menuGuids) && menuGuids.length > 0 ? menuGuids : null;
+  const selectedGroupGuids: string[] | null = Array.isArray(groupGuids) && groupGuids.length > 0 ? groupGuids : null;
+  const selectedItemGuids: string[] | null = Array.isArray(itemGuids) && itemGuids.length > 0 ? itemGuids : null;
+  const empty = (): ToastMenuSyncResult => ({ success: true, menuCount: 0, groupCount: 0, itemCount: 0, syncedAt: new Date().toISOString() });
+
+  console.log(`[Toast Menus] Starting menu sync for restaurant ${restaurantGuid}${selectedGuids ? ` (${selectedGuids.length} selected)` : " (all)"}`);
+  const rawResponse = await getMenus(restaurantGuid);
+
+  let modifierGroupRefMap: Record<string, any> = {};
+  let modifierOptionRefMap: Record<string, any> = {};
+
+  if (Array.isArray(rawResponse)) {
+    const firstKeys = rawResponse.length > 0 ? Object.keys(rawResponse[0]).join(", ") : "(empty)";
+    console.log(`[Toast Menus] Raw response: ARRAY of ${rawResponse.length} items. First element keys: ${firstKeys}`);
+  } else if (rawResponse && typeof rawResponse === "object") {
+    console.log(`[Toast Menus] Raw response: OBJECT with keys: ${Object.keys(rawResponse).join(", ")}`);
+  }
+
+  let menuList: any[] = [];
+  if (Array.isArray(rawResponse)) {
+    menuList = rawResponse;
+    if (menuList.length > 0 && (menuList[0].menus || menuList[0].modifierGroupReferences)) {
+      const allMenus: any[] = [];
+      for (const restaurantObj of menuList) {
+        const menus = restaurantObj.menus || restaurantObj.data || [];
+        allMenus.push(...menus);
+        Object.assign(modifierGroupRefMap, restaurantObj.modifierGroupReferences || {});
+        Object.assign(modifierOptionRefMap, restaurantObj.modifierOptionReferences || {});
+      }
+      menuList = allMenus;
+    }
+  } else if (rawResponse && typeof rawResponse === "object") {
+    const obj = rawResponse as Record<string, any>;
+    menuList = obj.menus || obj.data || [rawResponse];
+    modifierGroupRefMap = obj.modifierGroupReferences || {};
+    modifierOptionRefMap = obj.modifierOptionReferences || {};
+  }
+
+  const hasModifierMaps = Object.keys(modifierGroupRefMap).length > 0;
+  console.log(`[Toast Menus] Modifier reference maps loaded: ${Object.keys(modifierGroupRefMap).length} groups, ${Object.keys(modifierOptionRefMap).length} options`);
+
+  const priorToFilter = menuList.length;
+  menuList = menuList.filter((menu: any) => !menu.archived && !menu.deleted && !menu.deletedDate);
+  if (priorToFilter !== menuList.length) {
+    console.log(`[Toast Menus] Excluded ${priorToFilter - menuList.length} archived/deleted menus from sync`);
+  }
+
+  if (menuList.length === 0) {
+    console.warn("[Toast Menus] No menus found in response. Saved menus were left unchanged.");
+    return empty();
+  }
+
+  if (selectedGuids) {
+    const found = new Set(menuList.map((menu: any) => menu.guid || menu.id || menu.menuId || "").filter(Boolean));
+    const missing = selectedGuids.filter((guid) => !found.has(guid));
+    if (missing.length) {
+      console.warn(`[Toast Menus] Selected menu missing from Toast, left unchanged: ${missing.join(", ")}`);
+    }
+    menuList = menuList.filter((menu: any) => selectedGuids.includes(menu.guid || menu.id || menu.menuId || ""));
+    if (menuList.length === 0) {
+      console.warn("[Toast Menus] None of the selected menus were in the Toast response. Saved menus were left unchanged.");
+      return empty();
+    }
+  }
+
+  console.log(`[Toast Menus] Syncing ${menuList.length} menus`);
+  console.log(`[Toast Menus] First menu keys: ${Object.keys(menuList[0]).join(", ")}`);
+
+  const existingItems = await db.select({
+    itemGuid: toastMenuItems.itemGuid,
+    hidden: toastMenuItems.hidden,
+    hidePrice: toastMenuItems.hidePrice,
+    isSpecial: toastMenuItems.isSpecial,
+    suggestedPairing: toastMenuItems.suggestedPairing,
+    description: toastMenuItems.description,
+    sizePrices: toastMenuItems.sizePrices,
+    toastDescription: toastMenuItems.toastDescription,
+    toastPairing: toastMenuItems.toastPairing,
+  }).from(toastMenuItems).where(eq(toastMenuItems.restaurantGuid, restaurantGuid));
+  const existingByGuid = new Map(existingItems.map((item) => [item.itemGuid, item]));
+  console.log(`[Toast Menus] Loaded ${existingByGuid.size} saved items`);
+
+  type PendingItem = {
+    itemGuid: string; groupGuid: string; menuGuid: string; restaurantGuid: string; name: string;
+    description: string | null; price: string | null; posName: string | null; sku: string | null; plu: string | null;
+    type: string | null; visibility: string; imageUrl: string | null; hidden: boolean; hidePrice: boolean; isSpecial: boolean;
+    sizePrices: string | null; suggestedPairing: string | null; toastDescription: string | null; toastPairing: string | null; displayOrder: number;
+  };
+  const pendingMenus: Array<{ menuGuid: string; restaurantGuid: string; name: string; description: string | null; orderable: boolean; visibility: string }> = [];
+  const pendingGroups: Array<{ groupGuid: string; menuGuid: string; restaurantGuid: string; name: string; description: string | null; displayOrder: number; visibility: string }> = [];
+  const pendingItems: PendingItem[] = [];
+  const sizePriceQueue: Array<{ itemGuid: string; sizeGroupGuid: string; itemName: string }> = [];
+
+  for (const menu of menuList) {
+    const menuGuid = menu.guid || menu.id || menu.menuId || "";
+    const menuName = menu.name || "Unnamed Menu";
+    if (!menuGuid) {
+      console.warn(`[Toast Menus] Skipping menu with no GUID: ${menuName}`);
+      continue;
+    }
+
+    pendingMenus.push({
+      menuGuid,
+      restaurantGuid,
+      name: menuName,
+      description: menu.description || null,
+      orderable: menu.orderable !== false,
+      visibility: JSON.stringify(menu.visibility || []),
+    });
+
+    const allGroups = menu.menuGroups || menu.groups || menu.subgroups || [];
+    const groups = allGroups.filter((g: any) => !g.archived && !g.deleted && !g.deletedDate);
+    if (groups.length > 0) {
+      console.log(`[Toast Menus] Menu "${menuName}" has ${groups.length} active groups (${allGroups.length - groups.length} archived excluded). First group keys: ${Object.keys(groups[0]).join(", ")}`);
+    }
+
+    for (let gi = 0; gi < groups.length; gi++) {
+      const group = groups[gi];
+      const groupGuid = group.guid || group.id || group.groupId || "";
+      const groupName = group.name || "Unnamed Group";
+      if (!groupGuid) continue;
+      if (selectedGroupGuids && !selectedGroupGuids.includes(groupGuid)) continue;
+
+      pendingGroups.push({
+        groupGuid,
+        menuGuid,
+        restaurantGuid,
+        name: groupName,
+        description: group.description || null,
+        displayOrder: gi,
+        visibility: JSON.stringify(group.visibility || []),
+      });
+
+      const allItems = group.menuItems || group.items || [];
+      const items = allItems.filter((it: any) => !it.archived && !it.deleted && !it.deletedDate);
+      for (let ii = 0; ii < items.length; ii++) {
+        const item = items[ii];
+        const itemGuid = item.guid || item.id || item.itemId || "";
+        const itemName = item.name || "Unnamed Item";
+        if (!itemGuid) continue;
+        if (selectedItemGuids && !selectedItemGuids.includes(itemGuid)) continue;
+
+        let price: string | null = null;
+        let sizePrices: string | null = null;
+        if (ii === 0 && gi === 0) console.log(`[Toast Sync] First item keys: ${Object.keys(item).join(", ")}`);
+
+        const strategy: string = item.pricingStrategy || "";
+        if (strategy === "SIZE_PRICE") {
+          const sizeGroupGuid: string = item.pricingRules?.sizeSpecificPricingGuid || "";
+          const portionSizes = (item.portions || [])
+            .filter((p: any) => p.name && (p.price != null || p.modifier != null))
+            .map((p: any) => ({
+              name: String(p.name || p.displayName || ""),
+              price: String(Number(p.price ?? p.modifier ?? 0).toFixed(2)),
+            }))
+            .filter((s: any) => s.name);
+
+          if (portionSizes.length > 0) {
+            sizePrices = JSON.stringify(portionSizes);
+            price = portionSizes[0].price;
+            console.log(`[Toast Sync] SIZE_PRICE portions resolved "${itemName}": ${portionSizes.map((s: any) => `${s.name}=$${s.price}`).join(", ")}`);
+          } else if (sizeGroupGuid && hasModifierMaps) {
+            const sizeGroupRef: number | undefined = item.pricingRules?.sizeSpecificPricingRef;
+            const sizeGroup = (sizeGroupRef != null
+              ? modifierGroupRefMap[String(sizeGroupRef)]
+              : Object.values(modifierGroupRefMap).find((g: any) => g.guid === sizeGroupGuid)
+            ) as any;
+            if (sizeGroup) {
+              const optionRefIds: number[] = sizeGroup.modifierOptionReferences || [];
+              const sizeOptions = optionRefIds
+                .map((refId: number) => modifierOptionRefMap[String(refId)])
+                .filter(Boolean)
+                .map((opt: any) => ({
+                  name: String(opt.name || opt.posName || ""),
+                  price: String(Number(opt.price ?? 0).toFixed(2)),
+                }))
+                .filter((s: any) => s.name);
+              if (sizeOptions.length > 0) {
+                sizePrices = JSON.stringify(sizeOptions);
+                price = sizeOptions[0].price;
+                console.log(`[Toast Sync] SIZE_PRICE inline resolved "${itemName}": ${sizeOptions.map((s: any) => `${s.name}=$${s.price}`).join(", ")}`);
+              } else {
+                console.log(`[Toast Sync] SIZE_PRICE "${itemName}": sizeGroup ${sizeGroupGuid} found but ${optionRefIds.length} option refs had no data — queuing config API`);
+                sizePriceQueue.push({ itemGuid, sizeGroupGuid, itemName });
+              }
+            } else {
+              console.log(`[Toast Sync] SIZE_PRICE "${itemName}": sizeGroupGuid ${sizeGroupGuid} not in modifierGroupRefMap (${Object.keys(modifierGroupRefMap).length} entries) — queuing config API`);
+              sizePriceQueue.push({ itemGuid, sizeGroupGuid, itemName });
+            }
+          } else if (sizeGroupGuid) {
+            sizePriceQueue.push({ itemGuid, sizeGroupGuid, itemName });
+          } else {
+            console.log(`[Toast Sync] SIZE_PRICE "${itemName}": no portions, no sizeGroupGuid — cannot resolve price`);
+          }
+        } else if (item.price != null && item.price !== "") {
+          price = String(item.price);
+        } else if (item.prices && item.prices.length > 0) {
+          const firstPrice = item.prices[0];
+          if (item.prices.length > 1 && item.prices.every((p: any) => p.name)) {
+            sizePrices = JSON.stringify(
+              item.prices.map((p: any) => ({
+                name: String(p.name),
+                price: String(Number(p.price ?? p.amount ?? 0).toFixed(2)),
+              }))
+            );
+          }
+          price = String(Number(firstPrice.price ?? firstPrice.amount ?? 0).toFixed(2));
+        }
+
+        const saved = existingByGuid.get(itemGuid);
+        let rawDesc = item.description || "";
+        let extractedPairing: string | null = null;
+        const pairingMatch = rawDesc.match(/(?:^|\n)\s*Suggested\s+Pairing[:\s]+(.+?)(?:\s*\$\d+)?\s*$/im);
+        if (pairingMatch) {
+          extractedPairing = pairingMatch[1].trim();
+          rawDesc = rawDesc.replace(/(?:^|\n)\s*Suggested\s+Pairing[:\s]+.+?(?:\s*\$\d+)?\s*$/im, "").trim();
+        }
+        const cleanDesc = rawDesc || null;
+        const description = chooseText(saved ? { text: saved.description, fromToast: saved.toastDescription } : undefined, cleanDesc);
+        const pairing = chooseText(saved ? { text: saved.suggestedPairing, fromToast: saved.toastPairing } : undefined, extractedPairing);
+
+        pendingItems.push({
+          itemGuid,
+          groupGuid,
+          menuGuid,
+          restaurantGuid,
+          name: itemName,
+          description: description.text,
+          price,
+          posName: item.posName || null,
+          sku: item.sku || null,
+          plu: item.plu || null,
+          type: item.type || null,
+          visibility: JSON.stringify(item.visibility || []),
+          imageUrl: item.imageUrl || item.image || null,
+          hidden: saved?.hidden ?? false,
+          hidePrice: saved?.hidePrice ?? false,
+          isSpecial: saved?.isSpecial ?? false,
+          sizePrices: sizePrices ?? saved?.sizePrices ?? null,
+          suggestedPairing: pairing.text,
+          toastDescription: description.fromToast,
+          toastPairing: pairing.fromToast,
+          displayOrder: ii,
+        });
+      }
+    }
+  }
+
+  if (sizePriceQueue.length > 0) {
+    console.log(`[Toast Sync] Resolving size prices for ${sizePriceQueue.length} SIZE_PRICE items...`);
+    const uniqueGuids = [...new Set(sizePriceQueue.map((q) => q.sizeGroupGuid))];
+    const optGroupMap: Record<string, Array<{ name: string; price: string }>> = {};
+
+    for (const guid of uniqueGuids) {
+      try {
+        const optGroup = await toastApiRequest(`/config/v2/menuOptionGroups/${guid}`, restaurantGuid);
+        const rawOptions: any[] = optGroup.modifierOptions || optGroup.items || optGroup.menuItems || optGroup.options || [];
+        const sizeOptions: Array<{ name: string; price: string }> = [];
+        for (const opt of rawOptions) {
+          if (typeof opt === "string") {
+            const optData = Object.values(modifierOptionRefMap).find((o: any) => o.guid === opt) as any;
+            if (optData?.name) sizeOptions.push({ name: String(optData.name), price: String(Number(optData.price ?? 0).toFixed(2)) });
+          } else if (opt?.name) {
+            sizeOptions.push({ name: String(opt.name), price: String(Number(opt.price ?? opt.amount ?? 0).toFixed(2)) });
+          } else if (opt?.guid) {
+            const optData = Object.values(modifierOptionRefMap).find((o: any) => o.guid === opt.guid) as any;
+            if (optData?.name) sizeOptions.push({ name: String(optData.name), price: String(Number(optData.price ?? opt.price ?? 0).toFixed(2)) });
+          }
+        }
+        if (sizeOptions.length > 0) optGroupMap[guid] = sizeOptions;
+        else console.log(`[Toast Sync] No named options for group ${guid}. Response keys: ${Object.keys(optGroup).join(", ")}. First option: ${JSON.stringify(rawOptions[0])}`);
+      } catch (e: any) {
+        console.warn(`[Toast Sync] Failed to fetch option group ${guid}: ${e.message}`);
+      }
+    }
+
+    let sizeResolved = 0;
+    for (const { itemGuid, sizeGroupGuid, itemName } of sizePriceQueue) {
+      const sizeOptions = optGroupMap[sizeGroupGuid];
+      const pending = pendingItems.find((row) => row.itemGuid === itemGuid);
+      if (sizeOptions && sizeOptions.length > 0 && pending) {
+        pending.sizePrices = JSON.stringify(sizeOptions);
+        pending.price = sizeOptions[0].price;
+        console.log(`[Toast Sync] SIZE_PRICE resolved for "${itemName}": ${sizeOptions.map((s: any) => `${s.name}=$${s.price}`).join(", ")}`);
+        sizeResolved++;
+      }
+    }
+    console.log(`[Toast Sync] Size price resolution complete: ${sizeResolved}/${sizePriceQueue.length} items resolved`);
+  }
+
+  const menusToWrite = selectedItemGuids || selectedGroupGuids ? [] : pendingMenus;
+  const groupsToWrite = selectedItemGuids ? [] : pendingGroups;
+  const presentMenuGuids = pendingMenus.map((m) => m.menuGuid);
+
+  await db.transaction(async (tx) => {
+    if (selectedItemGuids) {
+      for (const iGuid of selectedItemGuids) {
+        await tx.delete(toastMenuItems).where(and(eq(toastMenuItems.restaurantGuid, restaurantGuid), eq(toastMenuItems.itemGuid, iGuid)));
+      }
+    } else if (selectedGroupGuids) {
+      for (const gGuid of selectedGroupGuids) {
+        await tx.delete(toastMenuItems).where(and(eq(toastMenuItems.restaurantGuid, restaurantGuid), eq(toastMenuItems.groupGuid, gGuid)));
+        await tx.delete(toastMenuGroups).where(and(eq(toastMenuGroups.restaurantGuid, restaurantGuid), eq(toastMenuGroups.groupGuid, gGuid)));
+      }
+    } else if (selectedGuids) {
+      for (const guid of presentMenuGuids) {
+        await tx.delete(toastMenuItems).where(and(eq(toastMenuItems.restaurantGuid, restaurantGuid), eq(toastMenuItems.menuGuid, guid)));
+        await tx.delete(toastMenuGroups).where(and(eq(toastMenuGroups.restaurantGuid, restaurantGuid), eq(toastMenuGroups.menuGuid, guid)));
+        await tx.delete(toastMenus).where(and(eq(toastMenus.restaurantGuid, restaurantGuid), eq(toastMenus.menuGuid, guid)));
+      }
+    } else {
+      await tx.delete(toastMenuItems).where(eq(toastMenuItems.restaurantGuid, restaurantGuid));
+      await tx.delete(toastMenuGroups).where(eq(toastMenuGroups.restaurantGuid, restaurantGuid));
+      await tx.delete(toastMenus).where(eq(toastMenus.restaurantGuid, restaurantGuid));
+    }
+
+    for (const menu of menusToWrite) await tx.insert(toastMenus).values(menu);
+    for (const group of groupsToWrite) await tx.insert(toastMenuGroups).values(group);
+    for (const item of pendingItems) await tx.insert(toastMenuItems).values(item);
+  });
+
+  const result = {
+    success: true as const,
+    menuCount: menusToWrite.length,
+    groupCount: groupsToWrite.length,
+    itemCount: pendingItems.length,
+    syncedAt: new Date().toISOString(),
+  };
+  console.log(`[Toast Menus] Sync complete: ${result.menuCount} menus, ${result.groupCount} groups, ${result.itemCount} items`);
+  return result;
+}
+
+let toastMenuHourlyRunning = false;
+export function initToastMenuHourlySync() {
+  const run = async () => {
+    if (toastMenuHourlyRunning) {
+      console.log("[Toast Menus] Hourly sync skipped: last run still going");
+      return;
+    }
+    toastMenuHourlyRunning = true;
+    try {
+      await ensureToastMenuTextColumns();
+      const saved = await db.select({ restaurantGuid: toastMenus.restaurantGuid, menuGuid: toastMenus.menuGuid }).from(toastMenus);
+      const byRestaurant = new Map<string, string[]>();
+      for (const row of saved) {
+        const list = byRestaurant.get(row.restaurantGuid) ?? [];
+        if (!list.includes(row.menuGuid)) list.push(row.menuGuid);
+        byRestaurant.set(row.restaurantGuid, list);
+      }
+      for (const restaurantGuid of Array.from(byRestaurant.keys())) {
+        const menuGuids = byRestaurant.get(restaurantGuid) ?? [];
+        try {
+          await syncToastMenus({ restaurantGuid, menuGuids });
+        } catch (err: any) {
+          console.error(`[Toast Menus] Hourly sync failed for ${restaurantGuid}:`, err?.message || err);
+        }
+      }
+    } catch (err: any) {
+      console.error("[Toast Menus] Hourly sync failed:", err?.message || err);
+    } finally {
+      toastMenuHourlyRunning = false;
+    }
+  };
+  setInterval(() => { run().catch((err) => console.error("[Toast Menus] Hourly sync failed:", err)); }, 60 * 60 * 1000);
+  console.log("[Toast Menus] Hourly sync initialized");
+}
+
 router.post("/menus/sync", isAuthenticated, async (req, res) => {
   try {
     const { restaurantGuid, menuGuids, groupGuids, itemGuids } = req.body;
     if (!restaurantGuid) {
       return res.status(400).json({ error: "restaurantGuid is required" });
     }
-
-    const selectedGuids: string[] | null = Array.isArray(menuGuids) && menuGuids.length > 0 ? menuGuids : null;
-    const selectedGroupGuids: string[] | null = Array.isArray(groupGuids) && groupGuids.length > 0 ? groupGuids : null;
-    const selectedItemGuids: string[] | null = Array.isArray(itemGuids) && itemGuids.length > 0 ? itemGuids : null;
-
-    console.log(`[Toast Menus] Starting menu sync for restaurant ${restaurantGuid}${selectedGuids ? ` (${selectedGuids.length} selected)` : " (all)"}`);
-    const rawResponse = await getMenus(restaurantGuid);
-
-    // Build modifier group/option lookup maps for SIZE_PRICE resolution.
-    // Toast API stores size prices in top-level modifierGroupReferences and modifierOptionReferences.
-    let modifierGroupRefMap: Record<string, any> = {};
-    let modifierOptionRefMap: Record<string, any> = {};
-
-    // Log raw response structure to understand the API shape
-    if (Array.isArray(rawResponse)) {
-      const firstKeys = rawResponse.length > 0 ? Object.keys(rawResponse[0]).join(", ") : "(empty)";
-      console.log(`[Toast Menus] Raw response: ARRAY of ${rawResponse.length} items. First element keys: ${firstKeys}`);
-    } else if (rawResponse && typeof rawResponse === "object") {
-      console.log(`[Toast Menus] Raw response: OBJECT with keys: ${Object.keys(rawResponse).join(", ")}`);
-    }
-
-    let menuList: any[] = [];
-    if (Array.isArray(rawResponse)) {
-      menuList = rawResponse;
-      // If the array elements are restaurant-level objects (each has a .menus property),
-      // unwrap them and collect the reference maps.
-      if (menuList.length > 0 && (menuList[0].menus || menuList[0].modifierGroupReferences)) {
-        const allMenus: any[] = [];
-        for (const restaurantObj of menuList) {
-          const menus = restaurantObj.menus || restaurantObj.data || [];
-          allMenus.push(...menus);
-          Object.assign(modifierGroupRefMap, restaurantObj.modifierGroupReferences || {});
-          Object.assign(modifierOptionRefMap, restaurantObj.modifierOptionReferences || {});
-        }
-        menuList = allMenus;
-      }
-    } else if (rawResponse && typeof rawResponse === "object") {
-      const obj = rawResponse as Record<string, any>;
-      menuList = obj.menus || obj.data || [rawResponse];
-      modifierGroupRefMap = obj.modifierGroupReferences || {};
-      modifierOptionRefMap = obj.modifierOptionReferences || {};
-    }
-
-    const hasModifierMaps = Object.keys(modifierGroupRefMap).length > 0;
-    console.log(`[Toast Menus] Modifier reference maps loaded: ${Object.keys(modifierGroupRefMap).length} groups, ${Object.keys(modifierOptionRefMap).length} options`);
-
-    const priorToFilter = menuList.length;
-    menuList = menuList.filter((menu: any) => !menu.archived && !menu.deleted && !menu.deletedDate);
-    if (priorToFilter !== menuList.length) {
-      console.log(`[Toast Menus] Excluded ${priorToFilter - menuList.length} archived/deleted menus from sync`);
-    }
-
-    if (selectedGuids) {
-      menuList = menuList.filter((menu: any) => {
-        const guid = menu.guid || menu.id || menu.menuId || "";
-        return selectedGuids.includes(guid);
-      });
-    }
-
-    if (menuList.length === 0) {
-      console.warn("[Toast Menus] No menus found in response. Keys:", Object.keys(rawResponse || {}));
-      return res.json({ success: true, menuCount: 0, groupCount: 0, itemCount: 0, syncedAt: new Date().toISOString() });
-    }
-
-    console.log(`[Toast Menus] Syncing ${menuList.length} menus`);
-    console.log(`[Toast Menus] First menu keys: ${Object.keys(menuList[0]).join(", ")}`);
-
-    const existingOverrides = new Map<string, { hidden: boolean | null; hidePrice: boolean | null; isSpecial: boolean | null; suggestedPairing: string | null; description: string | null; sizePrices: string | null }>();
-    {
-      let existingItems;
-      const selectFields = { itemGuid: toastMenuItems.itemGuid, hidden: toastMenuItems.hidden, hidePrice: toastMenuItems.hidePrice, isSpecial: toastMenuItems.isSpecial, suggestedPairing: toastMenuItems.suggestedPairing, description: toastMenuItems.description, sizePrices: toastMenuItems.sizePrices };
-      if (selectedGuids) {
-        existingItems = await db.select(selectFields)
-          .from(toastMenuItems)
-          .where(and(eq(toastMenuItems.restaurantGuid, restaurantGuid)));
-      } else {
-        existingItems = await db.select(selectFields)
-          .from(toastMenuItems)
-          .where(eq(toastMenuItems.restaurantGuid, restaurantGuid));
-      }
-      for (const item of existingItems) {
-        if (item.hidden || item.hidePrice || item.isSpecial || item.suggestedPairing || item.description) {
-          existingOverrides.set(item.itemGuid, { hidden: item.hidden, hidePrice: item.hidePrice, isSpecial: item.isSpecial, suggestedPairing: item.suggestedPairing, description: item.description, sizePrices: item.sizePrices });
-        }
-      }
-      console.log(`[Toast Menus] Preserved ${existingOverrides.size} item overrides (hidden/hidePrice/isSpecial/pairing/description)`);
-    }
-
-    if (selectedItemGuids) {
-      for (const iGuid of selectedItemGuids) {
-        await db.delete(toastMenuItems).where(and(eq(toastMenuItems.restaurantGuid, restaurantGuid), eq(toastMenuItems.itemGuid, iGuid)));
-      }
-    } else if (selectedGroupGuids) {
-      for (const gGuid of selectedGroupGuids) {
-        await db.delete(toastMenuItems).where(and(eq(toastMenuItems.restaurantGuid, restaurantGuid), eq(toastMenuItems.groupGuid, gGuid)));
-        await db.delete(toastMenuGroups).where(and(eq(toastMenuGroups.restaurantGuid, restaurantGuid), eq(toastMenuGroups.groupGuid, gGuid)));
-      }
-    } else if (selectedGuids) {
-      for (const guid of selectedGuids) {
-        await db.delete(toastMenuItems).where(and(eq(toastMenuItems.restaurantGuid, restaurantGuid), eq(toastMenuItems.menuGuid, guid)));
-        await db.delete(toastMenuGroups).where(and(eq(toastMenuGroups.restaurantGuid, restaurantGuid), eq(toastMenuGroups.menuGuid, guid)));
-        await db.delete(toastMenus).where(and(eq(toastMenus.restaurantGuid, restaurantGuid), eq(toastMenus.menuGuid, guid)));
-      }
-    } else {
-      await db.delete(toastMenuItems).where(eq(toastMenuItems.restaurantGuid, restaurantGuid));
-      await db.delete(toastMenuGroups).where(eq(toastMenuGroups.restaurantGuid, restaurantGuid));
-      await db.delete(toastMenus).where(eq(toastMenus.restaurantGuid, restaurantGuid));
-    }
-
-    let menuCount = 0;
-    let groupCount = 0;
-    let itemCount = 0;
-
-    // Collect SIZE_PRICE items for post-sync price resolution via config API
-    const sizePriceQueue: Array<{itemGuid: string; sizeGroupGuid: string; itemName: string}> = [];
-
-    for (const menu of menuList) {
-      const menuGuid = menu.guid || menu.id || menu.menuId || "";
-      const menuName = menu.name || "Unnamed Menu";
-      const visibilityArr = menu.visibility || [];
-
-      if (!menuGuid) {
-        console.warn(`[Toast Menus] Skipping menu with no GUID: ${menuName}`);
-        continue;
-      }
-
-      await db.insert(toastMenus).values({
-        menuGuid,
-        restaurantGuid,
-        name: menuName,
-        description: menu.description || null,
-        orderable: menu.orderable !== false,
-        visibility: JSON.stringify(visibilityArr),
-      });
-      menuCount++;
-
-      const allGroups = menu.menuGroups || menu.groups || menu.subgroups || [];
-      const groups = allGroups.filter((g: any) => !g.archived && !g.deleted && !g.deletedDate);
-      if (groups.length > 0) {
-        console.log(`[Toast Menus] Menu "${menuName}" has ${groups.length} active groups (${allGroups.length - groups.length} archived excluded). First group keys: ${Object.keys(groups[0]).join(", ")}`);
-      }
-
-      for (let gi = 0; gi < groups.length; gi++) {
-        const group = groups[gi];
-        const groupGuid = group.guid || group.id || group.groupId || "";
-        const groupName = group.name || "Unnamed Group";
-
-        if (!groupGuid) continue;
-        if (selectedGroupGuids && !selectedGroupGuids.includes(groupGuid)) continue;
-
-        await db.insert(toastMenuGroups).values({
-          groupGuid,
-          menuGuid,
-          restaurantGuid,
-          name: groupName,
-          description: group.description || null,
-          displayOrder: gi,
-          visibility: JSON.stringify(group.visibility || []),
-        });
-        groupCount++;
-
-        const allItems = group.menuItems || group.items || [];
-        const items = allItems.filter((it: any) => !it.archived && !it.deleted && !it.deletedDate);
-        for (let ii = 0; ii < items.length; ii++) {
-          const item = items[ii];
-          const itemGuid = item.guid || item.id || item.itemId || "";
-          const itemName = item.name || "Unnamed Item";
-          if (!itemGuid) continue;
-          if (selectedItemGuids && !selectedItemGuids.includes(itemGuid)) continue;
-
-          let price: string | null = null;
-          let sizePrices: string | null = null;
-
-          if (ii === 0 && gi === 0) {
-            console.log(`[Toast Sync] First item keys: ${Object.keys(item).join(", ")}`);
-          }
-
-          const strategy: string = item.pricingStrategy || "";
-
-          if (strategy === "SIZE_PRICE") {
-            const sizeGroupGuid: string = item.pricingRules?.sizeSpecificPricingGuid || "";
-
-            // Strategy 1: check item.portions array (direct size pricing on the item)
-            const portionSizes = (item.portions || [])
-              .filter((p: any) => p.name && (p.price != null || p.modifier != null))
-              .map((p: any) => ({
-                name: String(p.name || p.displayName || ""),
-                price: String(Number(p.price ?? p.modifier ?? 0).toFixed(2)),
-              }))
-              .filter((s: any) => s.name);
-
-            if (portionSizes.length > 0) {
-              sizePrices = JSON.stringify(portionSizes);
-              price = portionSizes[0].price;
-              console.log(`[Toast Sync] SIZE_PRICE portions resolved "${itemName}": ${portionSizes.map((s: any) => `${s.name}=$${s.price}`).join(", ")}`);
-            } else if (sizeGroupGuid && hasModifierMaps) {
-              // Strategy 2: inline modifier reference maps — find group by numeric ref or GUID
-              const sizeGroupRef: number | undefined = item.pricingRules?.sizeSpecificPricingRef;
-              const sizeGroup = (sizeGroupRef != null
-                ? modifierGroupRefMap[String(sizeGroupRef)]
-                : Object.values(modifierGroupRefMap).find((g: any) => g.guid === sizeGroupGuid)
-              ) as any;
-              if (sizeGroup) {
-                const optionRefIds: number[] = sizeGroup.modifierOptionReferences || [];
-                const sizeOptions = optionRefIds
-                  .map((refId: number) => modifierOptionRefMap[String(refId)])
-                  .filter(Boolean)
-                  .map((opt: any) => ({
-                    name: String(opt.name || opt.posName || ""),
-                    price: String(Number(opt.price ?? 0).toFixed(2)),
-                  }))
-                  .filter((s: any) => s.name);
-                if (sizeOptions.length > 0) {
-                  sizePrices = JSON.stringify(sizeOptions);
-                  price = sizeOptions[0].price;
-                  console.log(`[Toast Sync] SIZE_PRICE inline resolved "${itemName}": ${sizeOptions.map((s: any) => `${s.name}=$${s.price}`).join(", ")}`);
-                } else {
-                  console.log(`[Toast Sync] SIZE_PRICE "${itemName}": sizeGroup ${sizeGroupGuid} found but ${optionRefIds.length} option refs had no data — queuing config API`);
-                  sizePriceQueue.push({ itemGuid, sizeGroupGuid, itemName });
-                }
-              } else {
-                console.log(`[Toast Sync] SIZE_PRICE "${itemName}": sizeGroupGuid ${sizeGroupGuid} not in modifierGroupRefMap (${Object.keys(modifierGroupRefMap).length} entries) — queuing config API`);
-                sizePriceQueue.push({ itemGuid, sizeGroupGuid, itemName });
-              }
-            } else if (sizeGroupGuid) {
-              sizePriceQueue.push({ itemGuid, sizeGroupGuid, itemName });
-            } else {
-              console.log(`[Toast Sync] SIZE_PRICE "${itemName}": no portions, no sizeGroupGuid — cannot resolve price`);
-            }
-            // price and sizePrices stay null if not resolved above; updated in post-processing
-          } else if (item.price != null && item.price !== "") {
-            price = String(item.price);
-          } else if (item.prices && item.prices.length > 0) {
-            const firstPrice = item.prices[0];
-            if (item.prices.length > 1 && item.prices.every((p: any) => p.name)) {
-              sizePrices = JSON.stringify(
-                item.prices.map((p: any) => ({
-                  name: String(p.name),
-                  price: String(Number(p.price ?? p.amount ?? 0).toFixed(2)),
-                }))
-              );
-            }
-            price = String(Number(firstPrice.price ?? firstPrice.amount ?? 0).toFixed(2));
-          }
-
-          const overrides = existingOverrides.get(itemGuid);
-
-          let rawDesc = item.description || "";
-          let extractedPairing: string | null = null;
-          const pairingMatch = rawDesc.match(/(?:^|\n)\s*Suggested\s+Pairing[:\s]+(.+?)(?:\s*\$\d+)?\s*$/im);
-          if (pairingMatch) {
-            extractedPairing = pairingMatch[1].trim();
-            rawDesc = rawDesc.replace(/(?:^|\n)\s*Suggested\s+Pairing[:\s]+.+?(?:\s*\$\d+)?\s*$/im, "").trim();
-          }
-
-          const cleanDesc = rawDesc || null;
-          const finalPairing = overrides?.suggestedPairing || extractedPairing || null;
-          const finalDescription = (overrides?.description && overrides.description !== cleanDesc) ? overrides.description : cleanDesc;
-
-          await db.insert(toastMenuItems).values({
-            itemGuid,
-            groupGuid,
-            menuGuid,
-            restaurantGuid,
-            name: itemName,
-            description: finalDescription,
-            price,
-            posName: item.posName || null,
-            sku: item.sku || null,
-            plu: item.plu || null,
-            type: item.type || null,
-            visibility: JSON.stringify(item.visibility || []),
-            imageUrl: item.imageUrl || item.image || null,
-            hidden: overrides?.hidden ?? false,
-            hidePrice: overrides?.hidePrice ?? false,
-            isSpecial: overrides?.isSpecial ?? false,
-            sizePrices: sizePrices ?? overrides?.sizePrices ?? null,
-            suggestedPairing: finalPairing,
-            displayOrder: ii,
-          });
-          itemCount++;
-        }
-      }
-    }
-
-    // Post-sync: resolve SIZE_PRICE items by fetching their modifier option groups from the config API
-    if (sizePriceQueue.length > 0) {
-      console.log(`[Toast Sync] Resolving size prices for ${sizePriceQueue.length} SIZE_PRICE items...`);
-      const uniqueGuids = [...new Set(sizePriceQueue.map(q => q.sizeGroupGuid))];
-      const optGroupMap: Record<string, Array<{name: string; price: string}>> = {};
-
-      for (const guid of uniqueGuids) {
-        try {
-          const optGroup = await toastApiRequest(`/config/v2/menuOptionGroups/${guid}`, restaurantGuid);
-          const rawOptions: any[] =
-            optGroup.modifierOptions ||
-            optGroup.items ||
-            optGroup.menuItems ||
-            optGroup.options ||
-            [];
-
-          const sizeOptions: Array<{name: string; price: string}> = [];
-          for (const opt of rawOptions) {
-            if (typeof opt === "string") {
-              // Option is a GUID string — look up in modifierOptionRefMap
-              const optData = Object.values(modifierOptionRefMap).find((o: any) => o.guid === opt) as any;
-              if (optData?.name) sizeOptions.push({ name: String(optData.name), price: String(Number(optData.price ?? 0).toFixed(2)) });
-            } else if (opt?.name) {
-              sizeOptions.push({ name: String(opt.name), price: String(Number(opt.price ?? opt.amount ?? 0).toFixed(2)) });
-            } else if (opt?.guid) {
-              // Option is an object with a GUID — look up in modifierOptionRefMap
-              const optData = Object.values(modifierOptionRefMap).find((o: any) => o.guid === opt.guid) as any;
-              if (optData?.name) sizeOptions.push({ name: String(optData.name), price: String(Number(optData.price ?? opt.price ?? 0).toFixed(2)) });
-            }
-          }
-
-          if (sizeOptions.length > 0) {
-            optGroupMap[guid] = sizeOptions;
-          } else {
-            console.log(`[Toast Sync] No named options for group ${guid}. Response keys: ${Object.keys(optGroup).join(", ")}. First option: ${JSON.stringify(rawOptions[0])}`);
-          }
-        } catch (e: any) {
-          console.warn(`[Toast Sync] Failed to fetch option group ${guid}: ${e.message}`);
-        }
-      }
-
-      let sizeResolved = 0;
-      for (const { itemGuid, sizeGroupGuid, itemName } of sizePriceQueue) {
-        const sizeOptions = optGroupMap[sizeGroupGuid];
-        if (sizeOptions && sizeOptions.length > 0) {
-          const firstPrice = sizeOptions[0].price;
-          await db.update(toastMenuItems)
-            .set({ sizePrices: JSON.stringify(sizeOptions), price: firstPrice })
-            .where(and(eq(toastMenuItems.itemGuid, itemGuid), eq(toastMenuItems.restaurantGuid, restaurantGuid)));
-          console.log(`[Toast Sync] SIZE_PRICE resolved for "${itemName}": ${sizeOptions.map((s: any) => `${s.name}=$${s.price}`).join(", ")}`);
-          sizeResolved++;
-        }
-      }
-      console.log(`[Toast Sync] Size price resolution complete: ${sizeResolved}/${sizePriceQueue.length} items resolved`);
-    }
-
-    console.log(`[Toast Menus] Sync complete: ${menuCount} menus, ${groupCount} groups, ${itemCount} items`);
-    res.json({
-      success: true,
-      menuCount,
-      groupCount,
-      itemCount,
-      syncedAt: new Date().toISOString(),
-    });
+    res.json(await syncToastMenus({ restaurantGuid, menuGuids, groupGuids, itemGuids }));
   } catch (error: any) {
     console.error("[Toast Menus] Sync error:", error.message);
-    res.status(500).json({ error: error.message || "Failed to sync menus" });
+    res.status(error.status === 400 ? 400 : 500).json({ error: error.message || "Failed to sync menus" });
   }
 });
 
