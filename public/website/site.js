@@ -383,6 +383,8 @@ ${otFrame()}
       if (sw) { e.preventDefault(); return parent.postMessage({ type: "website-photo", path: sw.dataset.swap }, location.origin); }
       const ed = e.target.closest("[data-e]");
       if (ed) { e.preventDefault(); return begin(ed); }
+      const href = x?.tagName === "A" ? x.getAttribute("href") || "" : "";
+      if (/^\/(private-events|why-nashoba|celebrate)\/?(\?|$)/.test(href)) { e.preventDefault(); return parent.postMessage({ type: "website-events", page: href.replace(/^\//, "").split("?")[0].replace(/\/$/, "") }, location.origin); }
       if (x?.target === "_blank" || (x?.tagName === "A" && !x.matches("[data-in],[data-to],[data-skip],[data-menuhere]"))) return e.preventDefault();
     }
     if (!x) return;

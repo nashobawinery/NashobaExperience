@@ -1600,6 +1600,7 @@ function Router() {
         <Route path="/media">
           <Redirect to="/media-center" />
         </Route>
+        <Route path="/media-library/admin">{() => <Redirect to="/media-library" />}</Route>
         <Route path="/media-library" component={MediaLibraryRoute} />
         <Route path="/events" component={SpecialEventsPublicRoute} />
         <Route path="/toast-connect" component={ToastConnectRoute} />

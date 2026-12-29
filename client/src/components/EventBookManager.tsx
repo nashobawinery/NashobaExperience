@@ -75,14 +75,14 @@ function Preview({ view, page, version, size, onTooFull, onViewing }: { view: Vi
   );
 }
 
-export default function EventBookManager() {
+export default function EventBookManager({ startView = "page", onView }: { startView?: View; onView?: (view: View) => void }) {
   const { toast } = useToast();
   const [instruction, setInstruction] = useState("");
   const [photoUrl, setPhotoUrl] = useState("");
   const [showPhoto, setShowPhoto] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [result, setResult] = useState<AiResult | null>(null);
-  const [view, setView] = useState<View>("page");
+  const [view, setView] = useState<View>(startView);
   const [previewSize, setPreviewSize] = useState<PreviewSize>("computer");
   const [page, setPage] = useState("cover");
   const [tooFull, setTooFull] = useState<string[]>([]);
@@ -93,6 +93,8 @@ export default function EventBookManager() {
 
   const { data: book, isLoading, error } = useQuery<EventBookState>({ queryKey: [API] });
   const { data: history } = useQuery<EventBookHistoryItem[]>({ queryKey: [HISTORY], enabled: showHistory });
+  useEffect(() => { setView(startView); setViewing([]); setTooFull([]); }, [startView]);
+  useEffect(() => { onView?.(view); }, [view, onView]);
 
   const setBook = (state: EventBookState) => {
     queryClient.setQueryData([API], state);

@@ -258,7 +258,7 @@ export default function AdminHub({ onBackToGuest, user, rbac, isAdmin }: AdminHu
       }),
   })).filter((group) => group.modules.length > 0);
 
-  const modulesWithoutAdminSuffix = ['/command-center', '/marketing', '/cellartraks', '/media-center', '/farming', '/sop'];
+  const modulesWithoutAdminSuffix = ['/command-center', '/marketing', '/cellartraks', '/media-center', '/media-library', '/farming', '/sop'];
 
   const navigateToModule = (routePrefix: string, status: ModuleStatus, moduleKey: string) => {
     if (!hasModuleAccess(moduleKey)) {

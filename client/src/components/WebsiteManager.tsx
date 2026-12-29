@@ -85,9 +85,14 @@ function PhotoDialog({ open, onClose, onPick, busy }: { open: boolean; onClose: 
 
 // ==================== Pages ====================
 
-function PagesTab({ site, busy, save, setSite, onError }: Shared) {
+type EventView = "page" | "why" | "book";
+const EVENT_PAGES: [EventView, string][] = [["page", "Weddings and private events"], ["why", "Why Nashoba"], ["book", "Flip book"]];
+const eventViewOf = (slug: string): EventView => slug === "why-nashoba" ? "why" : slug === "celebrate" ? "book" : "page";
+
+function PagesTab({ site, busy, save, setSite, onError, onEventsPage }: Shared & { onEventsPage?: (on: boolean) => void }) {
   const [place, setPlace] = useState<Place>("winery");
   const [page, setPage] = useState("");
+  const [eventsView, setEventsView] = useState<EventView | null>(null);
   const [phone, setPhone] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [result, setResult] = useState<AiResult | null>(null);
@@ -102,12 +107,14 @@ function PagesTab({ site, busy, save, setSite, onError }: Shared) {
       if (e.origin !== window.location.origin || e.source !== frame.current?.contentWindow) return;
       if (e.data?.type === "website-edit") latest.current({ type: "edit", path: String(e.data.path), value: String(e.data.value) });
       if (e.data?.type === "website-photo") setPhotoPath(String(e.data.path));
+      if (e.data?.type === "website-events") setEventsView(eventViewOf(String(e.data.page || "")));
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
   useEffect(() => { post({ type: "website-refresh" }); }, [site.draftVersion]);
-  const show = (p: Place, id: string) => { setPlace(p); setPage(id); post({ type: "website-go", site: p, page: id }); };
+  useEffect(() => { onEventsPage?.(!!eventsView); }, [eventsView, onEventsPage]);
+  const show = (p: Place, id: string) => { setEventsView(null); setPlace(p); setPage(id); post({ type: "website-go", site: p, page: id }); };
 
   const jsPages = ["dinner", "lunch", "brunch"];
   const ai = useMutation({
@@ -125,7 +132,7 @@ function PagesTab({ site, busy, save, setSite, onError }: Shared) {
     <div className="space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
         <label className="sr-only" htmlFor="website-page">Page</label>
-        <select id="website-page" className={select} value={`${place}/${page}`} onChange={(e) => { const [p, id] = e.target.value.split("/"); show(p as Place, id); }} data-testid="select-website-page">
+        <select id="website-page" className={select} value={eventsView ? `events/${eventsView}` : `${place}/${page}`} onChange={(e) => { const [p, id] = e.target.value.split("/"); if (p === "events") setEventsView(id as EventView); else show(p as Place, id); }} data-testid="select-website-page">
           <optgroup label="Nashoba Valley Winery">
             <option value="winery/">Home page</option>
             {Object.entries(site.content.activities).filter(([k]) => !jsPages.includes(k)).map(([k, a]) => <option key={k} value={`winery/${k}`}>{a.title}</option>)}
@@ -134,11 +141,17 @@ function PagesTab({ site, busy, save, setSite, onError }: Shared) {
             <option value="js/">Home page</option>
             {jsPages.filter((k) => site.content.activities[k]).map((k) => <option key={k} value={`js/${k}`}>{site.content.activities[k].title}</option>)}
           </optgroup>
+          <optgroup label="Weddings and events">
+            {EVENT_PAGES.map(([id, name]) => <option key={id} value={`events/${id}`}>{name}</option>)}
+          </optgroup>
         </select>
+        {!eventsView && <>
         <Button size="sm" variant={phone ? "outline" : "default"} aria-pressed={!phone} onClick={() => setPhone(false)} data-testid="button-website-computer"><Monitor className="w-4 h-4 mr-2" />Computer</Button>
         <Button size="sm" variant={phone ? "default" : "outline"} aria-pressed={phone} onClick={() => setPhone(true)} data-testid="button-website-phone"><Smartphone className="w-4 h-4 mr-2" />Phone</Button>
-        <p className="text-sm text-muted-foreground">Click any words to change them, or press Change photo.</p>
+        <p className="text-sm text-muted-foreground">Click any words to change them, or press Change photo. Events links open the events pages.</p>
+        </>}
       </div>
+      {eventsView ? <EventBookManager startView={eventsView} onView={setEventsView} /> : <>
       <Frame src={src} title="Draft website" width={phone ? 390 : 1320} height={phone ? 780 : 860} onFrame={onFrame} />
       <Card className="p-4 space-y-3">
         <label htmlFor="website-instruction" className="font-semibold block">Or tell the AI what to change</label>
@@ -162,6 +175,7 @@ function PagesTab({ site, busy, save, setSite, onError }: Shared) {
         )}
       </Card>
       <PhotoDialog open={!!photoPath} busy={busy} onClose={() => setPhotoPath(null)} onPick={(p) => save({ type: "photo", path: photoPath, ...p }, () => setPhotoPath(null))} />
+      </>}
     </div>
   );
 }
@@ -465,6 +479,7 @@ function SettingsTab({ site, busy, save }: Shared) {
 export default function WebsiteManager() {
   const { toast } = useToast();
   const [tab, setTab] = useState("pages");
+  const [pagesOnEvents, setPagesOnEvents] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const { data: site, isLoading, error } = useQuery<WebsiteState>({ queryKey: [API] });
   const { data: history } = useQuery<WebsiteHistoryItem[]>({ queryKey: [HISTORY], enabled: showHistory });
@@ -499,7 +514,7 @@ export default function WebsiteManager() {
   const tabs = [["pages", "Pages"], ["templates", "Templates"], ["hours", "Hours and closings"], ["activities", "Activities"], ["settings", "Menus and Ask box"], ["events", "Weddings and events"]];
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="space-y-6">
+    <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v !== "pages") setPagesOnEvents(false); }} className="space-y-6">
       <TabsList className="flex-wrap h-auto justify-start">
         {tabs.map(([v, n]) => <TabsTrigger key={v} value={v} data-testid={`tab-website-${v}`}>{n}</TabsTrigger>)}
       </TabsList>
@@ -511,7 +526,7 @@ export default function WebsiteManager() {
           <Button variant="outline" className="mt-4" onClick={() => queryClient.invalidateQueries({ queryKey: [API] })}>Try again</Button>
         </Card>
       )}
-      {tab !== "events" && site && (
+      {tab !== "events" && site && !(tab === "pages" && pagesOnEvents) && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4 flex-wrap">
             <div className="space-y-1">
@@ -545,7 +560,7 @@ export default function WebsiteManager() {
       )}
       {shared && (
         <>
-          <TabsContent value="pages"><PagesTab {...shared} /></TabsContent>
+          <TabsContent value="pages"><PagesTab {...shared} onEventsPage={setPagesOnEvents} /></TabsContent>
           <TabsContent value="templates"><TemplatesTab {...shared} /></TabsContent>
           <TabsContent value="hours"><HoursTab {...shared} /></TabsContent>
           <TabsContent value="activities"><ActivitiesTab {...shared} /></TabsContent>
