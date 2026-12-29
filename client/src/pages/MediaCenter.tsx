@@ -9,8 +9,9 @@ import MusicManager from "@/components/MusicManager";
 import FoodTruckManager from "@/components/FoodTruckManager";
 import SpecialEventsManager from "@/components/SpecialEventsManager";
 import WebsiteManager from "@/components/WebsiteManager";
+import HoursManager from "@/components/HoursManager";
 import ActivitiesCenter from "@/components/ActivitiesCenter";
-import { MediaPageHelp } from "@/components/MediaPageHelp";
+import { MediaPageHelp, type MediaHelpPage } from "@/components/MediaPageHelp";
 import ShelfTalkerPrinter from "@/components/ShelfTalkerPrinter";
 import FlightCardPrinter from "@/components/FlightCardPrinter";
 import { Card } from "@/components/ui/card";
@@ -44,6 +45,7 @@ import {
   ArrowLeft,
   UtensilsCrossed,
   Globe,
+  Clock,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -65,7 +67,7 @@ const CHANNEL_TYPES: Record<string, string> = {
   iframe_embed: "Website Embed",
 };
 
-type MediaSection = "nashobatv" | "menu-printer" | "live-music" | "food-trucks" | "special-events" | "website" | "shelf-talkers" | "flight-cards";
+type MediaSection = "nashobatv" | "menu-printer" | "live-music" | "food-trucks" | "special-events" | "website" | "hours" | "shelf-talkers" | "flight-cards";
 type CenterSection = MediaSection | "activities";
 
 const MEDIA_SECTION_FEATURES: Record<MediaSection, string> = {
@@ -76,6 +78,7 @@ const MEDIA_SECTION_FEATURES: Record<MediaSection, string> = {
   "special-events": "special_events",
   // Uses the Special Events permission, so everyone who can edit these pages today still can.
   website: "special_events",
+  hours: "special_events",
   "shelf-talkers": "shelf_talkers",
   "flight-cards": "flight_cards",
 };
@@ -83,7 +86,7 @@ const MEDIA_SECTION_FEATURES: Record<MediaSection, string> = {
 export default function MediaCenter() {
   const { toast } = useToast();
   const { isAdmin, rbac, canView } = useAuth();
-  const [activeSection, setActiveSection] = useState<CenterSection>("nashobatv");
+  const [activeSection, setActiveSection] = useState<CenterSection>(() => new URLSearchParams(window.location.search).get("section") === "hours" ? "hours" : "nashobatv");
   const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [editChannel, setEditChannel] = useState<Channel | null>(null);
@@ -260,7 +263,7 @@ export default function MediaCenter() {
               Media Center
             </h1>
             <p className="text-muted-foreground mt-1">
-              Digital signage, activities, live music, food trucks, special events, menus, shelf talkers, and flight cards.
+              Digital signage, activities, live music, food trucks, special events, hours, menus, shelf talkers, and flight cards.
             </p>
           </div>
         </div>
@@ -285,7 +288,7 @@ export default function MediaCenter() {
         )}
       </div>
 
-      {activeSection !== "website" && <MediaPageHelp page={activeSection} />}
+      {activeSection !== "website" && <MediaPageHelp page={activeSection as MediaHelpPage} />}
 
       <div className="flex items-center gap-2 flex-wrap border-b pb-1">
         {canAccessSection("nashobatv") && (
@@ -365,6 +368,17 @@ export default function MediaCenter() {
             Website
           </Button>
         )}
+        {canAccessSection("hours") && (
+          <Button
+            variant={activeSection === "hours" ? "default" : "ghost"}
+            onClick={() => setActiveSection("hours")}
+            className="flex items-center gap-2"
+            data-testid="button-section-hours"
+          >
+            <Clock className="w-4 h-4" />
+            Hours
+          </Button>
+        )}
         {canAccessSection("shelf-talkers") && (
           <Button
             variant={activeSection === "shelf-talkers" ? "default" : "ghost"}
@@ -412,7 +426,9 @@ export default function MediaCenter() {
         </div>
       )}
 
-      {activeSection === "website" && canAccessSection("website") && <WebsiteManager />}
+      {activeSection === "website" && canAccessSection("website") && <WebsiteManager onOpenHours={() => setActiveSection("hours")} />}
+
+      {activeSection === "hours" && canAccessSection("hours") && <HoursManager />}
 
       {activeSection === "special-events" && canAccessSection("special-events") && (
         <SpecialEventsManager />

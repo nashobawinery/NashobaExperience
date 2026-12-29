@@ -128,6 +128,7 @@ export const activitySchema = z.object({
   body: z.string().trim().max(1800),
   facts: z.array(z.string().trim().min(1).max(200)).max(10),
   photo,
+  photos: z.array(photo).max(12).optional(),
   button: z.string().trim().max(40),
   link,
   menu: z.string().max(20).optional(),
@@ -153,7 +154,7 @@ export const contentSchema = z
     text: z.record(z.string().max(60), z.string().trim().max(900)),
     photo: z.record(z.string().max(60), photo),
     activities: z.record(z.string().max(40), activitySchema),
-    menus: z.record(z.string().max(20), z.object({ name: z.string().trim().min(1).max(60), place: z.enum(["winery", "js"]), url: z.string().max(4000).regex(/^\/api\/toast\/public\/menu\/[\w-]+\/embed(\?|$)/, "Use the embed address from Toast Menu Printer") })),
+    menus: z.record(z.string().max(20), z.object({ name: z.string().trim().min(1).max(60), place: z.enum(["winery", "js"]), url: z.string().max(4000).regex(/^\/api\/toast\/public\/(menu\/[\w-]+\/embed|embed-config\/[\w-]+)(\?|$)/, "Use the embed address from Toast Menu Printer") })),
     hours: z.array(rowSchema).max(60),
     holidays: z.record(z.enum(Object.keys(HOLIDAYS) as [Holiday, ...Holiday[]]), z.object({ winery: rule, js: rule })),
     closings: z.array(closingSchema).max(60),
@@ -200,12 +201,14 @@ export function applyEdit(c: WebsiteContent, path: string, value: string): Websi
   return next;
 }
 
-/** Swaps a photo. The address is photo.<name> or activities.<id>.photo. */
+/** Swaps a photo. The address is photo.<name>, activities.<id>.photo, or activities.<id>.photos.<n>. */
 export function applyPhoto(c: WebsiteContent, path: string, value: { src: string; alt: string }): WebsiteContent {
   const next: WebsiteContent = structuredClone(c);
   const a = /^activities\.(\w+)\.photo$/.exec(path)?.[1];
+  const g = /^activities\.(\w+)\.photos\.(\d+)$/.exec(path);
   const p = /^photo\.([\w.]+)$/.exec(path)?.[1];
   if (a && next.activities[a]) next.activities[a].photo = value;
+  else if (g && next.activities[g[1]]?.photos?.[Number(g[2])]) next.activities[g[1]].photos![Number(g[2])] = value;
   else if (p && next.photo[p]) next.photo[p] = value;
   else throw new Error("That photo can't be changed here");
   return next;
@@ -219,7 +222,7 @@ export type Drink = { name: string; group: string; price: string; desc: string }
 export type Happening = { id: string; kind: "music" | "event" | "truck"; date: string; start: string; end: string; title: string; detail: string; where: string; price: string; link: string; image: string };
 export type Feeds = { menus: Record<string, MenuSection[]>; drinks: Drink[]; happenings: Happening[] };
 export type PlanItem = { id: string; activity: string; place: "winery" | "js" | "music"; title: string; start: number; end: number; when: string; detail: string; happening?: Happening };
-export type DayPlan = { date: string; label: string; season: "winter" | "spring" | "summer" | "fall"; winery: { open: boolean | null; why?: string }; js: { open: boolean | null; why?: string }; items: PlanItem[]; notes: string[]; nextJs?: string };
+export type DayPlan = { date: string; label: string; season: "winter" | "spring" | "summer" | "fall"; winery: { open: boolean | null; why?: string }; js: { open: boolean | null; why?: string }; items: PlanItem[]; notes: string[]; alerts?: { place: "all" | "winery" | "knoll" | "pavilion" | "js"; text: string }[]; nextJs?: string };
 
 export type WebsiteState = { content: WebsiteContent; draftVersion: number; publishedAt: string | null; publishedBy: string | null; hasUnpublishedChanges: boolean; aiReady: boolean };
 export type WebsiteHistoryItem = { id: number; action: string; summary: string; createdBy: string | null; createdAt: string };

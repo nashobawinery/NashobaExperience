@@ -7,6 +7,7 @@ export type MediaHelpPage =
   | "live-music"
   | "food-trucks"
   | "special-events"
+  | "hours"
   | "shelf-talkers"
   | "flight-cards";
 
@@ -97,6 +98,18 @@ export const MEDIA_PAGE_HELP: Record<MediaHelpPage, { title: string; notes: stri
       "Turn the switch off, or make the event inactive, and the date can be hosted again. The planned day itself is not deleted.",
       "Calendar shows the upcoming list. Flyer Printer prints a sheet for one event.",
       "Activities shows the event next to music and food trucks.",
+    ].join(" "),
+  },
+  hours: {
+    title: "Hours",
+    notes: [
+      "Hours is the central record for the winery, The Knoll, The Pavilion and J’s Restaurant.",
+      "Each location has usual weekly hours of operation and the hours when food is offered.",
+      "Holidays such as New Year’s Day, July 4, Thanksgiving and Christmas move from year to year. A check means that location is not open that day.",
+      "Closures cover a stretch of dates, such as J’s winter break or the months when The Knoll is closed for food.",
+      "Pick a date on the calendar to see that day, or override one location for that date.",
+      "The website, the Ask box, function scheduling, daily reports, and opening and closing procedures all read these hours. A report is not required when that location is closed. A private event or pavilion booking can still be made on a closed day after a warning.",
+      "Save hours after making a change.",
     ].join(" "),
   },
   "shelf-talkers": {

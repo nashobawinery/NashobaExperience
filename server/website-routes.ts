@@ -9,11 +9,14 @@ import { requireFeaturePermission } from "./rbac";
 import { limitPerVisitor, withinLimit } from "./support-intake";
 import { mediaWebsites, mediaWebsiteVersions } from "@shared/schema";
 import { TEMPLATES, contentSchema, readRecipe, recipeOf, type WebsiteContent, type WebsiteState } from "@shared/website";
-import { createEngine, isDate } from "@shared/website-engine";
+import { addDays, createEngine, isDate, nowInBolton } from "@shared/website-engine";
 import { SITE_PATHS, buildPayload } from "@shared/website-payload";
-import { websiteSeed } from "./website-seed";
+import { websiteSeed, withVisitPages } from "./website-seed";
 import { UserError, applyChange, changeSchema, clip, editRequest, readAiEdit } from "./website-edit";
 import { loadFeeds } from "./website-feeds";
+import { loadHours, withHours } from "./hours-routes";
+import { guestDayNotes, hideHeldItems, keepOpenItems } from "@shared/hours";
+import { loadPrivateHolds } from "./website-holds";
 import { answer, askSetup } from "./website-ask";
 import { DesignError, lookAtSite, readAddress } from "./website-design";
 import { DESIGN_PROMPT, EDIT_PROMPT } from "./website-prompts";
@@ -86,7 +89,7 @@ async function getSite(): Promise<Site> {
   return site;
 }
 /** Text and photos added to the starting content later still show on a site that was saved before them. */
-const complete = (c: WebsiteContent): WebsiteContent => ({ ...websiteSeed, ...c, text: { ...websiteSeed.text, ...c.text }, photo: { ...websiteSeed.photo, ...c.photo } });
+const complete = (c: WebsiteContent): WebsiteContent => withVisitPages({ ...websiteSeed, ...c, text: { ...websiteSeed.text, ...c.text }, photo: { ...websiteSeed.photo, ...c.photo } });
 /** The same content always gives the same text, whatever order the database returns the keys in. */
 const stable = (v: any): string => (Array.isArray(v) ? `[${v.map(stable).join()}]` : v && typeof v === "object" ? `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join()}}` : JSON.stringify(v));
 
@@ -123,16 +126,18 @@ router.get(`${API}/history`, canView, async (_req, res) => {
 
 router.get(`${API}/preview`, canView, async (req, res) => {
   try {
-    const c = complete((await getSite()).draftContent), t = String(req.query.template ?? "");
-    res.set("Cache-Control", "no-store").json(buildPayload(c, await loadFeeds(c), TEMPLATES[t] || c.custom.some((x) => x.id === t) ? t : undefined));
+    const c = await withHours(complete((await getSite()).draftContent)), t = String(req.query.template ?? ""), book = await loadHours();
+    const now = nowInBolton();
+    res.set("Cache-Control", "no-store").json(buildPayload(c, await loadFeeds(c), TEMPLATES[t] || c.custom.some((x) => x.id === t) ? t : undefined, now, book, await loadPrivateHolds(now.date, addDays(now.date, 20))));
   } catch (e) { fail(res, e, "Loading the preview"); }
 });
 const oneDay = async (c: WebsiteContent, req: Request, res: Response) => {
   if (!isDate(req.query.date)) throw new UserError("Choose a date");
-  res.json(createEngine(c, await loadFeeds(c)).day(req.query.date));
+  const date = String(req.query.date), book = await loadHours(), holds = (await loadPrivateHolds(date))[date] || [], plan = createEngine(c, await loadFeeds(c)).day(date);
+  res.json({ ...plan, items: hideHeldItems(keepOpenItems(plan.items, book, date), holds), alerts: guestDayNotes(book, date, holds) });
 };
 router.get(`${API}/preview/day`, canView, async (req, res) => {
-  try { await oneDay(complete((await getSite()).draftContent), req, res); } catch (e) { fail(res, e, "Loading that day"); }
+  try { await oneDay(await withHours(complete((await getSite()).draftContent)), req, res); } catch (e) { fail(res, e, "Loading that day"); }
 });
 
 router.post(`${API}/change`, canEdit, async (req, res) => {
@@ -239,10 +244,10 @@ router.post(`${API}/publish`, canEdit, async (req, res) => {
 const live = async (): Promise<WebsiteContent> => {
   const c = (await getSite()).publishedContent;
   if (!c) throw new UserError("Not published yet", 404);
-  return complete(c);
+  return withHours(complete(c));
 };
 router.get("/api/public/website", async (_req, res) => {
-  try { const c = await live(); res.set("Cache-Control", "no-cache").json(buildPayload(c, await loadFeeds(c))); } catch (e) { fail(res, e, "Loading the website"); }
+  try { const c = await live(), book = await loadHours(), now = nowInBolton(); res.set("Cache-Control", "no-cache").json(buildPayload(c, await loadFeeds(c), undefined, now, book, await loadPrivateHolds(now.date, addDays(now.date, 20)))); } catch (e) { fail(res, e, "Loading the website"); }
 });
 router.get("/api/public/website/day", async (req, res) => {
   try { await oneDay(await live(), req, res); } catch (e) { fail(res, e, "Loading that day"); }
@@ -260,8 +265,9 @@ router.post("/api/public/website/ask", limitPerVisitor("website-ask", 20, 10), a
     const { site, history } = askSchema.parse(req.body);
     if (!withinLimit("website-ask-all", 600, 60)) return res.status(429).json({ error: sorry });
     // Staff can try the Ask box in the preview before the site is live.
-    const c = await live().catch(async (e) => { if ((req as any).session?.platformAuth) return complete((await getSite()).draftContent); throw e; });
-    res.json(await answer(openai(), MODEL(), askSetup(c, await loadFeeds(c), site), history));
+    const c = await live().catch(async (e) => { if ((req as any).session?.platformAuth) return withHours(complete((await getSite()).draftContent)); throw e; });
+    const now = nowInBolton();
+    res.json(await answer(openai(), MODEL(), askSetup(c, await loadFeeds(c), site, now, await loadHours(), await loadPrivateHolds(now.date, addDays(now.date, 13))), history));
   } catch (e) {
     if (e instanceof z.ZodError) return res.status(400).json({ error: e.issues[0]?.message || sorry });
     if (!(e instanceof UserError)) console.error("[Website] Ask failed:", (e as Error).message);

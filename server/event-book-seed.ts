@@ -1049,8 +1049,8 @@ export const eventBookSeed: EventBookContent = {
           "type": "stats",
           "items": [
             {
-              "value": "$30,000",
-              "label": "for 100 guests, meals tax and gratuity included"
+              "value": "Coming soon",
+              "label": "Pavilion weddings may be offered in 2028"
             }
           ]
         },
@@ -1074,7 +1074,7 @@ export const eventBookSeed: EventBookContent = {
         },
         {
           "type": "note",
-          "text": "Your final price depends on guest count, menu and date."
+          "text": "Pavilion weddings are not available to book yet. We will share details when this is ready."
         }
       ]
     },

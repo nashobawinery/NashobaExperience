@@ -54,6 +54,7 @@ import mediaFoodTruckRouter from "./media-food-truck-routes";
 import mediaEventsRouter from "./media-events-routes";
 import eventBookRouter, { ensureEventBook } from "./event-book-routes";
 import websiteRouter, { ensureWebsite } from "./website-routes";
+import hoursRouter, { departmentClosedWhy, ensureHours, withDepartmentHours } from "./hours-routes";
 import quickbooksRouter, { initQuickBooksTokenRenewal } from "./quickbooks-routes";
 import googleReviewsRouter, { generateReviewDraft, handleInboundReviewReply, notifyNewReview, syncConnectedGoogleReviews } from "./google-reviews";
 import { initUsFoodsDailyCheck } from "./us-foods-sync";
@@ -235,6 +236,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   try { await ensureWebsite(); } catch (err) { console.error("[DB] ensureWebsite failed:", err); }
+  try { await ensureHours(); } catch (err) { console.error("[DB] ensureHours failed:", err); }
 
   try { await ensureToastMenuTextColumns(); } catch (err) { console.error("[DB] ensureToastMenuTextColumns failed:", err); }
 
@@ -327,6 +329,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(mediaEventsRouter);
   app.use(eventBookRouter);
   app.use(websiteRouter);
+  app.use(hoursRouter);
   app.use(mediaFlyerRouter);
   app.use(quickbooksRouter);
   app.use(googleReviewsRouter);
@@ -13006,7 +13009,7 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
       // Fetch assigned procedures if staff has access
       let assignedProcedures: any[] = [];
       if (proceduresStaff) {
-        assignedProcedures = await storage.getProceduresForStaff(proceduresStaff.id);
+        assignedProcedures = await withDepartmentHours(await storage.getProceduresForStaff(proceduresStaff.id));
       }
 
       // Build response with access to both modules
@@ -13014,7 +13017,7 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
         staffName: string;
         dailyReports: {
           enabled: boolean;
-          departments: { department: string; departmentLabel: string; code: string }[];
+          departments: { department: string; departmentLabel: string; code: string; closed?: boolean; closedWhy?: string | null }[];
         };
         procedures: {
           enabled: boolean;
@@ -13068,9 +13071,9 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
             return { department: ac.department, departmentLabel: template?.departmentLabel || ac.department, code: ac.code, template };
           })
         );
-        response.dailyReports.departments = allDepts
+        response.dailyReports.departments = await withDepartmentHours(allDepts
           .filter(d => isAvailableNowEastern(d.template))
-          .map(({ department, departmentLabel, code: deptCode }) => ({ department, departmentLabel, code: deptCode }));
+          .map(({ department, departmentLabel, code: deptCode }) => ({ department, departmentLabel, code: deptCode })));
         // Update last used timestamp
         await storage.updateDailyReportAccessCodeLastUsed(code);
       }
@@ -13353,9 +13356,9 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
             };
           })
         );
-        const availableDepartments = allDepartments
+        const availableDepartments = await withDepartmentHours(allDepartments
           .filter(d => d.template && isDepartmentAvailableNow(d.template))
-          .map(({ department, departmentLabel, code }) => ({ department, departmentLabel, code }));
+          .map(({ department, departmentLabel, code }) => ({ department, departmentLabel, code })));
 
         await storage.updateDailyReportAccessCodeLastUsed(code);
 
@@ -13382,18 +13385,21 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
               options: a.fieldDefinition?.options || null
             }));
 
+          const closedWhy = await departmentClosedWhy(dept.department);
           return res.json({
             staffName: (primaryCode.staffName || "").trim(),
             department: dept.department,
             departmentLabel: template.departmentLabel,
             multipleDepartments: false,
+            closed: !!closedWhy,
+            closedWhy,
             metrics: enabledMetrics,
             procedures: procedures.map(p => ({
               id: p.id,
               name: p.procedureName,
               description: p.description,
               type: p.procedureType,
-              isRequired: p.isRequired,
+              isRequired: closedWhy ? false : p.isRequired,
               sortOrder: p.sortOrder
             }))
           });
@@ -13437,18 +13443,21 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
           options: a.fieldDefinition?.options || null
         }));
 
+      const closedWhy = await departmentClosedWhy(accessCode.department);
       res.json({
         staffName: (accessCode.staffName || "").trim(),
         department: accessCode.department,
         departmentLabel: template?.departmentLabel || accessCode.department,
         multipleDepartments: false,
+        closed: !!closedWhy,
+        closedWhy,
         metrics: enabledMetrics,
         procedures: procedures.map(p => ({
           id: p.id,
           name: p.procedureName,
           description: p.description,
           type: p.procedureType,
-          isRequired: p.isRequired,
+          isRequired: closedWhy ? false : p.isRequired,
           sortOrder: p.sortOrder
         }))
       });
@@ -13530,18 +13539,21 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
           options: a.fieldDefinition?.options || null
         }));
 
+      const closedWhy = await departmentClosedWhy(resolvedDepartment);
       res.json({
         staffName: (departmentCode.staffName || staffName).trim(),
         department: resolvedDepartment,
         departmentLabel: template.departmentLabel || resolvedDepartment,
         code: departmentCode.code,
+        closed: !!closedWhy,
+        closedWhy,
         metrics: enabledMetrics,
         procedures: procedures.map(p => ({
           id: p.id,
           name: p.procedureName,
           description: p.description,
           type: p.procedureType,
-          isRequired: p.isRequired,
+          isRequired: closedWhy ? false : p.isRequired,
           sortOrder: p.sortOrder
         }))
       });

@@ -545,7 +545,7 @@ export default function ProcedureTemplateEditor({ returnPath = "/procedures/admi
                   <Label htmlFor="isMandatory">Mandatory Procedure</Label>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  If enabled, a "No Report Filed" entry will be created and email notification sent when this procedure is not submitted on a scheduled day
+                  If enabled, a "No Report Filed" entry will be created and email notification sent when this procedure is not submitted on a scheduled day. If Media Center Hours shows this location closed, the procedure is not required.
                 </p>
               </div>
             </CardContent>

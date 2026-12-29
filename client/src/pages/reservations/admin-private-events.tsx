@@ -23,6 +23,7 @@ import type {
   ResyExperience
 } from "@shared/schema";
 import { insertResyPrivateEventSchema } from "@shared/schema";
+import { confirmJsOpen, JsClosedNotice } from "@/components/JsClosedNotice";
 
 const STATUS_OPTIONS = [
   { value: "pending", label: "Pending" },
@@ -470,7 +471,9 @@ function PrivateEventDialog({
     },
   });
 
-  const onSubmit = (data: InsertResyPrivateEvent) => {
+  const onSubmit = async (data: InsertResyPrivateEvent) => {
+    const locationName = locations.find((l) => l.id === data.locationId)?.name;
+    if (!(await confirmJsOpen(locationName, data.eventDate))) return;
     if (isEditing) {
       updateMutation.mutate(data);
     } else {
@@ -564,6 +567,7 @@ function PrivateEventDialog({
                 </FormItem>
               )}
             />
+            <JsClosedNotice locationName={locations.find((l) => l.id === form.watch("locationId"))?.name} date={form.watch("eventDate")} />
 
             <div className="grid grid-cols-2 gap-4">
               <FormField

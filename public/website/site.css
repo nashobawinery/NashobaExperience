@@ -125,6 +125,10 @@ section{padding:var(--gap) var(--pad)}
 .plan{display:grid;min-height:420px}
 .prog{padding:clamp(24px,4vw,56px);background:var(--panel);color:var(--onpanel);min-width:0}
 .prog h3{font-size:clamp(26px,2.6vw,36px);margin-bottom:18px}
+.prog .closed{margin:22px 0 0;padding:14px 16px;border-left:3px solid var(--actp);background:color-mix(in srgb,var(--actp) 8%,transparent);color:var(--onpanel)}
+.prog .closed-h{margin:0 0 8px;font-size:15px;font-weight:600}
+.prog .closed p{margin:0 0 6px;font-size:15px;line-height:1.45}
+.prog .closed p:last-child{margin:0}
 .prog .note{color:var(--softp);margin:18px 0 0}.prog .btn{margin-top:20px}
 .row{display:grid;grid-template-columns:150px 1fr 24px;gap:6px 20px;padding:15px 0;border-top:1px solid var(--linep);text-decoration:none;align-items:baseline}
 .row b{font-size:18px;font-weight:600}.row small{display:block;font-size:15px;color:var(--softp);line-height:1.5}.row em{font-style:normal;font-size:15px;font-weight:600;color:var(--actp);margin-left:10px}
@@ -142,6 +146,8 @@ section{padding:var(--gap) var(--pad)}
 .week caption{text-align:left;font-weight:600;padding-bottom:10px}.week th,.week td{padding:12px 20px 12px 0;border-top:1px solid var(--line);vertical-align:top;font-weight:400}
 .tint .week{margin:0 0 40px}.tint .week :is(th,td){border-color:var(--linep)}
 [data-align=center] .week{margin-inline:auto}
+.weeks{display:grid;gap:8px 40px}.weeks .week{margin-top:24px}.tint .weeks{margin:0 0 40px}.tint .weeks .week{margin:24px 0 0}
+@media(min-width:800px){.weeks{grid-template-columns:1fr 1fr}}
 
 /* Walk around the farm */
 .walk{position:relative;background:var(--dark);color:#fff}
@@ -168,6 +174,7 @@ section{padding:var(--gap) var(--pad)}
 [data-cards=overlay] .card .photo::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.05) 25%,rgba(0,0,0,.84) 74%)}
 [data-cards=overlay] .card .in{flex:none;padding:26px}[data-cards=overlay] .card .more{color:#fff}
 .shots figure{margin:0;position:relative}.shots img{aspect-ratio:4/5;height:auto;border-radius:var(--r)}.shots figcaption{margin-top:12px}
+.highlights{padding:0 var(--pad) var(--gap)}.highlights .cards{grid-auto-columns:minmax(300px,340px);justify-content:start}.highlights .shots figure{min-width:0}.highlights .shots img{aspect-ratio:4/3;height:auto}
 .photos img,.photo img,.stick img,.shots img{filter:none}
 [data-photos=duotone] :is(.card,.feature,.plan,.shots) img{filter:sepia(.35) saturate(.75) contrast(1.04)}
 
@@ -265,6 +272,8 @@ dialog.ask .askline{margin:0 18px;width:auto}dialog.ask .fine{margin:10px 22px 1
 /* Click to edit, only inside Media Center */
 .editing [data-e]{outline:1px dashed color-mix(in srgb,currentColor 45%,transparent);outline-offset:3px;cursor:text;text-shadow:none}
 .editing [data-e]:hover{outline:2px solid #1f7ae0}.editing [data-e][contenteditable]:focus{outline:2px solid #1f7ae0;background:#fff;color:#111}
+.editing [data-hours]{outline:1px dashed color-mix(in srgb,currentColor 45%,transparent);outline-offset:3px;cursor:pointer}
+.editing [data-hours]:hover{outline:2px solid #1f7ae0}
 .swap{position:absolute;left:14px;top:14px;z-index:6;border:0;border-radius:6px;background:#1f5fb8;color:#fff;font:600 15px/1.2 system-ui,sans-serif;padding:11px 15px;text-shadow:none}
 .swaps{position:absolute;left:14px;bottom:14px;z-index:6;display:flex;flex-wrap:wrap;gap:8px}.swaps .swap,.step .swap{position:static}.step .swap{margin-top:16px}
 .editing [data-hero=full] .hero .photos,.editing[data-hero=full] .hero .photos{z-index:auto;pointer-events:none}.editing[data-hero=full] .hero .in{z-index:2}.editing .swaps{pointer-events:auto}.editing[data-hero=full] .hero .photos .slide{z-index:0}

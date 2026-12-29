@@ -2856,6 +2856,25 @@ router.delete("/staff-print-menus/:id", isAuthenticated, async (req, res) => {
 
 // ─── Embed Config Static URLs ────────────────────────────────────────────────
 
+const publicConfig = (c: typeof toastMenuEmbedConfigs.$inferSelect) => ({
+  slug: c.slug, name: c.name, template: c.template || "fine-dining",
+  menuGuids: [...(c.menuGuids || "").split(","), ...(c.printAdditionalMenuGuids || "").split(",")].map((g) => g.trim()).filter(Boolean),
+  groupGuids: (c.groupGuids || "").split(",").map((g) => g.trim()).filter(Boolean),
+  itemPrintStyles: c.itemPrintStyles || "",
+  updatedAt: c.updatedAt,
+});
+
+router.get("/public/embed-config/:slug/data", async (req, res) => {
+  try {
+    await ensureEmbedConfigColumns();
+    const [config] = await db.select().from(toastMenuEmbedConfigs).where(eq(toastMenuEmbedConfigs.slug, req.params.slug)).limit(1);
+    if (!config) return res.status(404).json({ error: "Embed configuration not found" });
+    res.set("Cache-Control", "no-cache").json(publicConfig(config));
+  } catch (error: any) {
+    res.status(500).json({ error: "Failed to load embed config" });
+  }
+});
+
 router.get("/public/embed-config/:slug", async (req, res) => {
   try {
     await ensureEmbedConfigColumns();

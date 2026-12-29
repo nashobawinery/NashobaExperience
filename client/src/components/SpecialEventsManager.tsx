@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageIntro, TabHelp } from "@/components/PageIntro";
+import { confirmJsOpen, JsClosedNotice } from "@/components/JsClosedNotice";
 import {
   Plus,
   Edit,
@@ -206,8 +207,9 @@ export default function SpecialEventsManager() {
     setShowDialog(true);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!formData.title || !formData.eventDate || !formData.startTime) return;
+    if (!(await confirmJsOpen(formData.location, formData.eventDate))) return;
     if (editEvent) {
       updateMutation.mutate({ id: editEvent.id, data: formData });
     } else {
@@ -515,6 +517,7 @@ export default function SpecialEventsManager() {
                 placeholder="e.g., Main Building, Pavilion"
                 data-testid="input-event-location"
               />
+              <JsClosedNotice locationName={formData.location} date={formData.eventDate} />
             </div>
             <div className="space-y-2">
               <Label>Image URL</Label>

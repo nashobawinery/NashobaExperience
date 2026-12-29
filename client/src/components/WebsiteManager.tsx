@@ -13,8 +13,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MediaPicker } from "@/components/MediaPicker";
 import EventBookManager from "@/components/EventBookManager";
+import { HoursRedirectDialog } from "@/components/HoursRedirectDialog";
 import { AlertTriangle, Check, ExternalLink, History, ImagePlus, Loader2, Monitor, Plus, Smartphone, Sparkles, Trash2, Undo2, Upload } from "lucide-react";
-import { HOLIDAYS, PHOTOS, TEMPLATES, type Activity, type Holiday, type HolidayRule, type Recipe, type WebsiteContent, type WebsiteHistoryItem, type WebsiteState } from "@shared/website";
+import { PHOTOS, TEMPLATES, type Activity, type Recipe, type WebsiteContent, type WebsiteHistoryItem, type WebsiteState } from "@shared/website";
 import { SITE_PATHS } from "@shared/website-payload";
 
 const API = "/api/media/website";
@@ -89,7 +90,7 @@ type EventView = "page" | "why" | "book";
 const EVENT_PAGES: [EventView, string][] = [["page", "Weddings and private events"], ["why", "Why Nashoba"], ["book", "Flip book"]];
 const eventViewOf = (slug: string): EventView => slug === "why-nashoba" ? "why" : slug === "celebrate" ? "book" : "page";
 
-function PagesTab({ site, busy, save, setSite, onError, onEventsPage }: Shared & { onEventsPage?: (on: boolean) => void }) {
+function PagesTab({ site, busy, save, setSite, onError, onEventsPage, onAskHours }: Shared & { onEventsPage?: (on: boolean) => void; onAskHours?: () => void }) {
   const [place, setPlace] = useState<Place>("winery");
   const [page, setPage] = useState("");
   const [eventsView, setEventsView] = useState<EventView | null>(null);
@@ -101,6 +102,8 @@ function PagesTab({ site, busy, save, setSite, onError, onEventsPage }: Shared &
   const post = (m: object) => frame.current?.contentWindow?.postMessage(m, window.location.origin);
   const latest = useRef(save);
   latest.current = save;
+  const askHours = useRef(onAskHours);
+  askHours.current = onAskHours;
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -108,6 +111,7 @@ function PagesTab({ site, busy, save, setSite, onError, onEventsPage }: Shared &
       if (e.data?.type === "website-edit") latest.current({ type: "edit", path: String(e.data.path), value: String(e.data.value) });
       if (e.data?.type === "website-photo") setPhotoPath(String(e.data.path));
       if (e.data?.type === "website-events") setEventsView(eventViewOf(String(e.data.page || "")));
+      if (e.data?.type === "website-hours") askHours.current?.();
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -292,18 +296,14 @@ function TemplatesTab({ site, busy, save, setSite, onError }: Shared) {
 // ==================== Hours and closings ====================
 
 const DAYS = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]] as const;
-function PlaceSelect({ value, onChange, both }: { value: string; onChange: (v: any) => void; both?: boolean }) {
-  return <select aria-label="Place" className={select} value={value} onChange={(e) => onChange(e.target.value)}><option value="winery">Winery</option><option value="js">J’s</option>{both && <option value="both">Both</option>}</select>;
-}
 
-function HoursTab({ site, busy, save }: Shared) {
+function HoursTab({ site, busy, save, onAskHours }: Shared & { onAskHours?: () => void }) {
   type Form = Pick<WebsiteContent, "hours" | "holidays" | "closings" | "special">;
   const from = (c: WebsiteContent): Form => structuredClone({ hours: c.hours, holidays: c.holidays, closings: c.closings, special: c.special });
   const [f, setF] = useState<Form>(() => from(site.content));
   const [dirty, setDirty] = useState(false);
   useEffect(() => { if (!dirty) setF(from(site.content)); }, [site.draftVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const edit = (fn: (x: Form) => void) => { setDirty(true); setF((old) => { const x = structuredClone(old); fn(x); return x; }); };
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
   const bin = (label: string, fn: () => void) => <Button size="icon" variant="ghost" aria-label={label} title={label} onClick={fn}><Trash2 className="w-4 h-4" /></Button>;
 
   return (
@@ -311,60 +311,13 @@ function HoursTab({ site, busy, save }: Shared) {
       <div className="flex items-center gap-3 flex-wrap">
         <Button disabled={!dirty || busy} onClick={() => save({ type: "hours", ...f }, () => setDirty(false))} data-testid="button-save-hours">Save hours to the draft</Button>
         {dirty && <Button variant="outline" onClick={() => { setDirty(false); setF(from(site.content)); }}>Discard</Button>}
-        <p className="text-sm text-muted-foreground">The calendar, the notices on the page and the Ask box all use these.</p>
+        <p className="text-sm text-muted-foreground">These rows say when each activity runs. Hours of operation for the winery, The Knoll, The Pavilion and J’s are kept in Media Center &gt; Hours.</p>
       </div>
 
-      <Card className="p-4 space-y-3">
-        <h3 className="font-semibold">Closings</h3>
-        <p className="text-sm text-muted-foreground">A notice appears on the website two weeks before each one starts. The winery and J’s are separate.</p>
-        {f.closings.map((c, i) => c.to < today ? null : (
-          <div key={c.id} className="flex items-end gap-2 flex-wrap" data-testid="row-closing">
-            <PlaceSelect both value={c.place} onChange={(v) => edit((x) => { x.closings[i].place = v; })} />
-            <label className="text-sm">First day closed<Input type="date" value={c.from} onChange={(e) => edit((x) => { x.closings[i].from = e.target.value; if (x.closings[i].to < e.target.value) x.closings[i].to = e.target.value; })} /></label>
-            <label className="text-sm">Last day closed<Input type="date" value={c.to} min={c.from} onChange={(e) => edit((x) => { x.closings[i].to = e.target.value; })} /></label>
-            <label className="text-sm flex-1 min-w-48">Closed for<Input value={c.reason} maxLength={80} placeholder="winter break" onChange={(e) => edit((x) => { x.closings[i].reason = e.target.value; })} data-testid="input-closing-reason" /></label>
-            {bin("Remove this closing", () => edit((x) => { x.closings.splice(i, 1); }))}
-          </div>
-        ))}
-        <Button size="sm" variant="outline" onClick={() => edit((x) => { x.closings.push({ id: newId("c"), place: "js", from: today, to: today, reason: "" }); })} data-testid="button-add-closing"><Plus className="w-4 h-4 mr-2" />Add a closing</Button>
-      </Card>
-
-      <Card className="p-4 space-y-3">
-        <h3 className="font-semibold">Different hours on one date</h3>
-        <p className="text-sm text-muted-foreground">Use this for New Year’s Eve, a private event or an early close. It overrides the holiday setting below.</p>
-        {f.special.map((s, i) => s.date < today ? null : (
-          <div key={s.id} className="flex items-end gap-2 flex-wrap">
-            <PlaceSelect value={s.place} onChange={(v) => edit((x) => { x.special[i].place = v; })} />
-            <label className="text-sm">Date<Input type="date" value={s.date} onChange={(e) => edit((x) => { x.special[i].date = e.target.value; })} /></label>
-            <label className="text-sm">Opens<Input type="time" value={s.start} onChange={(e) => edit((x) => { x.special[i].start = e.target.value; })} /></label>
-            <label className="text-sm">Closes<Input type="time" value={s.end} onChange={(e) => edit((x) => { x.special[i].end = e.target.value; })} /></label>
-            {bin("Remove these hours", () => edit((x) => { x.special.splice(i, 1); }))}
-          </div>
-        ))}
-        <Button size="sm" variant="outline" onClick={() => edit((x) => { x.special.push({ id: newId("s"), place: "winery", date: today, start: "11:00", end: "17:00" }); })} data-testid="button-add-special"><Plus className="w-4 h-4 mr-2" />Add a date</Button>
-      </Card>
-
-      <Card className="p-4 space-y-3">
-        <h3 className="font-semibold">Holidays, every year</h3>
-        <div className="overflow-x-auto">
-          <table className="text-sm">
-            <thead><tr className="text-left"><th className="pr-6 py-1 font-medium">Holiday</th><th className="pr-6 font-medium">Winery</th><th className="font-medium">J’s</th></tr></thead>
-            <tbody>
-              {(Object.entries(HOLIDAYS) as [Holiday, string][]).map(([k, name]) => (
-                <tr key={k}>
-                  <td className="pr-6 py-1">{name}</td>
-                  {(["winery", "js"] as const).map((p) => (
-                    <td key={p} className="pr-6 py-1">
-                      <select aria-label={`${name}, ${p === "js" ? "J’s" : "winery"}`} className={select} value={f.holidays[k]?.[p] ?? "usual"} onChange={(e) => edit((x) => { x.holidays[k] = { ...(x.holidays[k] ?? { winery: "usual", js: "usual" }), [p]: e.target.value as HolidayRule }; })}>
-                        <option value="usual">Usual hours</option><option value="closed">Closed</option><option value="ask">Not posted yet</option>
-                      </select>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <Card className="p-4 space-y-3" data-testid="card-website-location-hours">
+        <h3 className="font-semibold">Hours of operation</h3>
+        <p className="text-sm text-muted-foreground">The website shows the hours kept in Media Center &gt; Hours. Click below if you need to change a time, a holiday or a closing.</p>
+        <Button variant="outline" onClick={() => { if (dirty) save({ type: "hours", ...f }, () => { setDirty(false); onAskHours?.(); }); else onAskHours?.(); }} data-testid="button-website-hours-redirect">Change hours of operation</Button>
       </Card>
 
       <Card className="p-4 space-y-4">
@@ -400,7 +353,7 @@ const EMPTY: Activity = { title: "", price: "", short: "", body: "", facts: [], 
 function ActivitiesTab({ site, busy, save }: Shared) {
   const [id, setId] = useState<string>("tasting");
   const [a, setA] = useState<Activity>(() => structuredClone(site.content.activities.tasting ?? EMPTY));
-  const [photo, setPhoto] = useState(false);
+  const [photo, setPhoto] = useState<false | true | "highlight">(false);
   const adding = id === "";
   const pick = (x: string) => { setId(x); setA(structuredClone(x ? site.content.activities[x] : EMPTY)); };
   useEffect(() => { const x = site.content.activities[id]; if (x) setA(structuredClone(x)); }, [site.draftVersion]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -433,12 +386,24 @@ function ActivitiesTab({ site, busy, save }: Shared) {
           <img src={photoSrc(a.photo.src)} alt={a.photo.alt} className="w-40 aspect-[4/3] object-cover rounded-md" />
           <Button size="sm" variant="outline" onClick={() => setPhoto(true)}><ImagePlus className="w-4 h-4 mr-2" />Change photo</Button>
         </div>
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Highlight photos, scrolled at the bottom of the page</p>
+          <div className="flex gap-2 flex-wrap">
+            {(a.photos ?? []).map((p, i) => (
+              <div key={`${p.src}-${i}`} className="relative">
+                <img src={photoSrc(p.src)} alt={p.alt} className="w-28 aspect-[4/3] object-cover rounded-md" />
+                <Button size="sm" variant="secondary" className="absolute top-1 right-1 h-7 px-2" onClick={() => set({ photos: (a.photos ?? []).filter((_, n) => n !== i) })}>Remove</Button>
+              </div>
+            ))}
+            <Button size="sm" variant="outline" onClick={() => setPhoto("highlight")}><ImagePlus className="w-4 h-4 mr-2" />Add a highlight photo</Button>
+          </div>
+        </div>
         <div className="flex gap-2 flex-wrap">
           <Button disabled={busy || !a.title.trim()} onClick={() => { const x = adding ? slug() : id; save({ type: "activity", id: x, activity: { ...a, facts: a.facts.map((l) => l.trim()).filter(Boolean) } }, () => setId(x)); }} data-testid="button-save-activity">Save to the draft</Button>
         </div>
         {adding && <p className="text-sm text-muted-foreground">After saving, open Hours and closings to say which days it runs.</p>}
       </Card>
-      <PhotoDialog open={photo} busy={busy} onClose={() => setPhoto(false)} onPick={(p) => { set({ photo: p }); setPhoto(false); }} />
+      <PhotoDialog open={!!photo} busy={busy} onClose={() => setPhoto(false)} onPick={(p) => { if (photo === "highlight") set({ photos: [...(a.photos ?? []), p].slice(0, 12) }); else set({ photo: p }); setPhoto(false); }} />
     </div>
   );
 }
@@ -450,12 +415,12 @@ function SettingsTab({ site, busy, save }: Shared) {
   const [facts, setFacts] = useState(site.content.facts);
   useEffect(() => { setMenus(site.content.menus); setFacts(site.content.facts); }, [site.draftVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Accepts the whole embed code from Toast Menu Printer, or just the address inside it. */
-  const address = (raw: string) => (/(\/api\/toast\/public\/menu\/[\w-]+\/embed[^"'\s<>]*)/.exec(raw)?.[1] ?? raw.trim()).replace(/&amp;/g, "&");
+  const address = (raw: string) => (/(\/api\/toast\/public\/(?:menu\/[\w-]+\/embed|embed-config\/[\w-]+)[^"'\s<>]*)/.exec(raw)?.[1] ?? raw.trim()).replace(/&amp;/g, "&");
   return (
     <div className="space-y-6">
       <Card className="p-4 space-y-4">
         <h3 className="font-semibold">Menus from Toast</h3>
-        <p className="text-sm text-muted-foreground">Dishes and prices update by themselves. Paste a new embed code from Toast Menu Printer only when a new season uses a different menu.</p>
+        <p className="text-sm text-muted-foreground">These menus come from Toast Menu Printer in Media Center. Dishes, prices and the saved printer page update by themselves. Paste a new embed address only when this page should follow a different saved menu.</p>
         {Object.entries(menus).map(([k, m]) => (
           <div key={k} className="grid gap-2 md:grid-cols-[200px_minmax(0,1fr)]">
             <Input aria-label="Menu name" value={m.name} maxLength={60} onChange={(e) => setMenus({ ...menus, [k]: { ...m, name: e.target.value } })} />
@@ -476,11 +441,12 @@ function SettingsTab({ site, busy, save }: Shared) {
 
 // ==================== The Website section ====================
 
-export default function WebsiteManager() {
+export default function WebsiteManager({ onOpenHours }: { onOpenHours?: () => void } = {}) {
   const { toast } = useToast();
   const [tab, setTab] = useState("pages");
   const [pagesOnEvents, setPagesOnEvents] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [hoursAsk, setHoursAsk] = useState(false);
   const { data: site, isLoading, error } = useQuery<WebsiteState>({ queryKey: [API] });
   const { data: history } = useQuery<WebsiteHistoryItem[]>({ queryKey: [HISTORY], enabled: showHistory });
 
@@ -560,14 +526,19 @@ export default function WebsiteManager() {
       )}
       {shared && (
         <>
-          <TabsContent value="pages"><PagesTab {...shared} onEventsPage={setPagesOnEvents} /></TabsContent>
+          <TabsContent value="pages"><PagesTab {...shared} onEventsPage={setPagesOnEvents} onAskHours={() => setHoursAsk(true)} /></TabsContent>
           <TabsContent value="templates"><TemplatesTab {...shared} /></TabsContent>
-          <TabsContent value="hours"><HoursTab {...shared} /></TabsContent>
+          <TabsContent value="hours"><HoursTab {...shared} onAskHours={() => setHoursAsk(true)} /></TabsContent>
           <TabsContent value="activities"><ActivitiesTab {...shared} /></TabsContent>
           <TabsContent value="settings"><SettingsTab {...shared} /></TabsContent>
         </>
       )}
       <TabsContent value="events"><EventBookManager /></TabsContent>
+      <HoursRedirectDialog open={hoursAsk} onOpenChange={setHoursAsk} busy={busy} onSaveAndGo={() => {
+        setHoursAsk(false);
+        if (onOpenHours) onOpenHours();
+        else window.location.assign("/media-center?section=hours");
+      }} />
     </Tabs>
   );
 }

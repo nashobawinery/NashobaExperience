@@ -47,6 +47,22 @@ function sizes(raw: unknown): string {
   }
 }
 
+type PrinterConfig = { slug: string; name: string; menuGuids: string[]; groupGuids: string[]; itemPrintStyles?: string; updatedAt?: string };
+const printerSlug = (url: string) => /\/api\/toast\/public\/embed-config\/([\w-]+)/.exec(url)?.[1] ?? "";
+const menuGuidOf = (url: string) => /\/api\/toast\/public\/menu\/([\w-]+)/.exec(url)?.[1] ?? "";
+const stylesOf = (url: string) => { try { return new URL(url, "http://x").searchParams.get("itemstyles") || ""; } catch { return ""; } };
+
+async function loadMenu(url: string): Promise<{ data: any; embed: string }> {
+  const slug = printerSlug(url);
+  const printer = slug ? await read(`/api/toast/public/embed-config/${slug}/data`) as PrinterConfig | null : null;
+  const guids = printer?.menuGuids?.length ? printer.menuGuids : [menuGuidOf(url)].filter(Boolean);
+  const groups = printer?.groupGuids?.length ? printer.groupGuids.join(",") : (new URL(url, "http://x").searchParams.get("groupGuid") || "");
+  const parts = await Promise.all(guids.map((g) => read(`/api/toast/public/menu/${g}`)));
+  const data = { groups: parts.flatMap((p) => p?.groups ?? []) };
+  const styles = printer?.itemPrintStyles || stylesOf(url);
+  return { data, embed: `/api/toast/public/menu/${guids[0] || "menu"}/embed?${groups ? `groupGuid=${encodeURIComponent(groups)}` : ""}${styles ? `&itemstyles=${encodeURIComponent(styles)}` : ""}` };
+}
+
 /** Turns a Toast menu into sections. Items without a price that are written in capitals are headings on the menu. */
 export function readMenu(data: any, embedUrl: string): MenuSection[] {
   const q = new URL(embedUrl, "http://x").searchParams;
@@ -113,16 +129,16 @@ function readHappenings(music: any, events: any, trucks: any): Happening[] {
 
 /** Puts the app's own data into the shape the website uses. */
 export function shapeFeeds(c: WebsiteContent, raw: { wines: any; music: any; events: any; trucks: any; menus: Record<string, any> }): Feeds {
-  const feeds: Feeds = { drinks: readDrinks(raw.wines), happenings: readHappenings(raw.music, raw.events, raw.trucks), menus: Object.fromEntries(Object.keys(c.menus).map((k) => [k, readMenu(raw.menus[k], c.menus[k].url)])) };
+  const feeds: Feeds = { drinks: readDrinks(raw.wines), happenings: readHappenings(raw.music, raw.events, raw.trucks), menus: Object.fromEntries(Object.keys(c.menus).map((k) => [k, readMenu(raw.menus[k], raw.menus[k]?.embed || c.menus[k].url)])) };
   linkPairings(feeds.menus, feeds.drinks);
   return feeds;
 }
 
 export async function loadFeeds(c: WebsiteContent): Promise<Feeds> {
   const keys = Object.keys(c.menus);
-  const [wines, music, events, trucks, ...menus] = await Promise.all([
+  const [wines, music, events, trucks] = await Promise.all([
     read("/api/public/display/wines"), read("/api/public/music-calendar"), read("/api/public/special-events"), read("/api/public/food-truck-calendar"),
-    ...keys.map((k) => read(c.menus[k].url.split("/embed")[0])),
   ]);
-  return shapeFeeds(c, { wines, music, events, trucks, menus: Object.fromEntries(keys.map((k, i) => [k, menus[i]])) });
+  const loaded = await Promise.all(keys.map((k) => loadMenu(c.menus[k].url)));
+  return shapeFeeds(c, { wines, music, events, trucks, menus: Object.fromEntries(keys.map((k, i) => [k, { ...(loaded[i].data || {}), embed: loaded[i].embed }])) });
 }

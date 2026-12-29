@@ -1,16 +1,19 @@
 import type OpenAI from "openai";
 import type { Feeds, WebsiteContent } from "@shared/website";
 import { addDays, clock, createEngine, isDate, longDate, nowInBolton } from "@shared/website-engine";
+import { HOURS_LOCATIONS, LOCATION_NAMES, dayHours, guestDayNotes, hideHeldItems, keepOpenItems, weekFromBook, type HoursBook, type PrivateHold } from "@shared/hours";
 
 export type AskTurn = { me: boolean; text: string };
 export type AskButton = { kind: "book" | "page" | "day"; label: string; link?: string; site?: "winery" | "js"; page?: string; date?: string };
 const JS = ["lunch", "dinner", "brunch"];
 
 /** The rules, facts and look-ups behind the Ask box. Everything it knows comes from the same places as the page. */
-export function askSetup(c: WebsiteContent, feeds: Feeds, site: "winery" | "js", now = nowInBolton()) {
+export function askSetup(c: WebsiteContent, feeds: Feeds, site: "winery" | "js", now = nowInBolton(), book?: HoursBook, holds: Record<string, PrivateHold[]> = {}) {
   const e = createEngine(c, feeds);
-  const slim = (d: string) => { const p = e.day(d); return { date: d, day: p.label, winery: p.winery.open ? "open" : p.winery.why, js: p.js.open ? "open" : p.js.why, js_next_open: p.nextJs, happening: p.items.map((i) => `${i.title}, ${i.when}. ${i.detail}`) }; };
-  const outlook = Array.from({ length: 14 }, (_, i) => e.day(addDays(now.date, i))).map((p) => `${p.date} ${p.label}: ${p.items.map((i) => `${i.title} ${i.when}`).join("; ") || "nothing listed"}. ${p.notes.join(" ")}`).join("\n");
+  const plan = (d: string) => { const p = e.day(d), held = holds[d] || []; return book ? { ...p, items: hideHeldItems(keepOpenItems(p.items, book, d), held), alerts: guestDayNotes(book, d, held) } : p; };
+  const hoursLine = (d: string) => book ? HOURS_LOCATIONS.map((id) => { const x = dayHours(book, d)[id]; return `${LOCATION_NAMES[id]}: ${x.open ? `open ${x.start} to ${x.end}` : x.why}${x.food ? `, food ${x.foodStart} to ${x.foodEnd}` : x.open ? ", no food" : ""}`; }).join(". ") : "";
+  const slim = (d: string) => { const p = plan(d); return { date: d, day: p.label, winery: p.winery.open ? "open" : p.winery.why, js: p.js.open ? "open" : p.js.why, js_next_open: p.nextJs, hours: hoursLine(d), notes: (p.alerts || []).map((a) => a.text), happening: p.items.map((i) => `${i.title}, ${i.when}. ${i.detail}`) }; };
+  const outlook = Array.from({ length: 14 }, (_, i) => plan(addDays(now.date, i))).map((p) => `${p.date} ${p.label}: ${p.items.map((i) => `${i.title} ${i.when}`).join("; ") || "nothing listed"}. ${(p.alerts || []).map((a) => a.text).join(" ") || p.notes.join(" ")}${book ? " " + hoursLine(p.date) : ""}`).join("\n");
   const activities = Object.entries(c.activities).map(([id, a]) => `- ${id}: ${a.title}. ${a.price}. ${a.short} ${a.facts.join(". ")}`).join("\n");
   const system = `You answer guests' questions on the website of Nashoba Valley Winery and J's Restaurant in Bolton, Massachusetts. You are the farm's AI helper, and say so if asked.
 It is now ${longDate(now.date)}, ${now.date.slice(0, 4)}, ${clock(now.min)} in Bolton. The guest is on the ${site === "js" ? "J's Restaurant" : "winery"} website.
@@ -19,7 +22,7 @@ How to answer:
 - Sound like a friendly person at the front desk. Lead with the answer. Usually one to three short sentences in plain text with no markdown. For a list, put each item on its own line.
 - Use only the facts below and what the look-ups return. Never guess hours, prices, ingredients, availability or policies. If you don't know, say so and give support@nashobawinery.com.
 - The winery and J's have separate hours and closings. If a question could mean either, cover both briefly.
-- When something is closed on the day asked, say when it is next open and what they can do instead.
+- When something is closed on the day asked, say what is closed and why in a natural sentence, using the usual days or season. Do not start with “Just so you know.” Then say when it is next open and what they can do instead.
 - For allergies, share only what the menu says, never say a dish is safe, and ask them to email before visiting.
 - Alcohol and tastings are for 21 and over. Never encourage driving after drinking.
 - You can't take bookings, orders or cancellations. Offer the button instead.
@@ -30,8 +33,10 @@ FACTS
 Nashoba Valley Winery, 100 Wattaquadock Hill Road, Bolton, MA 01740. J's Restaurant, 92 Wattaquadock Hill Road, on the same farm.
 ${Object.values(c.text).filter((t) => t.length > 60).join("\n")}
 ${c.facts}
-Usual winery hours: ${e.week("winery", now.date).map((w) => `${w.days} ${w.text}`).join("; ")}
-Usual J's hours: ${e.week("js", now.date).map((w) => `${w.days} ${w.text.replace(/\n/g, ", ")}`).join("; ")}
+Usual winery hours: ${(book ? weekFromBook(book, "winery") : e.week("winery", now.date)).map((w) => `${w.days} ${w.text.replace(/\n/g, ", ")}`).join("; ")}
+Usual J's hours: ${(book ? weekFromBook(book, "js") : e.week("js", now.date)).map((w) => `${w.days} ${w.text.replace(/\n/g, ", ")}`).join("; ")}
+${book ? `Usual Knoll hours: ${weekFromBook(book, "knoll").map((w) => `${w.days} ${w.text.replace(/\n/g, ", ")}`).join("; ")}\nUsual Pavilion hours: ${weekFromBook(book, "pavilion").map((w) => `${w.days} ${w.text.replace(/\n/g, ", ")}`).join("; ")}` : ""}
+${book ? `Hours today: ${hoursLine(now.date)}` : ""}
 
 ACTIVITIES
 ${activities}

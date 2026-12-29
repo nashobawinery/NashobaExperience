@@ -87,7 +87,7 @@ export default function PublicProceduresForm() {
     }
   });
 
-  const { data: todaysProcedures, isLoading: proceduresLoading, refetch: refetchProcedures } = useQuery<ProceduresTemplateWithItems[]>({
+  const { data: todaysProcedures, isLoading: proceduresLoading, refetch: refetchProcedures } = useQuery<(ProceduresTemplateWithItems & { closedWhy?: string | null })[]>({
     queryKey: ["/api/procedures/today", user?.id],
     enabled: !!user?.id,
     staleTime: 0,
@@ -495,7 +495,7 @@ export default function PublicProceduresForm() {
                       {getProcedureTypeIcon(procedure.procedureType)}
                       <div className="flex-1">
                         <CardTitle>{procedure.procedureName}</CardTitle>
-                        <CardDescription>{procedure.items.length} tasks to complete</CardDescription>
+                        <CardDescription>{procedure.closedWhy ? `${procedure.closedWhy} Not required today.` : `${procedure.items.length} tasks to complete`}</CardDescription>
                       </div>
                       <ArrowRight className="w-5 h-5 text-muted-foreground" />
                     </div>

@@ -6,15 +6,20 @@ const p = (n: string) => ({ src: `/website/img/${n}.jpg`, alt: PHOTOS[n] ?? "" }
 const TASTING = "https://tables.toasttab.com/nashoba-valley-winery/experience/tasting-at-our-formal-tasting-bar-2";
 const TOUR = "https://tables.toasttab.com/nashoba-valley-winery/experience/summer-winery-production-tours";
 const TABLE = "/js-restaurant/reserve";
+const KNOLL = "https://toast.app/r/nashoba-valley-winery";
+const pics = (...names: string[]) => names.map(p);
 const js = (title: string, short: string, body: string, photo: string, menu: string): Activity => ({
   title, price: "", short, body, photo: p(photo), menu, button: "Reserve a table", link: TABLE,
   facts: ["These are reservation times", "Book up to 30 days ahead", "Most tables seat up to 4, with a few for 5 to 8", "Email us about allergies before you visit"],
 });
 /** The diet marks set in Toast Menu Printer when this was written. Paste a new embed address in Media Center to update them. */
 const TAGS: Record<string, Record<string, string[]>> = {"dinner": {"852f923a-24ce-4fa5-a5cd-11a6b2c8a200": ["V", "GF"], "367efdcc-3f8e-4dd5-85ef-c9dd9ca09f86": ["GF"], "64837122-0768-4cc3-bf83-e67be706fa9c": ["GF"], "82e2a355-3961-4861-8495-92b7cff7f2ec": ["GF"], "6ed4aac0-c99a-4868-a5bd-228a08dab571": ["GF"], "c4670f62-4e44-4915-9ea8-ea619d21d49f": ["GF"], "a3474406-ebfb-4221-b1ae-4b378158c982": ["GF"], "f34bf76b-ca09-41df-8dfe-b464cca93141": ["GF"], "cb7f029d-b8e2-480a-a6af-91db03757a5a": ["GFO"]}, "lunch": {"9aee2b15-541b-46ef-8494-526b9accab53": ["GFO"], "59c43c6b-9299-4bf0-bb0f-d0fcb8bea510": ["GF"], "6dd620d9-20c1-4422-a95d-95889020bbf6": ["GFO"]}, "brunch": {"c3b10735-2f51-4bb7-a9d8-e22458aa3e94": ["GFO"], "b15e50d1-8adb-4346-b714-92d81b40e444": ["GFO"], "6155e5d7-bbba-4964-a541-0fdf3c00a136": ["GFO"], "9245b816-4fbf-4e41-b7d8-d6c1ac0ef8f2": ["GF"], "4605c9a9-a2b8-424f-b06a-ff20e75c249d": ["GF"], "cafb2118-e178-406d-bf95-b919be53155a": ["V", "GFO"]}};
+const styles = (tags?: string) => (tags && TAGS[tags] ? `itemstyles=${encodeURIComponent(JSON.stringify(Object.fromEntries(Object.entries(TAGS[tags]).map(([id, allergens]) => [id, { allergens }]))))}` : "");
 const embed = (menu: string, groups: string[], tags?: string) =>
   `/api/toast/public/menu/${menu}/embed?template=fine-dining&groupGuid=${groups.join("%2C")}` +
-  (tags && TAGS[tags] ? `&itemstyles=${encodeURIComponent(JSON.stringify(Object.fromEntries(Object.entries(TAGS[tags]).map(([id, allergens]) => [id, { allergens }]))))}` : "");
+  (styles(tags) ? `&${styles(tags)}` : "");
+/** Follows the saved Toast Menu Printer page, so a later change there shows on the website. */
+const printer = (slug: string, tags?: string) => `/api/toast/public/embed-config/${slug}${styles(tags) ? `?${styles(tags)}` : ""}`;
 const days = (id: string, activity: string, place: "winery" | "js", d: number[], start: string, end: string, until?: string) => ({ id, activity, place, days: d, start, end, ...(until ? { until, after: NEXT_MENU } : {}) });
 const WINTER = "2027-03-31";
 const NEXT_MENU = "Our winter menu ended March 31. A new menu is on its way.";
@@ -56,9 +61,10 @@ export const websiteSeed: WebsiteContent = {
     "k.1": p("steak"), "k.2": p("benedict"), "k.3": p("flatbread"), "k.4": p("fish"), "k.5": p("shortrib"), "k.6": p("eggs"), "k.7": p("waffles"),
   },
   activities: {
-    tasting: { title: "The tasting bar", price: "$24 a person", short: "Eight tastings of your choice with a host, and a glass to keep.", body: "Take a seat at our long wooden bar. A host pours eight tastings of your choice: wine, beer, hard cider or spirits, all made here. Ask anything you like, and take home the Nashoba glass.", facts: ["About 45 minutes", "21 and over only", "Up to 6 people in a booking", "A spirit counts as two tastings", "Bookings can’t be refunded or moved"], photo: p("tastingbar"), button: "Book a tasting", link: TASTING, menu: "weekday" },
-    tour: { title: "The winery tour", price: "$20 a person", short: "From grape to glass, with five wines to taste on the way.", body: "Walk through the rooms where our wine is made and stored. Your guide explains each step from grape to glass, and pours five wines along the way.", facts: ["45 to 60 minutes, for up to 24 people", "Dress warmly, because the cellar is cold", "Guests under 21 and non-tasters pay a lower price on arrival", "No dogs on tours"], photo: p("tour"), button: "Book a tour", link: TOUR },
-    pavilion: { title: "Lunch in the Pavilion", price: "", short: "Heated and indoors, with the bar and casual tastings.", body: "Settle in under the timber arches for a hot lunch, a glass of something made here and, on many weekends, live music. At the bar, $16 buys five tokens to taste as you like.", facts: ["No reservations: seats are first come, first served", "Casual tastings are $16 for 5 tokens, 21 and over", "Only service dogs indoors"], photo: p("pavilion80"), button: "", link: "", menu: "weekend" },
+    tasting: { title: "The tasting bar", price: "$24 a person", short: "Eight tastings of your choice with a host, and a glass to keep.", body: "Take a seat at our long wooden bar. A host pours eight tastings of your choice: wine, beer, hard cider or spirits, all made here. Ask anything you like, and take home the Nashoba glass. Tastings are offered daily, until 45 minutes before closing.", facts: ["About 45 minutes", "21 and over only", "Up to 6 people in a booking", "A spirit counts as two tastings", "Bookings can’t be refunded or moved"], photo: p("tastingbar"), photos: pics("tastingbar", "toast", "bottles", "charcuterie", "taps"), button: "Book a tasting", link: TASTING, menu: "weekday" },
+    tour: { title: "The winery tour", price: "$20 a person", short: "From grape to glass, with five wines to taste on the way.", body: "Our knowledgeable tour guides take you through the whole process, from grape to glass, explaining every step. You will see the areas where wine is produced and stored. Along the tour, guests 21 and over enjoy five pre-selected wine tastings. Tours are offered on weekends at 1:00 pm and 3:00 pm.", facts: ["Weekends at 1:00 pm and 3:00 pm", "45 to 60 minutes, for up to 24 people", "Dress warmly, because the cellar is cold", "Guests under 21 and non-tasters pay $10 on arrival", "Please arrive at least 10 minutes before the tour", "No dogs on tours"], photo: p("tour"), photos: pics("tour", "barrels", "harvestrow", "distillery2", "taps", "tastingbar"), button: "Book a tour", link: TOUR },
+    knoll: { title: "The Knoll", price: "", short: "Outdoor tables, drinks made here, and a casual lunch menu.", body: "The Knoll is our outdoor dining area, with tables looking over the farm. Come for wines, beers, ciders and canned cocktails made here, or stay for charcuterie boards, sandwiches, flatbreads, salads, hot dogs, fries, chicken fingers and more. The menu is served from 11 am to 4 pm. There is no requirement to buy food, but outside food is not permitted. Reservations aren’t required, but they’re recommended on busy weekends. We don’t take same-day Knoll reservations; walk-ins are welcome, and we’ll always do our best to find you a seat. Orders are usually placed with the QR code at the table, or a server can bring a paper menu. Drinks come to the table, and food is ready for pickup when you get a text.", facts: ["Closed for winter; the 2027 opening date is not set", "Outdoor seating, weather permitting", "Menu served 11 am to 4 pm", "Tables can be reserved for free", "No same-day Knoll reservations: walk-ins after that", "Groups of 7 or more should book ahead", "Outdoor seating up to 18 guests", "Well-behaved leashed dogs are welcome outdoors"], photo: p("knoll"), photos: pics("knoll", "aerial", "terrace", "valleyview", "toast", "pavilion80"), button: "Reserve a table", link: KNOLL, menu: "knoll" },
+    pavilion: { title: "Lunch in the Pavilion", price: "", short: "Heated and indoors, with the bar and casual tastings.", body: "Settle in under the timber arches for a hot lunch, a glass of something made here and, on many weekends, live music. At the bar, $16 buys five tokens to taste as you like.", facts: ["No reservations: seats are first come, first served", "Casual tastings are $16 for 5 tokens, 21 and over", "Only service dogs indoors"], photo: p("pavilion80"), photos: pics("pavilion80", "toast", "charcuterie", "flatbread"), button: "", link: "", menu: "weekend" },
     plates: { title: "Plates at the tasting bar", price: "", short: "Cheese and charcuterie boards, pretzel bites and a falafel plate.", body: "On winter weekdays the kitchen sends small plates to the tasting bar, good for sharing with a glass of wine.", facts: ["No reservation needed for food"], photo: p("charcuterie"), button: "", link: "", menu: "weekday" },
     shop: { title: "The wine shop", price: "", short: "Wines, spirits, beer, cider and gifts, all from the farm.", body: "Everything we make, in one room, with staff who can help you choose. Pick up a bottle for tonight or put together a gift.", facts: ["Free parking and no entrance fee", "21 and over to buy alcohol"], photo: p("bottles"), button: "Shop online", link: "/nashoba/store" },
     group: { title: "Group tastings", price: "Weekdays, outdoors", short: "Bring your team to the Terrace Bar for eight wines overlooking the vines.", body: "Rent the Terrace Bar for a private tasting with your own host. Eight wines, chosen for you, with the vineyard and orchard in front of you. Add cheese plates or lunch if you’d like to stay longer.", facts: ["Outdoors, in the warm months", "Book at least two weeks ahead"], photo: p("terrace"), button: "See group options", link: "/private-events" },
@@ -67,11 +73,12 @@ export const websiteSeed: WebsiteContent = {
     brunch: js("Sunday brunch at J’s", "Crème brûlée French toast, farmhouse plates and cider mimosas.", "Slow Sunday mornings in the farmhouse, with our signature crème brûlée French toast, hearty farmhouse plates and an apple cider mimosa.", "benedict", "brunch"),
   },
   menus: {
-    dinner: { name: "Dinner", place: "js", url: embed("2f5741bc-496d-46b2-a336-c67cf15a9415", ["73bfb3f6-2560-4f23-aca1-e1a522f5b581", "ed96d134-01ac-40ea-90a2-02fbaba87388"], "dinner") },
-    lunch: { name: "Lunch", place: "js", url: embed("5995f8fb-b180-4122-b96c-ec80870ca3c6", ["e91ba58e-4cea-4df5-9c9e-092e9230ef09", "b5230b06-f99d-4659-8aba-133543dd9f18"], "lunch") },
-    brunch: { name: "Sunday brunch", place: "js", url: embed("ed68db03-1065-40a6-bfb8-9e98f2709784", ["ca0382e5-8d30-4f49-b7ee-a95d9ef0cae7"], "brunch") },
-    weekend: { name: "Weekend lunch", place: "winery", url: embed("c7c5dc46-97a9-49d7-a227-b0bb2b80b5b0", ["c9ab27a8-2ab5-4e83-8ad3-0aa56960ad64"]) },
-    weekday: { name: "Weekday plates", place: "winery", url: embed("83dbd389-8a56-46ef-990e-24b44fcee5f7", ["c709887a-2794-4332-9fea-157b571180ff"]) },
+    dinner: { name: "Dinner", place: "js", url: printer("v4Y9EIo", "dinner") },
+    lunch: { name: "Lunch", place: "js", url: printer("F6qK5pbV", "lunch") },
+    brunch: { name: "Sunday brunch", place: "js", url: printer("REgjZLvN", "brunch") },
+    weekend: { name: "Weekend lunch", place: "winery", url: printer("jAm4laBd") },
+    weekday: { name: "Weekday plates", place: "winery", url: printer("VEoHcITA") },
+    knoll: { name: "The Knoll", place: "winery", url: printer("HNQVknbA") },
   },
   hours: [
     days("shop1", "shop", "winery", [0, 1, 2, 3], "11:00", "17:00"), days("shop2", "shop", "winery", [4, 5, 6], "11:00", "18:00"),
@@ -94,3 +101,27 @@ Allergies: guests should email support@nashobawinery.com before visiting and tel
   template: "estate",
   custom: [],
 };
+
+const OLD_TOUR = "Walk through the rooms where our wine is made and stored. Your guide explains each step from grape to glass, and pours five wines along the way.";
+const OLD_TOUR_FACTS = ["45 to 60 minutes, for up to 24 people", "Dress warmly, because the cellar is cold", "Guests under 21 and non-tasters pay a lower price on arrival", "No dogs on tours"];
+const OLD_TASTING = "Take a seat at our long wooden bar. A host pours eight tastings of your choice: wine, beer, hard cider or spirits, all made here. Ask anything you like, and take home the Nashoba glass.";
+
+/** Adds the Knoll page, highlight photos and Menu Printer links to a site that was saved before them. Staff edits stay as they are. */
+export function withVisitPages(c: WebsiteContent): WebsiteContent {
+  const next: WebsiteContent = structuredClone(c);
+  for (const [id, a] of Object.entries(websiteSeed.activities)) {
+    if (!next.activities[id]) next.activities[id] = structuredClone(a);
+    else if (next.activities[id].photos == null && a.photos?.length) next.activities[id].photos = structuredClone(a.photos);
+  }
+  if (next.activities.tour?.body === OLD_TOUR) {
+    next.activities.tour.body = websiteSeed.activities.tour.body;
+    next.activities.tour.short = websiteSeed.activities.tour.short;
+  }
+  if (next.activities.tour && next.activities.tour.facts.join("\n") === OLD_TOUR_FACTS.join("\n")) next.activities.tour.facts = [...websiteSeed.activities.tour.facts];
+  if (next.activities.tasting?.body === OLD_TASTING) next.activities.tasting.body = websiteSeed.activities.tasting.body;
+  for (const [k, m] of Object.entries(websiteSeed.menus)) {
+    if (!next.menus[k]) next.menus[k] = structuredClone(m);
+    else if (next.menus[k].url.startsWith("/api/toast/public/menu/")) next.menus[k] = { ...next.menus[k], url: m.url };
+  }
+  return next;
+}

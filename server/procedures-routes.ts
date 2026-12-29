@@ -4,6 +4,7 @@ import { insertProceduresTemplateSchema, insertProceduresItemSchema, insertProce
 import { z } from "zod";
 import { sendEmail } from "./email";
 import { scheduleMandatoryCheck } from "./proceduresMandatoryChecker";
+import { withDepartmentHours } from "./hours-routes";
 import { getSharedStaffPortalAccess, syncStaffReportingAssignmentOptions } from "./staff-reporting-routes";
 
 const router = Router();
@@ -502,7 +503,7 @@ router.get("/staff-procedures/:staffId", async (req: Request, res: Response) => 
       return res.json(sharedAccess?.procedures.templates || []);
     }
     const procedures = await storage.getProceduresForStaff(req.params.staffId);
-    res.json(procedures);
+    res.json(await withDepartmentHours(procedures));
   } catch (error) {
     console.error("Error fetching staff procedures:", error);
     res.status(500).json({ error: "Failed to fetch procedures" });
@@ -536,7 +537,7 @@ router.post("/login", async (req: Request, res: Response) => {
 router.get("/today/:userId", async (req: Request, res: Response) => {
   try {
     const procedures = await storage.getTodaysProceduresForUser(req.params.userId);
-    res.json(procedures);
+    res.json(await withDepartmentHours(procedures));
   } catch (error) {
     console.error("Error fetching today's procedures:", error);
     res.status(500).json({ error: "Failed to fetch today's procedures" });

@@ -1,5 +1,5 @@
 /* The Nashoba and J's websites. One page of code for both sites and every template.
-   Words, photos, hours and the template come from Media Center > Website. Menus, bottles, music and events come from the app. */
+   Words, photos and the template come from Media Center > Website. Hours of operation come from Media Center > Hours. Menus, bottles, music and events come from the app. */
 (function () {
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -84,9 +84,15 @@ ${site === "js" ? reserveGo("Reserve", "btn small") : `${inside("winery", "store
   }
 
   /* ---------- What's happening ---------- */
+  const weekTable = (loc, caption) => {
+    const rows = D.week?.[loc] || [];
+    return rows.length ? `<table class="week"${edit ? ` data-hours="${loc}" tabindex="0"` : ""}><caption>${esc(caption)}</caption>${rows.map((w) => `<tr><th scope="row">${esc(w.days)}</th><td>${esc(w.text).replace(/\n/g, "<br>")}</td></tr>`).join("")}</table>` : "";
+  };
+  const farmHours = () => `<div class="weeks">${weekTable("winery", "Winery hours")}${weekTable("knoll", "The Knoll")}${weekTable("pavilion", "The Pavilion")}${weekTable("js", "J’s Restaurant")}</div>`;
+  const placeHours = (id) => ({ knoll: "knoll", pavilion: "pavilion", plates: "pavilion", dinner: "js", lunch: "js", brunch: "js" }[id] || (site === "js" ? "js" : "winery"));
   const planner = () => `<section id="today" class="today">${site === "js" ? head("js.open", "js.open.intro") : head("today.title", "today.intro")}
 <div class="dates"><div class="strip" role="group" aria-label="Next 14 days"></div><label class="pick">Another date<input type="date"></label></div><div class="plan" aria-live="polite"></div>
-${site === "js" ? `<table class="week"><caption>Our usual week</caption>${D.week.js.map((w) => `<tr><th scope="row">${esc(w.days)}</th><td>${esc(w.text).replace(/\n/g, "<br>")}</td></tr>`).join("")}</table>` : ""}</section>`;
+${site === "js" ? weekTable("js", "Our usual week") : ""}</section>`;
   async function drawPlan(d) {
     const root = $("#today");
     if (!root) return;
@@ -99,12 +105,15 @@ ${site === "js" ? `<table class="week"><caption>Our usual week</caption>${D.week
     let p;
     try { p = await plan(picked); } catch { box.innerHTML = `<p class="note">We couldn’t load that day. Please try again.</p>`; return; }
     if (mine !== picked || !box.isConnected) return;
-    const js = site === "js", items = js ? p.items.filter((i) => i.place === "js") : p.items, notes = js ? [p.js.why].filter(Boolean) : p.notes;
+    const js = site === "js", items = js ? p.items.filter((i) => i.place === "js") : p.items;
+    const alerts = (p.alerts || []).filter((a) => !js || a.place === "js" || a.place === "all");
+    const notes = (js ? [p.js.why].filter(Boolean) : p.notes).filter((n) => !alerts.length || (n !== p.js.why && n !== p.winery.why));
     const live = (i) => picked === t0 && D.now.min >= i.start && D.now.min < i.end;
     const key = js ? (p.js.open ? "js.room" : "js.3") : `${p.season}.1`;
+    const closed = alerts.length ? `<div class="closed"><p class="closed-h">${picked === t0 ? "Not open today" : "Not open on this date"}</p>${alerts.map((a) => `<p>${esc(a.text)}</p>`).join("")}</div>` : "";
     box.innerHTML = `<div class="photo">${photo(key)}</div><div class="prog"><h3>${picked === t0 ? "Today, " : ""}${esc(p.label)}${picked.slice(0, 4) !== t0.slice(0, 4) ? ", " + picked.slice(0, 4) : ""}</h3>
 ${items.map((i) => `<a class="row" href="${esc(url(i.place === "js" ? "js" : "winery", i.happening ? i.happening.id : i.activity, picked))}" data-in><span class="time">${esc(i.when)}</span><span><b>${esc(i.title)}</b>${live(i) ? "<em>On now</em>" : ""}<small>${esc(i.detail.length > 120 ? i.detail.slice(0, i.detail.lastIndexOf(" ", 117)) + "…" : i.detail)}</small></span><i aria-hidden="true">→</i></a>`).join("")}
-${notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}${js && p.nextJs ? `<button class="btn alt" data-day="${p.nextJs}">See ${esc(fmt(p.nextJs, { weekday: "long", month: "long", day: "numeric" }))}</button>` : ""}</div>`;
+${closed}${notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}${js && p.nextJs ? `<button class="btn alt" data-day="${p.nextJs}">See ${esc(fmt(p.nextJs, { weekday: "long", month: "long", day: "numeric" }))}</button>` : ""}</div>`;
   }
 
   /* ---------- Menus and drinks ---------- */
@@ -146,14 +155,15 @@ ${notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}${js && p.nextJs ? 
   const HOME = {
     winery: () => hero() + notices() + planner() +
       `<section class="walk" aria-label="A walk around the farm"><div class="stick">${WALK.map((w, i) => photo("walk." + w, `class="${i ? "" : "on"}" loading="lazy"`)).join("")}</div><div class="steps">${WALK.map((w) => `<div class="step"><div><h2>${t("text.walk." + w)}</h2><p>${t(`text.walk.${w}.text`)}</p>${change("photo.walk." + w)}</div></div>`).join("")}</div></section>` +
-      `<section id="taste">${head("taste.title", "taste.intro", arrows)}<div class="cards">${Object.keys(D.activities).filter((x) => !JSPAGES.includes(x) && x !== "plates").map((x) => card(x)).join("")}</div></section>` +
+      `<section id="taste">${head("taste.title", "taste.intro", arrows)}<div class="cards">${Object.keys(D.activities).filter((x) => !JSPAGES.includes(x) && x !== "plates" && x !== "knoll").map((x) => card(x)).join("")}</div></section>` +
+      (D.activities.knoll ? `<section id="knoll"><div class="head"><div><h2>${t("activities.knoll.title")}</h2><p>${t("activities.knoll.short")}</p></div></div><div class="cards three">${card("knoll")}</div></section>` : "") +
       menus("eat", "eat.title", "eat.intro") + feature("jteaser", "jteaser", "jteaser.title", "jteaser.text", inside("js", "", "Visit J’s", "btn") + reserveGo("Reserve a table", "btn alt")) + music() + drinks() +
       feature("events", "events", "events.title", "events.text", out("/private-events", "See places and prices") + out("/why-nashoba", "Why Nashoba?", "btn alt"), true) +
-      `<section id="visit" class="tint">${head("visit.title")}<table class="week"><caption>Winery hours</caption>${D.week.winery.map((w) => `<tr><th scope="row">${esc(w.days)}</th><td>${esc(w.text)}</td></tr>`).join("")}</table>${grid([["Find us", "visit.find"], ["Dogs", "visit.dogs"], ["Apple picking", "visit.apples"], ["Rewards", "visit.rewards"]])}${out("https://www.google.com/maps/search/?api=1&query=Nashoba+Valley+Winery+Bolton+MA", "Get directions", "btn alt")}</section>`,
+      `<section id="visit" class="tint">${head("visit.title")}${farmHours()}${grid([["Find us", "visit.find"], ["Dogs", "visit.dogs"], ["Apple picking", "visit.apples"], ["Rewards", "visit.rewards"]])}${out("https://www.google.com/maps/search/?api=1&query=Nashoba+Valley+Winery+Bolton+MA", "Get directions", "btn alt")}</section>`,
     js: () => hero() + notices() + menus("menus", "js.menus", "js.menus.intro") + planner() + reserveSection() +
       `<section id="kitchen">${head("js.kitchen", "js.kitchen.intro", arrows)}<div class="cards shots">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<figure>${photo("k." + n)}${change("photo.k." + n)}<figcaption>${esc(D.photo["k." + n]?.alt)}</figcaption></figure>`).join("")}</div></section>` +
       feature("story", "js.story", "js.story", "js.story.text", `<p class="award">${t("text.js.award")}</p>`) +
-      `<section id="know">${head("js.know")}${grid([["Reservations", "js.reserve"], ["Larger groups", "js.large"], ["Allergies", "js.allergies"], ["Bringing a cake", "js.cake"], ["Find us", "js.find"]])}</section>` +
+      `<section id="know">${head("js.know")}${weekTable("js", "J’s hours")}${grid([["Reservations", "js.reserve"], ["Larger groups", "js.large"], ["Allergies", "js.allergies"], ["Bringing a cake", "js.cake"], ["Find us", "js.find"]])}</section>` +
       feature("private", "js.private", "js.private", "js.private.text", out("/private-events", "See private events"), true),
   };
 
@@ -259,11 +269,13 @@ ${lines.length ? `<div class="cart">${lines.map((l) => `<div class="cartline"><d
     }
     const others = Object.keys(D.activities).filter((x) => x !== id && JSPAGES.includes(x) === js).slice(0, 3);
     const jsBook = js && tableOnSite(a.link);
+    const highlights = (a.photos || []).filter((p) => p?.src);
     return `<article class="act">${back}<div class="acthead"><div class="photo">${pic(a.photo, `activities.${id}.photo`)}${change(`activities.${id}.photo`)}</div><div class="in"><h1 tabindex="-1">${t(`activities.${id}.title`)}</h1>${a.price ? `<strong>${t(`activities.${id}.price`)}</strong>` : ""}<p class="lead">${t(`activities.${id}.short`)}</p><div class="when" aria-live="polite"></div><div class="go">${book(id)}${a.menu && D.menuNames[a.menu] ? `<a class="btn alt" href="#" data-menuhere>See the menu</a>` : ""}</div>${!jsBook && id !== "shop" && a.link.startsWith("https") ? `<p class="fine">Booking opens in a new tab. Choose your date and time there.</p>` : ""}</div></div>
-<div class="actbody"><div><p>${t(`activities.${id}.body`)}</p></div>${a.facts.length ? `<div><h2>Good to know</h2><ul>${a.facts.map((_, i) => `<li>${t(`activities.${id}.facts.${i}`)}</li>`).join("")}</ul></div>` : ""}</div></article>
+<div class="actbody"><div><p>${t(`activities.${id}.body`)}</p></div>${a.facts.length ? `<div><h2>Good to know</h2><ul>${a.facts.map((_, i) => `<li>${t(`activities.${id}.facts.${i}`)}</li>`).join("")}</ul></div>` : ""}${weekTable(placeHours(id), "Hours of operation")}</div></article>
 ${jsBook ? reserveSection() : ""}
 ${a.menu && D.menuNames[a.menu] ? `<section id="menuhere" class="tint"><div class="head"><h2>${esc(D.menuNames[a.menu].name)}</h2></div>${menuHtml(a.menu)}</section>` : ""}
-<section><div class="head"><h2>More to do</h2></div><div class="cards three">${others.map((x) => card(x, site)).join("")}</div></section>`;
+<section><div class="head"><h2>More to do</h2></div><div class="cards three">${others.map((x) => card(x, site)).join("")}</div></section>
+${highlights.length ? `<section class="highlights"><div class="head"><h2>Highlights</h2></div><div class="cards shots">${highlights.map((p, i) => `<figure>${pic(p, `activities.${id}.photos.${i}`, 'loading="lazy"')}${change(`activities.${id}.photos.${i}`)}<figcaption>${esc(p.alt)}</figcaption></figure>`).join("")}</div></section>` : ""}`;
   }
   function reservePage() {
     return `<article class="act reserve"><a class="back" href="${esc(url("js"))}" data-in>← Back to J’s</a>
@@ -286,7 +298,7 @@ ${otFrame()}
       }
     } catch { box.innerHTML = ""; return; }
     if (picked !== d || !box.isConnected) return;
-    const p = D.days[d], why = site === "js" ? p.js.why : p.winery.why, day = fmt(d, { weekday: "long", month: "long", day: "numeric" });
+    const p = await plan(d), place = placeHours(id), alerts = (p.alerts || []).filter((a) => site !== "js" || a.place === "js" || a.place === "all"), why = alerts.find((a) => a.place === place || a.place === "all")?.text || (site === "js" ? p.js.why : p.winery.why), day = fmt(d, { weekday: "long", month: "long", day: "numeric" });
     box.innerHTML = here.length ? `<p class="whenline"><b>${esc(day)}</b><br>${here.map((i) => esc(i.when)).join("<br>")}</p>` : `<p class="whenline"><b>Not on ${esc(day)}</b>${why ? `<br>${esc(why)}` : ""}</p>`;
     if (next.length) box.innerHTML += `<p class="fine">Next days</p><div class="chips">${next.map(([x]) => `<button data-when="${x}" aria-pressed="${x === d}">${esc(fmt(x, { weekday: "short", month: "short", day: "numeric" }))}</button>`).join("")}<label class="pick">Another date<input type="date" data-whendate min="${D.now.date}" max="${add(D.now.date, 365)}" value="${d}"></label></div>`;
     const b = $(".back"); if (b) b.textContent = `← Back to ${day}`;
@@ -381,6 +393,8 @@ ${otFrame()}
     if (edit) {
       const sw = e.target.closest("[data-swap]");
       if (sw) { e.preventDefault(); return parent.postMessage({ type: "website-photo", path: sw.dataset.swap }, location.origin); }
+      const hrs = e.target.closest("[data-hours]");
+      if (hrs) { e.preventDefault(); return parent.postMessage({ type: "website-hours" }, location.origin); }
       const ed = e.target.closest("[data-e]");
       if (ed) { e.preventDefault(); return begin(ed); }
       const href = x?.tagName === "A" ? x.getAttribute("href") || "" : "";
@@ -410,6 +424,7 @@ ${otFrame()}
     else if ("close" in d) x.closest("dialog").close();
     else if (x.closest(".arrows")) { const r = $(".cards", x.closest("section")); r.scrollBy({ left: (x === x.parentElement.firstElementChild ? -1 : 1) * r.clientWidth * 0.8, behavior: still ? "auto" : "smooth" }); }
   });
+  document.addEventListener("keydown", (e) => { if (edit && (e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-hours]")) { e.preventDefault(); parent.postMessage({ type: "website-hours" }, location.origin); } });
   document.addEventListener("change", (e) => { if (e.target.matches("#today .pick input") && isDate(e.target.value)) drawPlan(e.target.value); if (e.target.matches("[data-whendate]") && isDate(e.target.value)) drawWhen(page, e.target.value); });
   document.addEventListener("input", (e) => { if (e.target.closest("#drinks")) drawDrinks(); if (e.target.matches("[data-shopfind]")) { shopFind = e.target.value; shopNote = ""; const keep = e.target.selectionStart; drawShop().then(() => { const i = $("[data-shopfind]"); if (i) { i.focus(); i.setSelectionRange(keep, keep); } }); } });
   document.addEventListener("change", (e) => { if (e.target.matches("[data-variant]")) { const b = $("[data-add]"); if (b) b.dataset.add = e.target.value; const v = item?.variants.find((x) => x.id === e.target.value); if (v) { const p = $(".shop .acthead strong"); if (p) p.textContent = v.price; if (b) { b.disabled = !v.available; b.textContent = v.available ? "Add to cart" : "Sold out"; } } } });
@@ -442,5 +457,5 @@ ${otFrame()}
     .catch(() => { $("#site").innerHTML = `<p class="loading">Our new website is on its way. Until then, please visit <a href="https://nashobawinery.com">nashobawinery.com</a>.</p>`; });
   /* A page left open catches up with menu, hours and music changes when someone comes back to it. */
   let last = Date.now();
-  document.addEventListener("visibilitychange", async () => { if (document.hidden || edit || !D || Date.now() - last < 6e5) return; last = Date.now(); const y = scrollY; try { await load(); draw(); scrollTo(0, y); } catch { /* keep what is shown */ } });
+  document.addEventListener("visibilitychange", async () => { if (document.hidden || edit || !D || Date.now() - last < 6e4) return; last = Date.now(); const y = scrollY; try { await load(); draw(); scrollTo(0, y); } catch { /* keep what is shown */ } });
 })();

@@ -1,5 +1,6 @@
 import { storage } from "./storage";
 import { sendEmail } from "./email";
+import { departmentClosedWhy } from "./hours-routes";
 
 const DAY_MAP: Record<number, string> = {
   0: "sunday",
@@ -116,6 +117,12 @@ async function checkMissedMandatoryProcedures(): Promise<void> {
       
       if (!daysOfWeek[todayDayKey]) {
         console.log(`[Mandatory Procedures] ${template.procedureCode} not scheduled for ${todayDayKey}`);
+        continue;
+      }
+
+      const closedWhy = await departmentClosedWhy(template.department, todayEasternStr);
+      if (closedWhy) {
+        console.log(`[Mandatory Procedures] ${template.procedureCode} not required: ${closedWhy}`);
         continue;
       }
       

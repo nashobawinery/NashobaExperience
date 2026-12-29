@@ -11,10 +11,11 @@ export type MediaHelpPage =
   | "live-music"
   | "food-trucks"
   | "special-events"
+  | "hours"
   | "shelf-talkers"
   | "flight-cards";
 
-const PAGES: Record<MediaHelpPage, { title: string; blurb: string; video: string }> = {
+const PAGES: Record<MediaHelpPage, { title: string; blurb: string; video?: string }> = {
   nashobatv: {
     title: "NashobaTV",
     blurb: "How to set up a screen, add slides, and open the display.",
@@ -44,6 +45,10 @@ const PAGES: Record<MediaHelpPage, { title: string; blurb: string; video: string
     title: "Special Events",
     blurb: "How to add an event and block music or food trucks for that day.",
     video: "/help/special-events.mp4",
+  },
+  hours: {
+    title: "Hours",
+    blurb: "How to set location hours, food hours, holidays, and closures. Website pages show these hours.",
   },
   "shelf-talkers": {
     title: "Shelf Talkers",
@@ -106,7 +111,7 @@ export function MediaPageHelp({ page }: { page: MediaHelpPage }) {
           <p className="text-sm text-muted-foreground">{guide.blurb}</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Button
+          {guide.video && <Button
             type="button"
             variant={videoOpen ? "outline" : "default"}
             onClick={() => {
@@ -117,7 +122,7 @@ export function MediaPageHelp({ page }: { page: MediaHelpPage }) {
           >
             <Play className="w-4 h-4 mr-2" />
             {videoOpen ? "Hide the video" : "Watch the video"}
-          </Button>
+          </Button>}
           <Button
             type="button"
             variant="outline"
@@ -129,7 +134,7 @@ export function MediaPageHelp({ page }: { page: MediaHelpPage }) {
           </Button>
         </div>
       </div>
-      {videoOpen && (
+      {videoOpen && guide.video && (
         <div className="grid gap-2">
           <video
             key={guide.video}

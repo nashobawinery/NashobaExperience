@@ -121,7 +121,7 @@ export default function StaffProceduresForm() {
     }
   });
 
-  const { data: assignedProcedures, isLoading: proceduresLoading } = useQuery<ProceduresTemplateWithItems[]>({
+  const { data: assignedProcedures, isLoading: proceduresLoading } = useQuery<(ProceduresTemplateWithItems & { closedWhy?: string | null })[]>({
     queryKey: ["/api/procedures/staff-procedures", staff?.id],
     enabled: !!staff?.id,
     staleTime: 0,
@@ -534,6 +534,7 @@ export default function StaffProceduresForm() {
                       <div className="flex-1">
                         <h3 className="font-semibold">{procedure.procedureName}</h3>
                         <p className="text-sm text-muted-foreground">{procedure.procedureCode}</p>
+                        {procedure.closedWhy ? <p className="text-sm text-amber-700 mt-1">{procedure.closedWhy} This procedure is not required. You can still complete it if the location was opened.</p> : null}
                         <div className="flex items-center gap-2 mt-2">
                           <Badge variant="outline">{procedure.department}</Badge>
                           <Badge variant="secondary">{procedure.items.length} tasks</Badge>

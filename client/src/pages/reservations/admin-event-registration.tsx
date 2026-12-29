@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Plus, Trash2, Users, Code, Calendar, Copy, Check, KeyRound, CalendarOff, DollarSign, Pencil, Printer, ArrowUpDown, ArrowUp, ArrowDown, FileText, BookOpen } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import type { ResyEventStaffCode, ResyPrivateEvent, ResyLocation } from "@shared/schema";
+import { confirmJsOpen, JsClosedNotice } from "@/components/JsClosedNotice";
 
 function formatTime12(time24: string | null | undefined): string {
   if (!time24) return "";
@@ -486,7 +487,9 @@ function EventsPanel({ events, locationMap }: { events: ResyPrivateEvent[]; loca
     },
   });
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    const locationName = locations?.find((l) => l.id === eventForm.locationId)?.name;
+    if (!(await confirmJsOpen(locationName, eventForm.eventDate))) return;
     const payload: any = {
       locationId: eventForm.locationId || null,
       eventDate: eventForm.eventDate,
@@ -665,6 +668,7 @@ function EventsPanel({ events, locationMap }: { events: ResyPrivateEvent[]; loca
                 data-testid="input-event-date"
               />
             </div>
+            <JsClosedNotice locationName={locations?.find((l) => l.id === eventForm.locationId)?.name} date={eventForm.eventDate} />
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label>Start Time</Label>

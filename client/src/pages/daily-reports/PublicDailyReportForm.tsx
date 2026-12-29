@@ -28,6 +28,8 @@ interface AvailableDepartment {
   department: string;
   departmentLabel: string;
   code: string;
+  closed?: boolean;
+  closedWhy?: string | null;
 }
 
 interface ValidationResponse {
@@ -36,6 +38,8 @@ interface ValidationResponse {
   availableDepartments?: AvailableDepartment[];
   department?: string;
   departmentLabel?: string;
+  closed?: boolean;
+  closedWhy?: string | null;
   metrics?: Array<{ key: string; label: string; type?: string; unit?: string; options?: Array<{ value: string; label: string }> }>;
   procedures?: Procedure[];
 }
@@ -47,6 +51,7 @@ interface FormData {
   code: string;
   metrics: Array<{ key: string; label: string; type?: string; unit?: string; options?: Array<{ value: string; label: string }> }>;
   procedures: Procedure[];
+  closedWhy?: string | null;
 }
 
 interface Incident {
@@ -196,7 +201,8 @@ export default function PublicDailyReportForm() {
             departmentLabel: data.departmentLabel || data.department,
             code: code,
             metrics: data.metrics || [],
-            procedures: data.procedures || []
+            procedures: data.procedures || [],
+            closedWhy: data.closedWhy || null
           });
           setSelectedDepartment(data.department);
         } else if (data.multipleDepartments && urlDepartment) {
@@ -262,7 +268,8 @@ export default function PublicDailyReportForm() {
           departmentLabel: data.departmentLabel,
           code: data.code,
           metrics: data.metrics || [],
-          procedures: data.procedures || []
+          procedures: data.procedures || [],
+          closedWhy: data.closedWhy || null
         });
         setSelectedDepartment(department);
         return true;
@@ -544,7 +551,10 @@ export default function PublicDailyReportForm() {
                     <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center">
                       <Building2 className="w-5 h-5 text-primary" />
                     </div>
-                    <span className="font-medium">{dept.departmentLabel}</span>
+                    <span>
+                      <span className="font-medium">{dept.departmentLabel}</span>
+                      {dept.closedWhy ? <span className="block text-sm text-amber-700">Closed today. Report not required.</span> : null}
+                    </span>
                   </div>
                   <ChevronRight className="w-5 h-5 text-muted-foreground" />
                 </button>
@@ -633,6 +643,11 @@ export default function PublicDailyReportForm() {
       </div>
 
       <div className="max-w-lg mx-auto px-4 pt-6 space-y-6">
+        {formData.closedWhy && (
+          <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-3" data-testid="notice-report-closed">
+            {formData.closedWhy} A daily report is not required. You can still file one if the location was opened for a private event.
+          </p>
+        )}
         {pendingRevisionRequests.length > 0 && (
           <Card className="border-yellow-200 dark:border-yellow-800 bg-yellow-50/50 dark:bg-yellow-950/20">
             <CardHeader className="pb-3">

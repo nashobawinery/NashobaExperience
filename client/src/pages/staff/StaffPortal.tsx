@@ -17,13 +17,15 @@ interface ProcedureTemplate {
   department: string;
   procedureType: string;
   items: any[];
+  closed?: boolean;
+  closedWhy?: string | null;
 }
 
 interface StaffAccess {
   staffName: string;
   dailyReports: {
     enabled: boolean;
-    departments: { department: string; departmentLabel: string; code: string }[];
+    departments: { department: string; departmentLabel: string; code: string; closed?: boolean; closedWhy?: string | null }[];
   };
   procedures: {
     enabled: boolean;
@@ -221,7 +223,10 @@ export default function StaffPortal() {
               onClick={() => navigate(`/daily-report/${dept.code}?department=${encodeURIComponent(dept.department)}`)}
               data-testid={`button-daily-report-${dept.department}`}
             >
-              <span>{dept.departmentLabel}</span>
+              <span>
+                {dept.departmentLabel}
+                {dept.closedWhy ? <span className="block text-xs text-amber-200">Closed today. Report not required.</span> : null}
+              </span>
               <ChevronRight className="w-4 h-4" />
             </Button>
           ))}
@@ -247,7 +252,10 @@ export default function StaffPortal() {
               onClick={() => navigate(`/procedures/staff?code=${verifiedCode}&procedureId=${proc.id}`)}
               data-testid={`button-procedure-${proc.id}`}
             >
-              <span>{proc.procedureName}</span>
+              <span>
+                {proc.procedureName}
+                {proc.closedWhy ? <span className="block text-xs text-amber-200">Closed today. Not required.</span> : null}
+              </span>
               <ChevronRight className="w-4 h-4" />
             </Button>
           ))}

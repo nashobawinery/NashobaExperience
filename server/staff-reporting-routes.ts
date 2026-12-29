@@ -3,6 +3,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
 import { requirePlatformRole } from "./platformAuth";
 import { storage } from "./storage";
+import { withDepartmentHours } from "./hours-routes";
+import { nowInBolton } from "@shared/website-engine";
 import {
   dailyReportTemplates,
   proceduresTemplates,
@@ -33,7 +35,7 @@ type StaffReportingUserPayload = {
 
 const todayKey = () => {
   const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-  return days[new Date().getDay()];
+  return days[new Date(nowInBolton().date + "T12:00:00Z").getUTCDay()];
 };
 
 function isAvailableNowEastern(template: { availableFromTime?: string | null; availableUntilTime?: string | null } | null) {
@@ -332,7 +334,7 @@ export async function getSharedStaffPortalAccess(code: string) {
       eq(staffReportingAssignments.isEnabled, true),
     ));
 
-  const dailyDepartments: { department: string; departmentLabel: string; code: string }[] = [];
+  const dailyDepartments: { department: string; departmentLabel: string; code: string; closed?: boolean; closedWhy?: string | null }[] = [];
   const seenDepartments = new Set<string>();
   for (const assignment of assignments.filter((a) => a.reportType === "daily_report")) {
     if (seenDepartments.has(assignment.assignmentKey)) continue;
@@ -345,6 +347,7 @@ export async function getSharedStaffPortalAccess(code: string) {
     });
     seenDepartments.add(assignment.assignmentKey);
   }
+  const dailyWithHours = await withDepartmentHours(dailyDepartments);
 
   const procedureTemplates: any[] = [];
   const seenProcedures = new Set<string>();
@@ -361,6 +364,7 @@ export async function getSharedStaffPortalAccess(code: string) {
       seenProcedures.add(assignment.assignmentKey);
     }
   }
+  const proceduresWithHours = await withDepartmentHours(procedureTemplates);
 
   await db
     .update(staffReportingStaff)
@@ -370,14 +374,14 @@ export async function getSharedStaffPortalAccess(code: string) {
   return {
     staffName: staffRows[0].displayName,
     dailyReports: {
-      enabled: dailyDepartments.length > 0,
-      departments: dailyDepartments,
+      enabled: dailyWithHours.length > 0,
+      departments: dailyWithHours,
     },
     procedures: {
-      enabled: procedureTemplates.length > 0,
+      enabled: proceduresWithHours.length > 0,
       staffId: staffRows[0].id,
       department: staffRows[0].homeDepartment,
-      templates: procedureTemplates,
+      templates: proceduresWithHours,
     },
     printMenus: {
       enabled: assignments.some((assignment) => assignment.reportType === "print_menu"),
