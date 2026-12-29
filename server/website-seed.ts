@@ -56,7 +56,7 @@ export const websiteSeed: WebsiteContent = {
   photo: {
     "winter.1": p("winter"), "winter.2": p("sunrise"), "winter.3": p("toast"), "spring.1": p("blossom"), "spring.2": p("aerial"), "spring.3": p("terrace"),
     "summer.1": p("knoll"), "summer.2": p("aerial"), "summer.3": p("jspatio"), "fall.1": p("aerialfall"), "fall.2": p("fallmaples"), "fall.3": p("harvestrow"),
-    "walk.vineyard": p("harvestrow"), "walk.orchard": p("sunrise"), "walk.cellar": p("barrels"), "walk.stills": p("distillery2"), "walk.brewery": p("taps"), "walk.table": p("jscandle"),
+    "walk.vineyard": p("harvestrow"), "walk.orchard": p("blossom"), "walk.cellar": p("barrels"), "walk.stills": p("distillery2"), "walk.brewery": p("taps"), "walk.table": p("jscandle"),
     jteaser: p("schnitzel"), events: p("arborceremony"), music: p("pavilion80"), "js.winter": p("jswinter"), "js.warm": p("farmhouse"), "js.2": p("schnitzel"), "js.3": p("jscandle"), "js.room": p("jsroom"), "js.story": p("farmhouse"), "js.private": p("jsroom"),
     "k.1": p("steak"), "k.2": p("benedict"), "k.3": p("flatbread"), "k.4": p("fish"), "k.5": p("shortrib"), "k.6": p("eggs"), "k.7": p("waffles"),
   },

@@ -65,7 +65,7 @@
     winery: [["today", "What’s on"], ["taste", "Tastings and tours"], ["eat", "Eat"], ["music", "Music"], ["drinks", "Our drinks"], ["store", "Shop"], ["events", "Events"], ["visit", "Visit"]],
     js: [["menus", "Menus"], ["today", "Hours"], ["kitchen", "Our kitchen"], ["story", "Our story"], ["know", "Before you come"], ["private", "Private events"]],
   };
-  const nav = () => `<a class="skip" href="#main" data-skip>Skip to the page</a><header class="top"><a class="brand" href="${esc(url(site))}" data-in aria-label="${site === "js" ? "J’s Restaurant" : "Nashoba Valley Winery"}, home"><img src="${ROOT}img/${site === "js" ? "jlogo" : "logo"}.png" alt="">${site === "js" ? "<span>at Nashoba Winery</span>" : "<b>Nashoba</b><span>Valley Winery</span>"}</a>
+  const nav = () => `<a class="skip" href="#main" data-skip>Skip to the page</a><header class="top"><a class="brand" href="${esc(url(site))}" data-in aria-label="${site === "js" ? "J’s Restaurant" : "Nashoba Valley Winery, Distillery, Brewery and home of J’s Restaurant"}, home"><img src="${ROOT}img/${site === "js" ? "jlogo" : "logo"}.png" alt="">${site === "js" ? "<span>at Nashoba Winery</span>" : "<span class=\"who\"><b>Nashoba Valley Winery</b><span>Distillery, Brewery and home of J’s Restaurant</span></span>"}</a>
 <button class="burger" aria-expanded="false" aria-controls="nav">Menu</button><nav id="nav" aria-label="Main">${NAV[site].map(([id, n]) => id === "store" ? `<a href="${esc(url("winery", "store"))}" data-in>${n}</a>` : `<a href="${esc(url(site))}" data-to="${id}">${n}</a>`).join("")}${site === "js" ? inside("winery", "", "The winery", "other") : inside("js", "", "J’s Restaurant", "other")}</nav>
 ${site === "js" ? reserveGo("Reserve", "btn small") : `${inside("winery", "store/cart", cart?.totalQuantity ? `Cart (${cart.totalQuantity})` : "Cart", "btn alt small")}<a class="btn small" href="${esc(url("winery", "tasting"))}" data-in>Book</a>`}</header>`;
   const notices = () => D.notices.map((n) => `<p class="notice">${esc(n)}</p>`).join("");
@@ -75,7 +75,7 @@ ${site === "js" ? reserveGo("Reserve", "btn small") : `${inside("winery", "store
   const arrows = `<div class="arrows"><button aria-label="Back">←</button><button aria-label="Forward">→</button></div>`;
 
   function hero() {
-    const js = site === "js", s = D.status[site], keys = js ? [D.season === "winter" ? "js.winter" : "js.warm", "js.2", "js.3"] : [1, 2, 3].map((n) => `${D.season}.${n}`);
+    const js = site === "js", s = D.status[site], keys = js ? ["js.warm", "js.2", "js.3"] : ["spring.1", "spring.2", "spring.3", "summer.1", "summer.3", "fall.1", "fall.2", "fall.3"].filter((k) => D.photo[k]?.src);
     return `<section class="hero"><div class="in"><h1 tabindex="-1">${t(js ? "text.js.title" : "text.home.title")}</h1><p class="lead">${t(js ? "text.js.intro" : "text.home.intro")}</p>
 <div class="go">${js ? reserveGo("Reserve a table") + `<a class="btn alt" href="#" data-to="menus">See the menus</a>` : `<a class="btn" href="#" data-to="today">What’s happening today</a><a class="btn alt" href="#" data-to="today" data-pickday>Pick another day</a>`}</div>
 <p class="live ${s.open ? "on" : ""}">${esc(s.text)}</p>
@@ -109,7 +109,7 @@ ${site === "js" ? weekTable("js", "Our usual week") : ""}</section>`;
     const alerts = (p.alerts || []).filter((a) => !js || a.place === "js" || a.place === "all");
     const notes = (js ? [p.js.why].filter(Boolean) : p.notes).filter((n) => !alerts.length || (n !== p.js.why && n !== p.winery.why));
     const live = (i) => picked === t0 && D.now.min >= i.start && D.now.min < i.end;
-    const key = js ? (p.js.open ? "js.room" : "js.3") : `${p.season}.1`;
+    const key = js ? (p.js.open ? "js.room" : "js.3") : `${p.season === "winter" ? "fall" : p.season}.1`;
     const closed = alerts.length ? `<div class="closed"><p class="closed-h">${picked === t0 ? "Not open today" : "Not open on this date"}</p>${alerts.map((a) => `<p>${esc(a.text)}</p>`).join("")}</div>` : "";
     box.innerHTML = `<div class="photo">${photo(key)}</div><div class="prog"><h3>${picked === t0 ? "Today, " : ""}${esc(p.label)}${picked.slice(0, 4) !== t0.slice(0, 4) ? ", " + picked.slice(0, 4) : ""}</h3>
 ${items.map((i) => `<a class="row" href="${esc(url(i.place === "js" ? "js" : "winery", i.happening ? i.happening.id : i.activity, picked))}" data-in><span class="time">${esc(i.when)}</span><span><b>${esc(i.title)}</b>${live(i) ? "<em>On now</em>" : ""}<small>${esc(i.detail.length > 120 ? i.detail.slice(0, i.detail.lastIndexOf(" ", 117)) + "…" : i.detail)}</small></span><i aria-hidden="true">→</i></a>`).join("")}
@@ -154,7 +154,7 @@ ${closed}${notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}${js && p.
   const grid = (rows) => `<dl class="facts">${rows.map(([h, k]) => `<div><dt>${h}</dt><dd>${t("text." + k)}</dd></div>`).join("")}</dl>`;
   const HOME = {
     winery: () => hero() + notices() + planner() +
-      `<section class="walk" aria-label="A walk around the farm"><div class="stick">${WALK.map((w, i) => photo("walk." + w, `class="${i ? "" : "on"}" loading="lazy"`)).join("")}</div><div class="steps">${WALK.map((w) => `<div class="step"><div><h2>${t("text.walk." + w)}</h2><p>${t(`text.walk.${w}.text`)}</p>${change("photo.walk." + w)}</div></div>`).join("")}</div></section>` +
+      `<section class="walk" aria-label="A walk around the farm"><div class="stick">${WALK.map((w, i) => { const shot = w === "orchard" && /sunrise|winter|jswinter/i.test(D.photo["walk.orchard"]?.src || "") ? D.photo["spring.1"] : D.photo["walk." + w]; return shot ? pic(shot, "photo.walk." + w, `class="${i ? "" : "on"}" loading="lazy"`) : ""; }).join("")}</div><div class="steps">${WALK.map((w) => `<div class="step"><div><h2>${t("text.walk." + w)}</h2><p>${t(`text.walk.${w}.text`)}</p>${change("photo.walk." + w)}</div></div>`).join("")}</div></section>` +
       `<section id="taste">${head("taste.title", "taste.intro", arrows)}<div class="cards">${Object.keys(D.activities).filter((x) => !JSPAGES.includes(x) && x !== "plates" && x !== "knoll").map((x) => card(x)).join("")}</div></section>` +
       (D.activities.knoll ? `<section id="knoll"><div class="head"><div><h2>${t("activities.knoll.title")}</h2><p>${t("activities.knoll.short")}</p></div></div><div class="cards three">${card("knoll")}</div></section>` : "") +
       menus("eat", "eat.title", "eat.intro") + feature("jteaser", "jteaser", "jteaser.title", "jteaser.text", inside("js", "", "Visit J’s", "btn") + reserveGo("Reserve a table", "btn alt")) + music() + drinks() +
