@@ -13,8 +13,12 @@ import { EVENT_BOOK_SLUG, EVENT_PAGE_SLUG, EVENT_WHY_SLUG, pageName, type EventB
 
 const API = "/api/media/event-book";
 const HISTORY = `${API}/history`;
-const PREVIEW_WIDTH = 1320;
-const PREVIEW_HEIGHT = 860;
+const PREVIEW_SIZES = {
+  phone: { width: 390, height: 844, label: "Phone" },
+  tablet: { width: 834, height: 1112, label: "Tablet" },
+  computer: { width: 1320, height: 860, label: "Computer" },
+} as const;
+type PreviewSize = keyof typeof PREVIEW_SIZES;
 
 const EXAMPLES = [
   "On the Pavilion weekdays page, change the evening price for 81–120 guests to $2,400",
@@ -33,17 +37,18 @@ type View = "page" | "book" | "why";
 const SLUG: Record<View, string> = { page: EVENT_PAGE_SLUG, book: EVENT_BOOK_SLUG, why: EVENT_WHY_SLUG };
 const VIEW_NAME: Record<View, string> = { page: "Web page", book: "Flip book", why: "Why Nashoba" };
 
-function Preview({ view, page, version, onTooFull, onViewing }: { view: View; page: string; version: number; onTooFull: (ids: string[]) => void; onViewing: (ids: string[]) => void }) {
+function Preview({ view, page, version, size, onTooFull, onViewing }: { view: View; page: string; version: number; size: PreviewSize; onTooFull: (ids: string[]) => void; onViewing: (ids: string[]) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [scale, setScale] = useState(0.5);
+  const preview = PREVIEW_SIZES[size];
 
   useEffect(() => {
     if (!box.current) return;
-    const ro = new ResizeObserver(([e]) => setScale(e.contentRect.width / PREVIEW_WIDTH));
+    const ro = new ResizeObserver(([e]) => setScale(Math.min(1, e.contentRect.width / preview.width)));
     ro.observe(box.current);
     return () => ro.disconnect();
-  }, []);
+  }, [preview.width]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -57,13 +62,13 @@ function Preview({ view, page, version, onTooFull, onViewing }: { view: View; pa
   }, [onTooFull, onViewing]);
 
   return (
-    <div ref={box} className="relative w-full overflow-clip rounded-md border" style={{ height: PREVIEW_HEIGHT * scale }}>
+    <div ref={box} className="relative w-full overflow-clip rounded-md border" style={{ height: preview.height * scale }}>
       <iframe
         ref={frame}
-        key={`${view}-${version}-${page}`}
+        key={`${view}-${version}-${page}-${size}`}
         title={`Draft: ${VIEW_NAME[view]}`}
         src={`/${SLUG[view]}?preview=draft&v=${version}&page=${encodeURIComponent(page)}`}
-        style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0" }}
+        style={{ width: preview.width, height: preview.height, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0" }}
         data-testid="iframe-event-book-preview"
       />
     </div>
@@ -78,6 +83,7 @@ export default function EventBookManager() {
   const [showHistory, setShowHistory] = useState(false);
   const [result, setResult] = useState<AiResult | null>(null);
   const [view, setView] = useState<View>("page");
+  const [previewSize, setPreviewSize] = useState<PreviewSize>("computer");
   const [page, setPage] = useState("cover");
   const [tooFull, setTooFull] = useState<string[]>([]);
   const [viewing, setViewing] = useState<string[]>([]);
@@ -386,7 +392,21 @@ export default function EventBookManager() {
               </Button>
             ))}
           </div>
-          <Preview view={view} page={page} version={book.draftVersion} onTooFull={setTooFull} onViewing={setViewing} />
+          <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Preview size">
+            {(Object.keys(PREVIEW_SIZES) as PreviewSize[]).map((size) => (
+              <Button
+                key={size}
+                size="sm"
+                variant={previewSize === size ? "default" : "outline"}
+                aria-pressed={previewSize === size}
+                onClick={() => setPreviewSize(size)}
+                data-testid={`button-event-preview-${size}`}
+              >
+                {PREVIEW_SIZES[size].label}
+              </Button>
+            ))}
+          </div>
+          <Preview view={view} page={page} version={book.draftVersion} size={previewSize} onTooFull={setTooFull} onViewing={setViewing} />
           {fullPages.length > 0 && (
             <p className="flex gap-2 text-sm" data-testid="text-event-book-too-full">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />

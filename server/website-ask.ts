@@ -59,7 +59,10 @@ ${outlook}`;
     const buttons = Array.from(raw.matchAll(/\[\[(\w+):([\w-]+)\]\]/g)).flatMap(([, k, v]): AskButton[] => {
       const a = Object.prototype.hasOwnProperty.call(c.activities, v) ? c.activities[v] : undefined;
       if (k === "day" && isDate(v) && v >= now.date) return [{ kind: "day", date: v, label: `See ${longDate(v)}` }];
-      if (k === "book" && a?.link) return [{ kind: "book", label: a.button || "Book", link: a.link }];
+      if (k === "book" && a?.link) {
+        if (JS.includes(v) && (!a.link || /opentable\.com/i.test(a.link) || a.link === "/js-restaurant/reserve")) return [{ kind: "page", label: a.button || "Reserve a table", site: "js", page: "reserve" }];
+        return [{ kind: "book", label: a.button || "Book", link: a.link }];
+      }
       if ((k === "page" || k === "book") && a) return [{ kind: "page", label: a.title, site: JS.includes(v) ? "js" : "winery", page: v }];
       return [];
     });

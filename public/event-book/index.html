@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Celebrate at Nashoba</title>
 <meta name="description" content="Weddings and private events at Nashoba Valley Winery in Bolton, Massachusetts: venues, menus and prices.">
 <meta property="og:title" content="Celebrate at Nashoba">
@@ -73,9 +73,10 @@ button:disabled{opacity:.35;cursor:default}
 @keyframes foil{to{background-position:100% 0}}
 .cover h1{font-size:clamp(38px,12.4cqw,62px)}
 .pg .script{font:400 clamp(26px,8cqw,40px)/1 'Pinyon Script',cursive;color:var(--gold)}
+@container (max-height:460px){.cover .full{height:38%}.cover .t{inset:38% 0 0;padding:4px 12px 8px;gap:2px}.cover h1{font-size:clamp(20px,8cqw,30px)}.cover .script{font-size:clamp(16px,5.5cqw,24px)}.cover .t p{font-size:13px;line-height:1.25}}
 .wine a{color:#fff3da}
 nav{position:relative;z-index:10;display:flex;justify-content:center;align-items:center;gap:10px;padding:8px 16px max(12px,env(safe-area-inset-bottom,0px));flex-wrap:wrap}
-#jump{display:flex;gap:4px;overflow-x:auto;justify-content:safe center;padding:12px 16px 0;position:relative;z-index:10;scrollbar-width:none}
+#jump{display:flex;gap:4px;overflow-x:auto;justify-content:safe center;padding:max(12px,env(safe-area-inset-top,0px)) 16px 0;position:relative;z-index:10;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 #jump button{flex:none;border-color:#0000;padding:0 clamp(8px,.8vw,13px)}
 #jump button[aria-current=true]{border-color:var(--gold);color:#fff}
 #pos{min-width:96px;text-align:center;font-variant-numeric:tabular-nums}
@@ -125,7 +126,7 @@ const max=()=>dbl?leaves.length:leaves.length-1;
 const pageAt=()=>dbl?Math.min(P.length-1,cur*2):cur;
 function face(p,b){return p?`<section class="pg ${b?'b ':''}${p[0]}">${p[1]}</section>`:'<section class="pg b wine"></section>'}
 function layout(){
-  const w=stage.clientWidth,h=stage.clientHeight,was=pageAt(),d=w>=900; let ph=Math.max(300,h-24),pw;
+  const w=stage.clientWidth,h=stage.clientHeight,was=pageAt(),d=w>=900; let ph=Math.max(180,h-16),pw;
   if(d){pw=Math.min(ph*.78,(w-60)/2,560);ph=Math.min(ph,pw*1.42)}else{pw=Math.min(w-28,ph*.8,560);ph=Math.min(ph,pw*1.75)}
   const s=book.style;s.setProperty('--pw',pw+'px');s.setProperty('--ph',ph+'px');s.setProperty('--bw',(d?2*pw:pw)+'px');s.setProperty('--off',(d?pw:0)+'px');
   if(d!==dbl){dbl=d;const n=dbl?P.length/2:P.length;

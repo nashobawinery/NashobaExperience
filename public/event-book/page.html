@@ -8,7 +8,7 @@
 <meta property="og:description" content="The Pavilion, J’s Restaurant, the winery patio, the Distillery and the Terrace Bar, with menus and prices.">
 <meta property="og:image" content="https://nashobawinery.org/event-book/img/fallvines.jpg">
 <meta property="og:url" content="https://nashobawinery.org/private-events">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Source+Sans+3:wght@400;600;700&display=swap">
 <style>
 :root{color-scheme:light;--forest:#1e3d2f;--wine:#6b1f33;--ground:#fafbf7;--pale:#e8eee4;--ink:#25302a;--soft:#4a574f;--line:#cdd8c8}
@@ -31,8 +31,8 @@ a:focus-visible{outline:3px solid var(--wine);outline-offset:3px}
 </head>
 <body>
 <style>
-#nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;background:var(--forest);color:#fff;padding:0 clamp(16px,3vw,40px)}
-#links{flex:1;display:flex;gap:0;overflow-x:auto;scrollbar-width:none}
+#nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;background:var(--forest);color:#fff;padding:env(safe-area-inset-top,0) max(clamp(16px,3vw,40px),env(safe-area-inset-right,0px)) 0 max(clamp(16px,3vw,40px),env(safe-area-inset-left,0px))}
+#links{flex:1;display:flex;gap:0;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 #links a{white-space:nowrap;flex:none;padding:18px clamp(5px,.44vw,12px);text-decoration:none;font-size:clamp(14px,1.1vw,16px);border-bottom:3px solid #0000}
 #links a:hover,#links a[aria-current=true]{border-color:#fff}
 #nav .btn{flex:none;min-height:44px;padding:0 16px;font-size:16px}
@@ -42,7 +42,8 @@ a:focus-visible{outline:3px solid var(--wine);outline-offset:3px}
 #hero.why{grid-template-columns:1fr;min-height:min(780px,calc(100svh - 62px))}#hero.why>div{align-self:end;position:relative;z-index:1;width:100%;padding-top:42vh}#hero.why::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 72% 95% at 0 100%,#0f2018f2 35%,#0f201800)}
 #hero.why img{width:100%;object-position:50% 78%}#hero.why h1{font-size:clamp(56px,7vw,100px)}
 #hero .t{font-size:22px;max-width:36ch}
-@media(max-width:820px){#hero{grid-template-columns:1fr;min-height:0}#hero img,#hero.why img{position:static;width:100%;height:44svh;order:-1}#hero.why{min-height:0}#hero.why img{height:54svh;object-position:50% 60%}#hero.why>div{padding-top:32px}#hero.why::after{content:none}#hero>div{padding:36px 20px 44px}}
+@media(max-width:1024px){#hero{grid-template-columns:1fr;min-height:0}#hero img,#hero.why img{position:static;width:100%;height:44svh;order:-1}#hero.why{min-height:0}#hero.why img{height:min(54svh,520px);object-position:50% 60%}#hero.why>div{padding-top:32px}#hero.why::after{content:none}#hero>div{padding:36px 20px 44px}}
+@media(max-height:520px){#hero,#hero.why{min-height:0}#hero img,#hero.why img{height:22svh}#hero>div,#hero.why>div{padding:12px 20px 16px;gap:8px}#hero h1,#hero.why h1{font-size:clamp(30px,5.5vw,44px)}#hero .t{font-size:17px}.btns{margin-top:4px}#hero .btn{min-height:44px}}
 </style>
 <nav id="nav" aria-label="Private events" hidden><div id="links"></div><a class="btn" href="/celebrate" target="_blank" rel="noopener" data-book>Flip book</a></nav>
 <main id="main"><p style="padding:80px 24px;text-align:center" id="wait">Loading private events</p></main>
@@ -78,7 +79,7 @@ th:first-child,td:first-child{text-align:left;padding-left:0}
 .promo{background:var(--wine);color:#fff;text-align:center;padding:clamp(44px,6vw,80px) 24px;display:grid;gap:16px;justify-items:center}
 .promo h2{color:#fff}.promo .btn{background:#fff;color:var(--wine)}.promo .btn:hover{background:var(--pale)}
 .awards .in{max-width:1320px;margin:auto;gap:30px;justify-items:center;text-align:center}.awards .two{grid-template-columns:repeat(4,1fr);gap:28px;width:100%}.awards .big{font-size:clamp(44px,5vw,72px)}.awards .q,.awards .n{color:inherit}
-@media(max-width:820px){.awards .two{grid-template-columns:1fr 1fr}}
+@media(max-width:1024px){.awards .two{grid-template-columns:1fr 1fr}}
 .last{text-align:center;justify-items:center;padding-block:clamp(60px,8vw,120px)}.last p{font-size:20px}
 .ask{display:grid;grid-template-columns:1fr 1.15fr;max-width:1400px;margin:auto}
 form{display:grid;grid-template-columns:1fr 1fr;gap:18px 20px;align-content:start;padding:clamp(40px,5.5vw,84px) clamp(20px,5vw,80px) clamp(40px,5.5vw,84px) 0}
@@ -89,9 +90,9 @@ form .full{grid-column:1/-1}form button{border:0;font:600 18px 'Source Sans 3',A
 form .trap{position:absolute;left:-9999px}
 .sent{align-self:center;padding:clamp(40px,5.5vw,84px) clamp(20px,5vw,80px) clamp(40px,5.5vw,84px) 0;display:grid;gap:14px}.sent h2:focus{outline:none}
 .sent pre{margin:0;padding:18px;background:#fff;color:var(--ink);border-radius:4px;font:16px/1.45 'Source Sans 3',Arial,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere}
-@media(max-width:820px){.ask{grid-template-columns:1fr}form,.sent{padding:0 20px 44px}}
+@media(max-width:1024px){.ask{grid-template-columns:1fr}form,.sent{padding:0 20px 44px}body{font-size:17px}.split,.split:nth-of-type(even),.pair2{grid-template-columns:1fr}.split:nth-of-type(even) .pic{order:0}.pic{min-height:0;height:min(62vw,520px)}.pic.duo{height:min(120vw,720px)}.pic:not(.duo){height:min(88vw,560px)}.in{padding-block:36px}.pair2 .in+.in{padding-top:0}#cards{grid-template-columns:repeat(3,1fr);gap:16px}#places table{font-size:16px}#places :is(th,td):not(:first-child){padding-left:8px}#places th{font-size:14px}}
+@media(max-width:700px){#cards{grid-template-columns:1fr 1fr}#cards a:first-child{grid-column:1/-1}.pic{height:62vw}.pic.duo{height:120vw}.pic:not(.duo){height:88vw}#places table{font-size:15.5px}form{grid-template-columns:1fr}}
 @media(max-width:480px){form{grid-template-columns:1fr}}
-@media(max-width:820px){body{font-size:17px}.split,.split:nth-of-type(even),.pair2{grid-template-columns:1fr}.split:nth-of-type(even) .pic{order:0}.pic{min-height:0;height:62vw}.pic.duo{height:120vw}.pic:not(.duo){height:88vw}.in{padding-block:36px}.pair2 .in+.in{padding-top:0}#cards{grid-template-columns:1fr 1fr;gap:16px}#cards a:first-child{grid-column:1/-1}#places table{font-size:15.5px}#places :is(th,td):not(:first-child){padding-left:8px}#places th{font-size:14px}}
 </style>
 <script src="/event-book/blocks.js"></script>
 <script>

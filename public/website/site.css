@@ -217,6 +217,31 @@ abbr{font-size:14px;font-weight:600;text-decoration:none;color:var(--actp);margi
 .cards.three{grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))}
 .lost{min-height:50vh}
 
+/* OpenTable stays on this site. The official widget loads in the frame. */
+.otframe{display:block;width:min(100%,920px);height:560px;border:0;background:transparent;margin-inline:auto}
+.reserve .otframe{margin:8px auto 18px}
+@media(max-width:760px){.otframe{height:680px}}
+
+/* Shop */
+.shop{padding-bottom:var(--gap)}
+.shophead{margin-bottom:28px}.shophead h1{font-size:clamp(38px,4.6vw,66px)}.shophead .lead{margin-top:12px}
+.shopgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:28px 22px}
+.shopcard{display:flex;flex-direction:column;text-decoration:none;min-width:0}
+.shopcard .photo,.shop .acthead .photo,.cartline .photo{aspect-ratio:1;overflow:hidden;border-radius:var(--r);background:color-mix(in srgb,var(--ink) 6%,var(--ground))}
+.shopcard .photo img,.cartline .photo img{object-fit:contain;background:#fff}
+.shopcard .in{padding:14px 0 0}.shopcard h3{font-size:20px}.shopcard strong{display:block;margin-top:6px}
+.shopcard:hover h3{text-decoration:underline;text-underline-offset:5px}
+.nopic{width:100%;height:100%;min-height:180px;background:color-mix(in srgb,var(--ink) 8%,var(--ground))}
+.shop .pick select{min-height:50px;padding:10px 14px;border:1px solid var(--soft);border-radius:var(--r);background:none;width:min(360px,100%)}
+.cart{display:flex;flex-direction:column;gap:22px;margin:12px 0 28px}
+.cartline{display:grid;grid-template-columns:92px 1fr;gap:18px;align-items:start;padding-bottom:22px;border-bottom:1px solid var(--line)}
+.cartline h3{font-size:22px}.cartline p{margin:4px 0 0}
+.qty{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.qty button{min-width:44px;min-height:44px;border:1px solid var(--line);background:none;border-radius:var(--r)}
+.qty .more{border:0;min-width:0}
+.carttotal{font-size:22px;margin:0 0 18px}
+.top .btn.alt.small{margin-right:0}
+
 footer{background:var(--dark);color:var(--ondark);padding:64px var(--pad) 100px;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:34px;border-top:1px solid var(--gold)}
 footer b{font:var(--hw) 23px var(--head),serif;color:var(--gold)}footer p{margin:10px 0 0;font-size:16px}footer a{text-underline-offset:4px}footer .fine{grid-column:1/-1;color:inherit;max-width:none}
 .askfab{position:fixed;right:20px;bottom:20px;z-index:25;min-height:50px;padding:0 24px;border:1px solid var(--ground);border-radius:99px;background:var(--btn);color:var(--onbtn);font-weight:600;box-shadow:0 6px 22px rgba(0,0,0,.25)}
@@ -229,6 +254,7 @@ dialog.ask[open]{display:flex;flex-direction:column}dialog.ask::backdrop{backgro
 dialog.ask .askline{margin:0 18px;width:auto}dialog.ask .fine{margin:10px 22px 14px}
 
 @media(max-width:760px){
+ .top{gap:8px}.top .btn.small{min-height:40px;padding:6px 12px;font-size:14px}.brand b{font-size:18px}
  body{font-size:17px}.dates{flex-direction:column;align-items:stretch}.pick input{width:100%}
  .row{grid-template-columns:1fr 22px}.row .time{grid-column:1/-1;font-size:15px}
  .menu,.bottles{columns:1}.cards:not(.three){grid-auto-columns:84%}.brand span{display:none}.brand img{height:46px}

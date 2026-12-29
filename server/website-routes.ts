@@ -17,6 +17,7 @@ import { loadFeeds } from "./website-feeds";
 import { answer, askSetup } from "./website-ask";
 import { DesignError, lookAtSite, readAddress } from "./website-design";
 import { DESIGN_PROMPT, EDIT_PROMPT } from "./website-prompts";
+import { changeShopCart, sendShopCart, sendShopCatalog, sendShopProduct } from "./website-shop";
 
 const router = Router();
 const API = "/api/media/website";
@@ -248,6 +249,11 @@ router.get("/api/public/website/day", async (req, res) => {
 });
 
 const askSchema = z.object({ site: z.enum(["winery", "js"]), history: z.array(z.object({ me: z.boolean(), text: z.string().trim().min(1).max(1500) })).min(1).max(10).refine((h) => h[h.length - 1].me && h.every((t) => !t.me || t.text.length <= 500), "Please ask a shorter question") });
+router.get("/api/public/website/shop", sendShopCatalog);
+router.get("/api/public/website/shop/item/:handle", sendShopProduct);
+router.get("/api/public/website/shop/cart", sendShopCart);
+router.post("/api/public/website/shop/cart", changeShopCart);
+
 router.post("/api/public/website/ask", limitPerVisitor("website-ask", 20, 10), async (req, res) => {
   const sorry = "Sorry, I can’t answer just now. Please email support@nashobawinery.com.";
   try {
@@ -263,19 +269,30 @@ router.post("/api/public/website/ask", limitPerVisitor("website-ask", 20, 10), a
   }
 });
 
-// The pages themselves: /nashoba, /nashoba/tour, /js-restaurant, /js-restaurant/dinner and so on.
+// The pages themselves: /nashoba, /nashoba/tour, /nashoba/store, /js-restaurant, /js-restaurant/dinner and so on.
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+async function sendSitePage(req: Request, res: Response, place: "winery" | "js", id: string) {
+  const html = await readFile(path.join(process.cwd(), "public", "website", "index.html"), "utf8");
+  const c = await live().catch(() => null);
+  const shop = place === "winery" && (id === "store" || id.startsWith("store/"));
+  const reserve = place === "js" && id === "reserve";
+  const a = !shop && !reserve && c && Object.prototype.hasOwnProperty.call(c.activities, id) ? c.activities[id] : undefined;
+  const name = place === "js" ? "J’s Restaurant at Nashoba Winery" : "Nashoba Valley Winery | Bolton, Massachusetts";
+  const title = shop ? `Shop | ${name.split(" | ")[0]}` : reserve ? `Reserve a table | ${name.split(" | ")[0]}` : a ? `${a.title} | ${name.split(" | ")[0]}` : name;
+  const about = shop ? "Wines, spirits, beer, cider, gifts and more from Nashoba Valley Winery." : reserve ? (c?.text["js.reserve"] || "Reserve a table at J’s Restaurant.") : a?.short || c?.text[place === "js" ? "js.intro" : "home.intro"] || "";
+  const image = a?.photo.src || (place === "js" ? "/website/img/farmhouse.jpg" : "/website/img/aerialfall.jpg");
+  const pathId = shop || reserve ? id : id && a ? id : "";
+  const head = `<title>${esc(title)}</title>\n<meta name="description" content="${esc(about)}">\n<meta property="og:title" content="${esc(title)}">\n<meta property="og:description" content="${esc(about)}">\n<meta property="og:image" content="https://nashobawinery.org${esc(image)}">\n<link rel="canonical" href="https://nashobawinery.org${SITE_PATHS[place]}${pathId ? "/" + pathId : ""}">\n${c ? "" : '<meta name="robots" content="noindex">\n'}`;
+  res.set("Cache-Control", "no-cache").type("html").send(html.replace(/<title>[\s\S]*?(?=<meta name="viewport")/, () => head));
+}
 for (const place of ["winery", "js"] as const)
   router.get([SITE_PATHS[place], `${SITE_PATHS[place]}/:page`], async (req, res) => {
-    try {
-      const html = await readFile(path.join(process.cwd(), "public", "website", "index.html"), "utf8");
-      const c = await live().catch(() => null);
-      const id = String((req.params as Record<string, string>).page ?? ""), a = c && Object.prototype.hasOwnProperty.call(c.activities, id) ? c.activities[id] : undefined;
-      const name = place === "js" ? "J’s Restaurant at Nashoba Winery" : "Nashoba Valley Winery | Bolton, Massachusetts";
-      const title = a ? `${a.title} | ${name.split(" | ")[0]}` : name, about = a?.short || c?.text[place === "js" ? "js.intro" : "home.intro"] || "", image = a?.photo.src || (place === "js" ? "/website/img/farmhouse.jpg" : "/website/img/aerialfall.jpg");
-      const head = `<title>${esc(title)}</title>\n<meta name="description" content="${esc(about)}">\n<meta property="og:title" content="${esc(title)}">\n<meta property="og:description" content="${esc(about)}">\n<meta property="og:image" content="https://nashobawinery.org${esc(image)}">\n<link rel="canonical" href="https://nashobawinery.org${SITE_PATHS[place]}${id && a ? "/" + id : ""}">\n${c ? "" : '<meta name="robots" content="noindex">\n'}`;
-      res.set("Cache-Control", "no-cache").type("html").send(html.replace(/<title>[\s\S]*?(?=<meta name="viewport")/, () => head));
-    } catch (e) { fail(res, e, "Loading the page"); }
+    try { await sendSitePage(req, res, place, String((req.params as Record<string, string>).page ?? "")); }
+    catch (e) { fail(res, e, "Loading the page"); }
   });
+router.get("/nashoba/store/:item", async (req, res) => {
+  try { await sendSitePage(req, res, "winery", `store/${String(req.params.item || "")}`); }
+  catch (e) { fail(res, e, "Loading the page"); }
+});
 
 export default router;
