@@ -4,6 +4,8 @@ import {
   EVENT_NOTICE_RECIPIENTS,
   formatToastEventNotice,
   isToastPrivateFunction,
+  OPENTABLE_SIGN_IN,
+  openTableWarning,
   placeOfNotice,
   readToastEventNotice,
   type ToastNoticeMaps,
@@ -90,8 +92,27 @@ test("the notice includes every Toast detail staff need", () => {
     "Invoice",
     "Gratuity",
     "CREDIT",
+    "OpenTable reservations are still open",
+    "Please close OpenTable",
+    OPENTABLE_SIGN_IN,
   ]) {
     assert.match(mail.text, new RegExp(bit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.match(mail.html, new RegExp(bit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
+  assert.match(mail.subject, /Close OpenTable/);
+  assert.match(mail.html, /Sign in to OpenTable/);
+});
+
+test("a Pavilion booking does not ask staff to close OpenTable", () => {
+  const pavilion = {
+    ...order,
+    revenueCenter: { guid: "pav" },
+    table: { guid: "pav1" },
+    checks: [{ ...order.checks[0], selections: [{ displayName: "Pavilion Rental 3250", quantity: 1, price: 3250, modifiers: [] }] }],
+  };
+  const notice = readToastEventNotice(pavilion, { ...maps, centers: { pav: "Pavilion Beverages" }, tables: { pav1: "PAV1" } });
+  assert.ok(notice);
+  assert.equal(notice?.place, "The Pavilion");
+  assert.equal(openTableWarning(notice!), "");
+  assert.doesNotMatch(formatToastEventNotice(notice!).text, /OpenTable/);
 });

@@ -134,12 +134,22 @@ function checkBlocks(order: any): string[] {
   });
 }
 
+export const OPENTABLE_SIGN_IN = "https://guestcenter.opentable.com/login";
+
+export function openTableWarning(notice: ToastEventNotice): string {
+  if (notice.place !== "J’s Restaurant") return "";
+  const dateLabel = new Date(`${notice.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+  const when = notice.start >= "16:00" ? "this evening" : "lunch";
+  return `Warning: OpenTable reservations are still open for ${dateLabel} at ${when}. Please close OpenTable for this date so no reservations are booked.`;
+}
+
 export function formatToastEventNotice(notice: ToastEventNotice): { subject: string; html: string; text: string } {
   const { order, maps } = notice;
   const customer = customerOf(order);
   const guest = guestName(customer) || "Guest not named";
   const dateLabel = new Date(`${notice.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-  const subject = `New private function: ${notice.place} on ${dateLabel}${guest !== "Guest not named" ? ` for ${guest}` : ""}`;
+  const warning = openTableWarning(notice);
+  const subject = `${warning ? "Close OpenTable: " : ""}New private function: ${notice.place} on ${dateLabel}${guest !== "Guest not named" ? ` for ${guest}` : ""}`;
   const facts = rows([
     ["Place", notice.place],
     ["Event date", dateLabel],
@@ -170,6 +180,7 @@ export function formatToastEventNotice(notice: ToastEventNotice): { subject: str
   const checks = checkBlocks(order);
   const text = [
     "A new private function was booked in Toast and synced to the website calendar.",
+    ...(warning ? ["", warning, `Sign in to OpenTable: ${OPENTABLE_SIGN_IN}`] : []),
     "",
     ...facts.map(([label, value]) => `${label}: ${value}`),
     "",
@@ -186,6 +197,7 @@ export function formatToastEventNotice(notice: ToastEventNotice): { subject: str
     ${generateBrandedEmailHeader("New private function", `${notice.place} · ${dateLabel}`)}
     <div style="padding:24px 20px;font-family:Arial,sans-serif;color:#333;max-width:720px;margin:0 auto;background:#fff;">
       <p>A new private function was booked in Toast and synced to the website calendar. Every detail Toast has for this booking is below.</p>
+      ${warning ? `<p style="margin:0 0 18px;padding:14px 16px;background:#6b1f33;color:#fff;font-weight:700;border-radius:6px;">${escapeHtml(warning)}<br><a href="${OPENTABLE_SIGN_IN}" style="color:#fff;text-decoration:underline;">Sign in to OpenTable</a></p>` : ""}
       <table style="border-collapse:collapse;width:100%;">${htmlFacts}</table>
       <h3 style="color:#5C2535;">Items</h3>
       <ul>${htmlItems}</ul>
