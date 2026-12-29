@@ -235,6 +235,7 @@ abbr{font-size:14px;font-weight:600;text-decoration:none;color:var(--actp);margi
 /* OpenTable stays on this site. The official widget loads in the frame. */
 .otframe{display:block;width:min(100%,920px);height:560px;border:0;background:transparent;margin-inline:auto}
 .reserve .otframe{margin:8px auto 18px}
+.reservenote{width:min(100%,62ch);margin:0 auto 14px;font-size:17px;line-height:1.55}
 @media(max-width:760px){.otframe{height:680px}}
 
 /* Shop */

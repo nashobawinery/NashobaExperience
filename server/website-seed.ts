@@ -48,7 +48,7 @@ export const websiteSeed: WebsiteContent = {
     "js.kitchen": "From our kitchen", "js.kitchen.intro": "The menu changes with the season, so some plates here may not be on it today.",
     "js.story": "Our farmhouse", "js.story.text": "J’s opened in 1998, long before farm to table was a phrase. Executive Chef Matt Sciabarrasi has led the kitchen since 2014, with Sous Chef James Gross. Produce and herbs come from the farm and its neighbors.",
     "js.award": "USA Today’s 10Best Readers’ Choice Awards ranked J’s No. 3 among America’s winery restaurants in 2024, after top 10 finishes in 2017 and 2019.",
-    "js.know": "Before you come", "js.reserve": "Book up to 30 days ahead. Friday and Saturday dinners need a card, and we charge $5 a person if you cancel within 48 hours or don’t come.",
+    "js.know": "Before you come", "js.reserve": "Reservations can be booked up to 30 days ahead of today. When booking a reservation for Friday and Saturday dinner, we will request a credit card to hold the table. Nothing is charged at the time of making the reservation. However, if you cancel within 48 hours of your reservation time or simply do not show up for your reservation, a charge of $5.00 per person will be made at the time of cancellation or no-show.",
     "js.large": "Most of our tables seat up to 4. We take a few for 5 to 8 people, so book those early.", "js.allergies": "Email support@nashobawinery.com before your visit, and tell your server when you arrive.",
     "js.cake": "Please tell us when you book. We cut, plate and serve it for $4 a person.", "js.find": "92 Wattaquadock Hill Road, Bolton, MA 01740.",
     "js.private": "Have J’s to yourselves", "js.private.text": "Rehearsal dinners, showers and small weddings for up to 52 guests.",
@@ -85,7 +85,7 @@ export const websiteSeed: WebsiteContent = {
     days("taste1", "tasting", "winery", [0, 1, 2, 3], "11:30", "16:15"), days("taste2", "tasting", "winery", [4, 5, 6], "11:30", "17:15"),
     days("pav", "pavilion", "winery", [0, 6], "11:00", "16:30", WINTER), days("plates", "plates", "winery", [1, 2, 3, 4, 5], "11:00", "16:00", WINTER),
     days("tour1", "tour", "winery", [0, 6], "13:00", "14:00"), days("tour2", "tour", "winery", [0, 6], "15:00", "16:00"),
-    days("lunch", "lunch", "js", [3, 4, 5, 6], "11:30", "14:00"), days("dinner", "dinner", "js", [4, 5, 6], "17:00", "19:30"), days("brunch", "brunch", "js", [0], "10:00", "14:00"),
+    days("lunch", "lunch", "js", [3, 4, 5, 6], "11:30", "14:00"), days("dinner", "dinner", "js", [4, 5, 6], "17:00", "20:00"), days("brunch", "brunch", "js", [0], "10:00", "14:00"),
   ],
   holidays: { newyear: { winery: "ask", js: "closed" }, july4: { winery: "ask", js: "closed" }, thanksgivingeve: { winery: "ask", js: "closed" }, thanksgiving: { winery: "ask", js: "closed" }, christmaseve: { winery: "ask", js: "usual" }, christmas: { winery: "closed", js: "closed" }, newyearseve: { winery: "ask", js: "closed" } },
   closings: [{ id: "winter27", place: "js", from: "2026-12-30", to: "2027-01-10", reason: "winter break" }, { id: "nyd27", place: "winery", from: "2027-01-01", to: "2027-01-01", reason: "New Year’s Day" }],
@@ -95,13 +95,16 @@ Apple picking has finished for the season and is back next fall.
 Dogs: well-behaved dogs on a leash are welcome outdoors on the grounds. Only service dogs indoors, including the Pavilion.
 Loyalty: 1 point for each $10 spent on site, and 10 points is $5 off.
 Outside food is not permitted at The Knoll. Outside cakes are welcome at J's with notice, for $4 a person.
-J's: Friday and Saturday dinner reservations need a card, and $5 a person is charged for a no-show or for cancelling within 48 hours. All reservations are indoors; patio seats are offered on the day if the weather allows.
+J's: Reservations can be booked up to 30 days ahead. Friday and Saturday dinner reservations need a credit card to hold the table. Nothing is charged when the reservation is made. If the guest cancels within 48 hours or does not show up, $5.00 a person is charged. All reservations are indoors; patio seats are offered on the day if the weather allows.
 Private events: weddings and events in five places, up to 120 guests in the Pavilion and up to 52 at J's.
 Allergies: guests should email support@nashobawinery.com before visiting and tell their server.`,
   template: "estate",
   custom: [],
 };
 
+const OLD_JS_RESERVE = "Book up to 30 days ahead. Friday and Saturday dinners need a card, and we charge $5 a person if you cancel within 48 hours or don’t come.";
+const OLD_JS_FACTS = "J's: Friday and Saturday dinner reservations need a card, and $5 a person is charged for a no-show or for cancelling within 48 hours. All reservations are indoors; patio seats are offered on the day if the weather allows.";
+const NEW_JS_FACTS = "J's: Reservations can be booked up to 30 days ahead. Friday and Saturday dinner reservations need a credit card to hold the table. Nothing is charged when the reservation is made. If the guest cancels within 48 hours or does not show up, $5.00 a person is charged. All reservations are indoors; patio seats are offered on the day if the weather allows.";
 const OLD_TOUR = "Walk through the rooms where our wine is made and stored. Your guide explains each step from grape to glass, and pours five wines along the way.";
 const OLD_TOUR_FACTS = ["45 to 60 minutes, for up to 24 people", "Dress warmly, because the cellar is cold", "Guests under 21 and non-tasters pay a lower price on arrival", "No dogs on tours"];
 const OLD_TASTING = "Take a seat at our long wooden bar. A host pours eight tastings of your choice: wine, beer, hard cider or spirits, all made here. Ask anything you like, and take home the Nashoba glass.";
@@ -119,6 +122,9 @@ export function withVisitPages(c: WebsiteContent): WebsiteContent {
   }
   if (next.activities.tour && next.activities.tour.facts.join("\n") === OLD_TOUR_FACTS.join("\n")) next.activities.tour.facts = [...websiteSeed.activities.tour.facts];
   if (next.activities.tasting?.body === OLD_TASTING) next.activities.tasting.body = websiteSeed.activities.tasting.body;
+  if (next.text["js.reserve"] === OLD_JS_RESERVE) next.text["js.reserve"] = websiteSeed.text["js.reserve"];
+  if (next.facts.includes(OLD_JS_FACTS)) next.facts = next.facts.replace(OLD_JS_FACTS, NEW_JS_FACTS);
+  next.hours = next.hours.map((row) => row.activity === "dinner" && row.end === "19:30" ? { ...row, end: "20:00" } : row);
   for (const [k, m] of Object.entries(websiteSeed.menus)) {
     if (!next.menus[k]) next.menus[k] = structuredClone(m);
     else if (next.menus[k].url.startsWith("/api/toast/public/menu/")) next.menus[k] = { ...next.menus[k], url: m.url };

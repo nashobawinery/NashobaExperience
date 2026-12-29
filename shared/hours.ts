@@ -180,13 +180,21 @@ const weekText = (d: DayHours) => {
   if (d.foodStart !== d.start || d.foodEnd !== d.end) return `${open}\nFood ${clockOf(d.foodStart)} to ${clockOf(d.foodEnd)}`;
   return open;
 };
+const jsWeekText = (d: DayHours, dow: number) => {
+  if (!d.open) return "Closed";
+  const lastLunch = d.food && minsOf(d.foodEnd) <= 14 * 60 ? d.foodEnd : "14:00";
+  const lastDinner = d.food && minsOf(d.foodEnd) > 16 * 60 ? d.foodEnd : "20:00";
+  if (dow === 0) return `Brunch reservations ${clockOf(d.start)} to ${clockOf(lastLunch)}\nWe close at ${clockOf(d.end)}`;
+  if (minsOf(d.end) > 16 * 60) return `Lunch reservations ${clockOf(d.start)} to ${clockOf(lastLunch)}\nDinner reservations 5 pm to ${clockOf(lastDinner)}\nWe close at ${clockOf(d.end)}`;
+  return `Lunch reservations ${clockOf(d.start)} to ${clockOf(lastLunch)}\nWe close at ${clockOf(d.end)}`;
+};
 
 /** The usual week for one location, with matching days joined together. */
 export function weekFromBook(book: HoursBook, location: HoursLocation) {
   const order = [1, 2, 3, 4, 5, 6, 0], names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const out: { from: number; to: number; text: string }[] = [];
   for (const d of order) {
-    const text = weekText(book.week[location][d]), last = out[out.length - 1];
+    const text = location === "js" ? jsWeekText(book.week.js[d], d) : weekText(book.week[location][d]), last = out[out.length - 1];
     if (last?.text === text) last.to = d;
     else out.push({ from: d, to: d, text });
   }
@@ -368,7 +376,7 @@ export const hoursSeed: HoursBook = {
     winery: week([day(true, "11:00", "17:00", true, "11:00", "16:00"), day(true, "11:00", "17:00", true, "11:00", "16:00"), day(true, "11:00", "17:00", true, "11:00", "16:00"), day(true, "11:00", "17:00", true, "11:00", "16:00"), day(true, "11:00", "18:00", true, "11:00", "16:00"), day(true, "11:00", "18:00", true, "11:00", "16:30"), day(true, "11:00", "18:00", true, "11:00", "16:30")]),
     knoll: week([day(true, "11:00", "18:00", true, "11:00", "16:00"), day(false, "11:00", "18:00", false), day(false, "11:00", "18:00", false), day(false, "11:00", "18:00", false), day(true, "11:00", "18:00", true, "11:00", "16:00"), day(true, "11:00", "18:00", true, "11:00", "16:00"), day(true, "11:00", "18:00", true, "11:00", "16:00")]),
     pavilion: week([day(true, "11:00", "17:00", true, "11:00", "16:30"), day(false, "11:00", "17:00", false), day(false, "11:00", "17:00", false), day(false, "11:00", "17:00", false), day(false, "11:00", "17:00", false), day(false, "11:00", "17:00", false), day(true, "11:00", "17:00", true, "11:00", "16:30")]),
-    js: week([day(true, "10:00", "14:00", true, "10:00", "14:00"), day(false, "11:30", "14:00", false), day(false, "11:30", "14:00", false), day(true, "11:30", "14:00", true, "11:30", "14:00"), day(true, "11:30", "19:30", true, "11:30", "19:30"), day(true, "11:30", "19:30", true, "11:30", "19:30"), day(true, "11:30", "19:30", true, "11:30", "19:30")]),
+    js: week([day(true, "10:00", "15:30", true, "10:00", "14:00"), day(false, "11:30", "15:30", false), day(false, "11:30", "15:30", false), day(true, "11:30", "15:30", true, "11:30", "14:00"), day(true, "11:30", "22:30", true, "11:30", "20:00"), day(true, "11:30", "22:30", true, "11:30", "20:00"), day(true, "11:30", "22:30", true, "11:30", "20:00")]),
   },
   holidays: {
     newyear: closedAll, july4: closedAll, thanksgiving: closedAll, christmas: closedAll,
@@ -383,3 +391,16 @@ export const hoursSeed: HoursBook = {
     { id: "nye26", date: "2026-12-31", location: "winery", open: true, start: "11:00", end: "18:00", food: true, foodStart: "11:00", foodEnd: "16:00", note: "New Year’s Eve hours" },
   ],
 };
+
+const OLD_JS_WEEK = [
+  day(true, "10:00", "14:00", true, "10:00", "14:00"), day(false, "11:30", "14:00", false), day(false, "11:30", "14:00", false), day(true, "11:30", "14:00", true, "11:30", "14:00"),
+  day(true, "11:30", "19:30", true, "11:30", "19:30"), day(true, "11:30", "19:30", true, "11:30", "19:30"), day(true, "11:30", "19:30", true, "11:30", "19:30"),
+];
+
+const sameDay = (a: DayHours, b: DayHours) => a.open === b.open && a.start === b.start && a.end === b.end && a.food === b.food && a.foodStart === b.foodStart && a.foodEnd === b.foodEnd;
+
+/** If J’s still has the old single span that ended at the last dinner reservation, use reservation times and the real closing times. */
+export function withCurrentJsHours(book: HoursBook): HoursBook {
+  if (book.week.js.length !== OLD_JS_WEEK.length || book.week.js.some((d, i) => !sameDay(d, OLD_JS_WEEK[i]))) return book;
+  return { ...book, week: { ...book.week, js: hoursSeed.week.js } };
+}

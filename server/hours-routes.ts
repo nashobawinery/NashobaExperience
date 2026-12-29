@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { pool } from "./db";
 import { requireFeaturePermission } from "./rbac";
-import { applyHoursBook, closedNotice, dayHours, departmentHoursOn, hoursBookSchema, hoursSeed, keepOpenItems, type HoursBook } from "@shared/hours";
+import { applyHoursBook, closedNotice, dayHours, departmentHoursOn, hoursBookSchema, hoursSeed, keepOpenItems, withCurrentJsHours, type HoursBook } from "@shared/hours";
 import { isDate, nowInBolton } from "@shared/website-engine";
 import type { WebsiteContent } from "@shared/website";
 
@@ -32,7 +32,9 @@ export async function ensureHours(): Promise<void> {
 export async function loadHours(): Promise<HoursBook> {
   await ensureHours();
   const { rows } = await pool.query(`SELECT content FROM media_hours WHERE slug = 'main' LIMIT 1`);
-  return hoursBookSchema.parse(rows[0]?.content ?? hoursSeed);
+  const book = hoursBookSchema.parse(rows[0]?.content ?? hoursSeed), next = withCurrentJsHours(book);
+  if (next !== book) await pool.query(`UPDATE media_hours SET content = $1::jsonb, updated_at = NOW() WHERE slug = 'main'`, [JSON.stringify(next)]);
+  return next;
 }
 
 export async function withHours(c: WebsiteContent): Promise<WebsiteContent> {

@@ -126,7 +126,7 @@ export function createEngine(c: WebsiteContent, feeds: Pick<Feeds, "happenings">
     const out: { from: number; to: number; text: string }[] = [];
     for (const d of order) {
       const rows = c.hours.filter((r) => r.place === p && r.days.includes(d) && active(r, from));
-      const lines = p === "js" ? rows.map((r) => `${c.activities[r.activity].title.replace(/ at J’s$/, "")} ${span(mins(r.start), mins(r.end))}`) : rows.length ? [span(Math.min(...rows.map((r) => mins(r.start))), Math.max(...rows.map((r) => mins(r.end))))] : [];
+      const lines = p === "js" ? rows.map((r) => `${c.activities[r.activity].title.replace(/ at J’s$/, "").replace(/^Lunch$/, "Lunch reservations").replace(/^Dinner$/, "Dinner reservations").replace(/^Sunday brunch$/, "Brunch reservations")} ${span(mins(r.start), mins(r.end))}`) : rows.length ? [span(Math.min(...rows.map((r) => mins(r.start))), Math.max(...rows.map((r) => mins(r.end))))] : [];
       const text = lines.join("\n") || "Closed", last = out[out.length - 1];
       if (last?.text === text) last.to = d;
       else out.push({ from: d, to: d, text });

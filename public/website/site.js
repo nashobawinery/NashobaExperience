@@ -16,7 +16,8 @@
   const jsBooksHere = () => tableOnSite(D.activities.dinner?.link);
   const reserveGo = (label, cls = "btn") => jsBooksHere() ? inside("js", "reserve", label, cls) : out(D.activities.dinner?.link || HOLD.js, label, cls);
   const otFrame = () => `<iframe class="otframe" title="Reserve a table at J’s Restaurant" src="${esc(ROOT)}opentable.html"></iframe>`;
-  const reserveSection = () => jsBooksHere() ? `<section id="reserve" class="tint reserve"><div class="head"><div><h2>Reserve a table</h2><p>${t("text.js.reserve")}</p></div></div>${otFrame()}<p class="fine">If the form doesn’t load, <a href="${esc(HOLD.js)}" target="_blank" rel="noopener">open the reservation page</a>.</p></section>` : "";
+  const reserveNote = () => `<p class="reservenote">${t("text.js.reserve")}</p>`;
+  const reserveSection = () => jsBooksHere() ? `<section id="reserve" class="tint reserve"><div class="head"><div><h2>Reserve a table</h2></div></div>${otFrame()}${reserveNote()}<p class="fine">If the form doesn’t load, <a href="${esc(HOLD.js)}" target="_blank" rel="noopener">open the reservation page</a>.</p></section>` : "";
 
   /* ---------- Addresses ---------- */
   const where = () => {
@@ -279,8 +280,9 @@ ${highlights.length ? `<section class="highlights"><div class="head"><h2>Highlig
   }
   function reservePage() {
     return `<article class="act reserve"><a class="back" href="${esc(url("js"))}" data-in>← Back to J’s</a>
-<div class="shophead"><h1 tabindex="-1">Reserve a table</h1><p class="lead">${t("text.js.reserve")}</p></div>
+<div class="shophead"><h1 tabindex="-1">Reserve a table</h1></div>
 ${otFrame()}
+${reserveNote()}
 <p class="fine">If the form doesn’t load, <a href="${esc(HOLD.js)}" target="_blank" rel="noopener">open the reservation page</a>.</p></article>`;
   }
   /** Says when the activity runs on the chosen date, and offers the next days it runs. */
