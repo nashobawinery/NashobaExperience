@@ -112,9 +112,23 @@ async function getBook(): Promise<Book> {
   return book;
 }
 
+/** Old default wording still on a saved book picks up the public names. Staff edits stay as they are. */
+function withGuestNames(content: EventBookContent): EventBookContent {
+  const swap = (s: string) => s
+    .replaceAll("Weddings and private events in five places on our farm", "Weddings and Private Functions in five places on our farm")
+    .replaceAll("Five places for weddings and private events", "Five places for weddings and Private Functions");
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") return swap(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(content) as EventBookContent;
+}
+
 function toState(book: Book): EventBookState {
   return {
-    content: book.draftContent,
+    content: withGuestNames(book.draftContent),
     draftVersion: book.draftVersion,
     publishedAt: book.publishedAt ? new Date(book.publishedAt).toISOString() : null,
     publishedBy: book.publishedBy,
@@ -295,7 +309,7 @@ router.get("/api/public/event-book", async (_req, res) => {
   try {
     const book = await getBook();
     if (!book.publishedContent) return res.status(404).json({ error: "Not published yet" });
-    res.set("Cache-Control", "no-cache").json({ content: book.publishedContent });
+    res.set("Cache-Control", "no-cache").json({ content: withGuestNames(book.publishedContent) });
   } catch (e) {
     fail(res, e, "Loading the book");
   }

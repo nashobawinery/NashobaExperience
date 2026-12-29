@@ -13,7 +13,7 @@ export const eventBookSeed: EventBookContent = {
       },
       "script": "Nashoba Valley Winery",
       "title": "Celebrate at the winery",
-      "text": "Weddings and private events in five places on our farm"
+      "text": "Weddings and Private Functions in five places on our farm"
     },
     {
       "id": "blossom-couple",

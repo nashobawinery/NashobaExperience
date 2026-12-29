@@ -3,16 +3,17 @@ import { db } from "./db";
 import { resyLocations, resyPrivateEvents } from "@shared/schema";
 import type { PrivateHold } from "@shared/hours";
 import { getOrdersBulk, getRestaurants, toastApiRequest } from "./reactivation/toast-api";
+import { notifyNewToastEvents, type ToastNoticeMaps } from "./website-event-notice";
 
 const LOOKBACK_MONTHS = 12;
 const FULL_MS = 6 * 60 * 60_000;
 const RECENT_MS = 10 * 60_000;
 const RECENT_DAYS = 3;
 
-type ToastEvent = { guid: string; date: string; hold: PrivateHold };
+type ToastEvent = { guid: string; date: string; hold: PrivateHold | null; order: any };
 
 let wineryGuid = "";
-let centers: Record<string, string> = {};
+let maps: ToastNoticeMaps = { centers: {}, tables: {}, dining: {}, areas: {}, servers: {} };
 let events = new Map<string, ToastEvent>();
 let holds: Record<string, PrivateHold[]> = {};
 let ready = false;
@@ -55,27 +56,43 @@ function readEvent(order: any): ToastEvent | null {
   if (!order?.guid || order.voided || order.deleted) return null;
   if (!/invoice|catering/i.test(order.source || "")) return null;
   const items = itemsOf(order);
-  const revenue = centers[order.revenueCenter?.guid] || "";
+  const revenue = maps.centers[order.revenueCenter?.guid] || "";
   const hold = placeOf(order, items, revenue);
   const when = order.promisedDate || order.openedDate;
-  if (!hold || !when) return null;
-  return { guid: order.guid, date: boston(when).date, hold };
+  if (!when) return null;
+  return { guid: order.guid, date: boston(when).date, hold, order };
 }
 
 function rebuild() {
   const next: Record<string, PrivateHold[]> = {};
-  for (const event of Array.from(events.values())) (next[event.date] ||= []).push(event.hold);
+  for (const event of Array.from(events.values())) if (event.hold) (next[event.date] ||= []).push(event.hold);
   holds = next;
+}
+
+const named = (rows: any[], label: (row: any) => string) => Object.fromEntries((rows || []).map((row: any) => [row.guid, label(row)]).filter(([, name]) => name));
+
+async function loadMaps(guid: string) {
+  const [centers, tables, dining, areas, servers] = await Promise.all([
+    toastApiRequest("/config/v2/revenueCenters", guid).catch(() => []),
+    toastApiRequest("/config/v2/tables", guid).catch(() => []),
+    toastApiRequest("/config/v2/diningOptions", guid).catch(() => []),
+    toastApiRequest("/config/v2/serviceAreas", guid).catch(() => []),
+    toastApiRequest("/labor/v1/employees", guid).catch(() => []),
+  ]);
+  maps = {
+    centers: named(centers, (row) => row.name),
+    tables: named(tables, (row) => row.name),
+    dining: named(dining, (row) => row.name),
+    areas: named(areas, (row) => row.name),
+    servers: named(servers, (row) => [row.chosenName || row.firstName, row.lastName].filter(Boolean).join(" ")),
+  };
 }
 
 async function winery() {
   if (wineryGuid) return wineryGuid;
   const restaurants = await getRestaurants();
   wineryGuid = restaurants.find((r: any) => /Nashoba Valley Winery/i.test(r.restaurantName || r.name || ""))?.restaurantGuid || "";
-  if (wineryGuid) {
-    const rows = await toastApiRequest("/config/v2/revenueCenters", wineryGuid);
-    centers = Object.fromEntries((rows || []).map((c: any) => [c.guid, c.name]));
-  }
+  if (wineryGuid) await loadMaps(wineryGuid);
   return wineryGuid;
 }
 
@@ -99,7 +116,7 @@ async function scan(from: Date, to: Date, replace: boolean) {
           continue;
         }
         const event = readEvent(order);
-        if (event) next.set(order.guid, event);
+        if (event) next.set(order.guid, { ...event, order });
         else next.delete(order.guid);
       }
       if (orders.length < 100) break;
@@ -108,6 +125,9 @@ async function scan(from: Date, to: Date, replace: boolean) {
   }
   events = next;
   rebuild();
+  await notifyNewToastEvents(Array.from(events.values()).map((event) => event.order), maps).catch((error) => {
+    console.error("[Website] Toast private function notices failed:", error);
+  });
 }
 
 async function refreshToastHolds() {

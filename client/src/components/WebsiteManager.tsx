@@ -87,7 +87,7 @@ function PhotoDialog({ open, onClose, onPick, busy }: { open: boolean; onClose: 
 // ==================== Pages ====================
 
 type EventView = "page" | "why" | "book";
-const EVENT_PAGES: [EventView, string][] = [["page", "Weddings and private events"], ["why", "Why Nashoba"], ["book", "Flip book"]];
+const EVENT_PAGES: [EventView, string][] = [["page", "Private Functions"], ["why", "Why Nashoba"], ["book", "Flip book"]];
 const eventViewOf = (slug: string): EventView => slug === "why-nashoba" ? "why" : slug === "celebrate" ? "book" : "page";
 
 function PagesTab({ site, busy, save, setSite, onError, onEventsPage, onAskHours }: Shared & { onEventsPage?: (on: boolean) => void; onAskHours?: () => void }) {
@@ -145,7 +145,7 @@ function PagesTab({ site, busy, save, setSite, onError, onEventsPage, onAskHours
             <option value="js/">Home page</option>
             {jsPages.filter((k) => site.content.activities[k]).map((k) => <option key={k} value={`js/${k}`}>{site.content.activities[k].title}</option>)}
           </optgroup>
-          <optgroup label="Weddings and events">
+          <optgroup label="Private Functions">
             {EVENT_PAGES.map(([id, name]) => <option key={id} value={`events/${id}`}>{name}</option>)}
           </optgroup>
         </select>
@@ -477,7 +477,7 @@ export default function WebsiteManager({ onOpenHours }: { onOpenHours?: () => vo
 
   const busy = change.isPending || restore.isPending || publish.isPending;
   const shared = site && { site, busy, setSite, onError, save: (c: Change, done?: () => void) => change.mutate({ change: c, done }) };
-  const tabs = [["pages", "Pages"], ["templates", "Templates"], ["hours", "Hours and closings"], ["activities", "Activities"], ["settings", "Menus and Ask box"], ["events", "Weddings and events"]];
+  const tabs = [["pages", "Pages"], ["templates", "Templates"], ["hours", "Hours and closings"], ["activities", "Activities"], ["settings", "Menus and Ask box"], ["events", "Private Functions"]];
 
   return (
     <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v !== "pages") setPagesOnEvents(false); }} className="space-y-6">

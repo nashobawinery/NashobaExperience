@@ -49,7 +49,7 @@ ${outlook}`;
     { type: "function", function: { name: "whats_on", description: "What is open and happening at the winery and J's on one date.", parameters: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD" } }, required: ["date"] } } },
     { type: "function", function: { name: "menu", description: `A current menu with prices, diet marks and wine pairings. ${menuKeys.map((k) => `${k}: ${c.menus[k].name}, ${c.menus[k].place === "js" ? "J's" : "winery"}`).join(". ")}`, parameters: { type: "object", properties: { name: { type: "string", enum: menuKeys } }, required: ["name"] } } },
     { type: "function", function: { name: "drinks", description: "Search the bottle list by one word, such as dry, blueberry or gin. An empty search lists every name and price.", parameters: { type: "object", properties: { search: { type: "string" } }, required: ["search"] } } },
-    { type: "function", function: { name: "events", description: "All scheduled live music, special events and food trucks.", parameters: { type: "object", properties: {} } } },
+    { type: "function", function: { name: "events", description: "All scheduled live music, Public Events & Festivals, and food trucks. Private Functions are weddings and private gatherings.", parameters: { type: "object", properties: {} } } },
   ];
   const run = (name: string, args: any): unknown => {
     if (name === "whats_on") return isDate(args?.date) ? slim(args.date) : "Use a date like 2027-01-09";

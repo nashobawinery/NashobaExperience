@@ -54,6 +54,7 @@ import mediaFoodTruckRouter from "./media-food-truck-routes";
 import mediaEventsRouter from "./media-events-routes";
 import eventBookRouter, { ensureEventBook } from "./event-book-routes";
 import websiteRouter, { ensureWebsite } from "./website-routes";
+import { ensureToastEventNotices } from "./website-event-notice";
 import hoursRouter, { departmentClosedWhy, ensureHours, withDepartmentHours } from "./hours-routes";
 import quickbooksRouter, { initQuickBooksTokenRenewal } from "./quickbooks-routes";
 import googleReviewsRouter, { generateReviewDraft, handleInboundReviewReply, notifyNewReview, syncConnectedGoogleReviews } from "./google-reviews";
@@ -237,6 +238,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   try { await ensureWebsite(); } catch (err) { console.error("[DB] ensureWebsite failed:", err); }
   try { await ensureHours(); } catch (err) { console.error("[DB] ensureHours failed:", err); }
+  try { await ensureToastEventNotices(); } catch (err) { console.error("[DB] ensureToastEventNotices failed:", err); }
 
   try { await ensureToastMenuTextColumns(); } catch (err) { console.error("[DB] ensureToastMenuTextColumns failed:", err); }
 

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Celebrate at Nashoba</title>
-<meta name="description" content="Weddings and private events at Nashoba Valley Winery in Bolton, Massachusetts: venues, menus and prices.">
+<meta name="description" content="Private Functions at Nashoba Valley Winery in Bolton, Massachusetts: venues, menus and prices.">
 <meta property="og:title" content="Celebrate at Nashoba">
-<meta property="og:description" content="Weddings and private events at a working winery, distillery and brewery in Bolton, MA.">
+<meta property="og:description" content="Private Functions at a working winery, distillery and brewery in Bolton, MA.">
 <meta property="og:image" content="https://nashobawinery.org/event-book/img/fallvines.jpg">
 <meta property="og:url" content="https://nashobawinery.org/celebrate">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Pinyon+Script&family=Source+Sans+3:wght@400;600;700&display=swap">
@@ -200,7 +200,7 @@ const message=t=>{$('stage').innerHTML=`<p style="max-width:34ch;text-align:cent
 fetch(PREVIEW?'/api/media/event-book':'/api/public/event-book',{credentials:'same-origin'}).then(async r=>{
   if(r.ok)start((await r.json()).content);
   else if(PREVIEW)message('Please sign in to see the draft.');
-  else message(r.status===404?'Our event book is on its way. For weddings and private events, write to support@nashobawinery.com.':'The event book didn’t load. Please refresh, or write to support@nashobawinery.com.');
+  else message(r.status===404?'Our event book is on its way. For Private Functions, write to support@nashobawinery.com.':'The event book didn’t load. Please refresh, or write to support@nashobawinery.com.');
 }).catch(e=>{console.error(e);message('The event book didn’t load. Please refresh, or write to support@nashobawinery.com.')});
 }
 </script>

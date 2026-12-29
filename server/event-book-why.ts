@@ -138,7 +138,7 @@ const whyPages: EventBookPage[] = [
           "Wine, beer and spirits to taste",
           "Lunch or dinner at J’s Restaurant",
           "Live music on weekends",
-          "Five places for weddings and private events",
+          "Five places for weddings and Private Functions",
           "Views over Bolton and the hills beyond"
         ]
       }

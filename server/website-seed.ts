@@ -39,7 +39,7 @@ export const websiteSeed: WebsiteContent = {
     "jteaser.title": "Dinner at J’s", "jteaser.text": "Our farm-to-table restaurant is in the 1923 farmhouse. USA Today readers ranked it No. 3 among America’s winery restaurants in 2024.",
     "music.title": "Live music", "music.intro": "Free to enjoy. Tap a date to read about the band.",
     "drinks.title": "Find your bottle", "drinks.intro": "We make everything on this list. Prices are by the bottle or can at our shop.",
-    "events.title": "Weddings and events", "events.text": "Five places on the farm, from a lunch for 20 to a wedding for 120.",
+    "events.title": "Private Functions", "events.text": "Five places on the farm, from a lunch for 20 to a wedding for 120.",
     "visit.title": "Plan your visit", "visit.find": "100 Wattaquadock Hill Road, Bolton, MA 01740. About a mile west of Route 495. Parking is free, and there’s no entrance fee.",
     "visit.dogs": "Well-behaved dogs on a leash are welcome outdoors. Only service dogs can come inside.", "visit.rewards": "Earn a point for every $10 you spend here. Ten points take $5 off.", "visit.apples": "Finished for the season. See you in the orchard next fall.",
     "js.title": "A table in the farmhouse", "js.intro": "Farm-to-table cooking in a restored 1923 farmhouse, with wine, beer and spirits made on the same farm.",
@@ -96,12 +96,14 @@ Dogs: well-behaved dogs on a leash are welcome outdoors on the grounds. Only ser
 Loyalty: 1 point for each $10 spent on site, and 10 points is $5 off.
 Outside food is not permitted at The Knoll. Outside cakes are welcome at J's with notice, for $4 a person.
 J's: Reservations can be booked up to 30 days ahead. Friday and Saturday dinner reservations need a credit card to hold the table. Nothing is charged when the reservation is made. If the guest cancels within 48 hours or does not show up, $5.00 a person is charged. All reservations are indoors; patio seats are offered on the day if the weather allows.
-Private events: weddings and events in five places, up to 120 guests in the Pavilion and up to 52 at J's.
+Private Functions: weddings and private gatherings in five places, up to 120 guests in the Pavilion and up to 52 at J's. Public Events & Festivals are days open to everyone, such as Sip and Shop.
 Allergies: guests should email support@nashobawinery.com before visiting and tell their server.`,
   template: "estate",
   custom: [],
 };
 
+const OLD_PRIVATE_FACTS = "Private events: weddings and events in five places, up to 120 guests in the Pavilion and up to 52 at J's.";
+const NEW_PRIVATE_FACTS = "Private Functions: weddings and private gatherings in five places, up to 120 guests in the Pavilion and up to 52 at J's. Public Events & Festivals are days open to everyone, such as Sip and Shop.";
 const OLD_JS_RESERVE = "Book up to 30 days ahead. Friday and Saturday dinners need a card, and we charge $5 a person if you cancel within 48 hours or don’t come.";
 const OLD_JS_FACTS = "J's: Friday and Saturday dinner reservations need a card, and $5 a person is charged for a no-show or for cancelling within 48 hours. All reservations are indoors; patio seats are offered on the day if the weather allows.";
 const NEW_JS_FACTS = "J's: Reservations can be booked up to 30 days ahead. Friday and Saturday dinner reservations need a credit card to hold the table. Nothing is charged when the reservation is made. If the guest cancels within 48 hours or does not show up, $5.00 a person is charged. All reservations are indoors; patio seats are offered on the day if the weather allows.";
@@ -124,6 +126,8 @@ export function withVisitPages(c: WebsiteContent): WebsiteContent {
   if (next.activities.tasting?.body === OLD_TASTING) next.activities.tasting.body = websiteSeed.activities.tasting.body;
   if (next.text["js.reserve"] === OLD_JS_RESERVE) next.text["js.reserve"] = websiteSeed.text["js.reserve"];
   if (next.facts.includes(OLD_JS_FACTS)) next.facts = next.facts.replace(OLD_JS_FACTS, NEW_JS_FACTS);
+  if (next.text["events.title"] === "Weddings and events") next.text["events.title"] = websiteSeed.text["events.title"];
+  if (next.facts.includes(OLD_PRIVATE_FACTS)) next.facts = next.facts.replace(OLD_PRIVATE_FACTS, NEW_PRIVATE_FACTS);
   next.hours = next.hours.map((row) => row.activity === "dinner" && row.end === "19:30" ? { ...row, end: "20:00" } : row);
   for (const [k, m] of Object.entries(websiteSeed.menus)) {
     if (!next.menus[k]) next.menus[k] = structuredClone(m);

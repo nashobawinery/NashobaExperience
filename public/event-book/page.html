@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Private events at Nashoba Valley Winery</title>
-<meta name="description" content="Weddings and private events at Nashoba Valley Winery in Bolton, Massachusetts: five places, with menus and prices.">
-<meta property="og:title" content="Private events at Nashoba Valley Winery">
+<title>Private Functions at Nashoba Valley Winery</title>
+<meta name="description" content="Private Functions at Nashoba Valley Winery in Bolton, Massachusetts: five places, with menus and prices.">
+<meta property="og:title" content="Private Functions at Nashoba Valley Winery">
 <meta property="og:description" content="The Pavilion, J’s Restaurant, the winery patio, the Distillery and the Terrace Bar, with menus and prices.">
 <meta property="og:image" content="https://nashobawinery.org/event-book/img/fallvines.jpg">
 <meta property="og:url" content="https://nashobawinery.org/private-events">
@@ -13,7 +13,7 @@
 <style>
 :root{color-scheme:light;--forest:#1e3d2f;--wine:#6b1f33;--ground:#fafbf7;--pale:#e8eee4;--ink:#25302a;--soft:#4a574f;--line:#cdd8c8}
 *{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:76px;scroll-behavior:smooth}
+html{scroll-padding-top:calc(var(--navh, 108px) + 8px);scroll-behavior:smooth}
 body{margin:0;background:var(--ground);color:var(--ink);font:18px/1.5 'Source Sans 3',Arial,sans-serif;overflow-x:clip}
 h1,h2,h3,p,ul{margin:0}
 h1,h2{font-family:'Cormorant Garamond',Georgia,serif;font-weight:600;line-height:1.05;color:var(--forest);text-wrap:balance}
@@ -31,22 +31,25 @@ a:focus-visible{outline:3px solid var(--wine);outline-offset:3px}
 </head>
 <body>
 <style>
-#nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;background:var(--forest);color:#fff;padding:env(safe-area-inset-top,0) max(clamp(16px,3vw,40px),env(safe-area-inset-right,0px)) 0 max(clamp(16px,3vw,40px),env(safe-area-inset-left,0px))}
-#links{flex:1;display:flex;gap:0;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-#links a{white-space:nowrap;flex:none;padding:18px clamp(5px,.44vw,12px);text-decoration:none;font-size:clamp(14px,1.1vw,16px);border-bottom:3px solid #0000}
+#nav{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;background:var(--forest);color:#fff;padding:calc(8px + env(safe-area-inset-top,0)) max(clamp(16px,3vw,40px),env(safe-area-inset-right,0px)) 8px max(clamp(16px,3vw,40px),env(safe-area-inset-left,0px))}
+#links{display:flex;flex-wrap:wrap;align-items:center;gap:0 2px;overflow:visible}
+#links div{display:contents}
+@media(min-width:1100px){#links{display:grid;gap:0}#links div{display:flex;flex-wrap:wrap;align-items:center;gap:0 2px}}
+#links a{white-space:nowrap;flex:none;padding:8px clamp(6px,.5vw,12px);text-decoration:none;font-size:clamp(14px,1.1vw,16px);border-bottom:3px solid #0000}
 #links a:hover,#links a[aria-current=true]{border-color:#fff}
 #nav .btn{flex:none;min-height:44px;padding:0 16px;font-size:16px}
-#hero{position:relative;display:grid;grid-template-columns:1.15fr 1fr;min-height:min(660px,calc(100svh - 62px));background:var(--forest);color:var(--ground)}
+#hero{position:relative;display:grid;grid-template-columns:1.15fr 1fr;min-height:min(660px,calc(100svh - var(--navh, 108px)));background:var(--forest);color:var(--ground)}
 #hero>div{align-self:center;padding:56px clamp(20px,5vw,80px);display:grid;gap:18px}
 #hero h1{color:inherit}#hero img{position:absolute;top:0;right:0;width:46.5%;height:100%}
-#hero.why{grid-template-columns:1fr;min-height:min(780px,calc(100svh - 62px))}#hero.why>div{align-self:end;position:relative;z-index:1;width:100%;padding-top:42vh}#hero.why::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 72% 95% at 0 100%,#0f2018f2 35%,#0f201800)}
+#hero.why{grid-template-columns:1fr;min-height:min(780px,calc(100svh - var(--navh, 108px)))}#hero.why>div{align-self:end;position:relative;z-index:1;width:100%;padding-top:42vh}#hero.why::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 72% 95% at 0 100%,#0f2018f2 35%,#0f201800)}
 #hero.why img{width:100%;object-position:50% 78%}#hero.why h1{font-size:clamp(56px,7vw,100px)}
 #hero .t{font-size:22px;max-width:36ch}
+@media(max-width:720px){#nav{grid-template-columns:1fr}#nav .btn{justify-self:start}}
 @media(max-width:1024px){#hero{grid-template-columns:1fr;min-height:0}#hero img,#hero.why img{position:static;width:100%;height:44svh;order:-1}#hero.why{min-height:0}#hero.why img{height:min(54svh,520px);object-position:50% 60%}#hero.why>div{padding-top:32px}#hero.why::after{content:none}#hero>div{padding:36px 20px 44px}}
 @media(max-height:520px){#hero,#hero.why{min-height:0}#hero img,#hero.why img{height:22svh}#hero>div,#hero.why>div{padding:12px 20px 16px;gap:8px}#hero h1,#hero.why h1{font-size:clamp(30px,5.5vw,44px)}#hero .t{font-size:17px}.btns{margin-top:4px}#hero .btn{min-height:44px}}
 </style>
-<nav id="nav" aria-label="Private events" hidden><div id="links"></div><a class="btn" href="/celebrate" target="_blank" rel="noopener" data-book>Flip book</a></nav>
-<main id="main"><p style="padding:80px 24px;text-align:center" id="wait">Loading private events</p></main>
+<nav id="nav" aria-label="Private Functions" hidden><div id="links"></div><a class="btn" href="/celebrate" target="_blank" rel="noopener" data-book>Flip book</a></nav>
+<main id="main"><p style="padding:80px 24px;text-align:center" id="wait">Loading…</p></main>
 <style>
 .in{display:grid;gap:18px;align-content:center;padding:clamp(40px,5.5vw,84px) clamp(20px,5vw,80px)}
 .split{display:grid;grid-template-columns:1fr 1.15fr}
@@ -100,6 +103,10 @@ form .trap{position:absolute;left:-9999px}
 const q=new URLSearchParams(location.search),PREVIEW=q.get('preview')==='draft',$=i=>document.getElementById(i);
 // The same file serves the separate promotional page at /why-nashoba, which shows only the pages marked site: "why".
 const WHY=/\/why-nashoba\/?$/.test(location.pathname);
+if(WHY)$('nav').setAttribute('aria-label','Why Nashoba');
+const navOffset=()=>($('nav')?.offsetHeight||108)+8;
+const setNavHeight=()=>{document.documentElement.style.setProperty('--navh',`${$('nav')?.offsetHeight||108}px`)};
+addEventListener('resize',setNavHeight);
 const isPhoto=p=>p&&(p.kind==='photo'||p.kind==='two-photos'),body=p=>p.blocks.map(b=>B[b.type]?B[b.type](b):'').join('');
 const pic=p=>p.kind==='photo'?`<figure class="pic" data-p="${esc(p.id)}">${img(p.photo)}${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`:`<figure class="pic duo" data-p="${esc(p.id)}">${p.photos.map(x=>img(x)).join('')}</figure>`;
 const words=(p,c='')=>`<div class="in ${c}" id="${esc(p.id)}" data-p="${esc(p.id)}">${body(p)}</div>`;
@@ -125,7 +132,7 @@ const FORM=`<form id="ask" novalidate>
 function ticket(f){
   const v=n=>f.elements[n].value.trim(),guests=v('guests')&&(/^\d+$/.test(v('guests'))?`${v('guests')} guests`:v('guests'));
   const lines=[['Event',v('event')],['Place',v('place')],['Date',v('date')],['Guests',v('guests')],['Phone',v('phone')]].filter(x=>x[1]).map(x=>x.join(': '));
-  return {name:v('name'),email:v('email'),subject:'Private event: '+[v('event'),v('date'),guests].filter(Boolean).join(', '),
+  return {name:v('name'),email:v('email'),subject:'Private Function: '+[v('event'),v('date'),guests].filter(Boolean).join(', '),
     initialMessage:lines.join('\n')+(v('message')?`\n\n${v('message')}`:''),metadata:{phone:v('phone')||undefined,source:WHY?'why_nashoba':'private_events'}};
 }
 function wireForm(){
@@ -141,10 +148,10 @@ function wireForm(){
         if(!r.ok){const e=new Error('Support answered '+r.status);if(r.status===400||r.status===429)e.say=(await r.json().catch(()=>({}))).message;throw e}
       }
       const d=document.createElement('div');d.className='sent';
-      d.innerHTML=TEST?`<h2 tabindex="-1">The form works</h2><p>This is a preview, so nothing was sent. The support ticket would read:</p><pre><b>${esc(t.subject)}</b>\n${esc(t.name)}, ${esc(t.email)}\nFrom: ${WHY?'Why Nashoba':'Private Events'} page\n\n${esc(t.initialMessage)}</pre>`
+      d.innerHTML=TEST?`<h2 tabindex="-1">The form works</h2><p>This is a preview, so nothing was sent. The support ticket would read:</p><pre><b>${esc(t.subject)}</b>\n${esc(t.name)}, ${esc(t.email)}\nFrom: ${WHY?'Why Nashoba':'Private Functions'} page\n\n${esc(t.initialMessage)}</pre>`
         :`<h2 tabindex="-1">Thank you, ${esc(t.name)}</h2><p>We have your message and will reply to <b>${esc(t.email)}</b>, usually within 48 hours.</p><p>If you don’t see our confirmation email, check your spam folder.</p>`;
       f.replaceWith(d);d.querySelector('h2').focus({preventScroll:true});
-      const top=d.getBoundingClientRect().top;if(top<70||top>innerHeight-160)scrollTo({top:top+scrollY-90});
+      const top=d.getBoundingClientRect().top;if(top<navOffset()+8||top>innerHeight-160)scrollTo({top:top+scrollY-navOffset()});
     }catch(e){
       console.error(e);b.disabled=false;b.textContent='Send';oops.hidden=false;
       oops.textContent=e.say||'That didn’t send. Please try again, or email support@nashobawinery.com. What you typed is still here.';
@@ -155,7 +162,7 @@ function wireForm(){
 
 function start({pages:all}){
   const pages=all.filter(p=>(p.site==='why')===WHY),hasWhy=all.some(p=>p.site==='why');
-  if(!pages.length){$('wait').textContent='This page is on its way. For weddings and private events, write to support@nashobawinery.com.';return}
+  if(!pages.length){$('wait').textContent='This page is on its way. For Private Functions, write to support@nashobawinery.com.';return}
   const at=id=>pages.findIndex(p=>p.id===id),photoOf=i=>isPhoto(pages[i-1])?(pages[i-1].photo||pages[i-1].photos[0]):null;
   const out=[],askPage=pages.find(hasForm);
   for(let i=0;i<pages.length;i++){
@@ -178,17 +185,19 @@ function start({pages:all}){
   const lastPage=pages[pages.length-1],end=lastPage===askPage||lastPage?.align==='centered'?out.length-1:out.length;
   out.splice(end,0,promo);
   $('main').innerHTML=out.join('');
-  $('links').innerHTML=(!WHY&&hasWhy?'<a href="/why-nashoba">Why Nashoba?</a>':'')+pages.filter(p=>p.chapter).map(p=>`<a href="#${p.id==='places-and-prices'?'places':esc(p.id)}">${esc(p.chapter)}</a>`).join('');
+  const tabs=[...(!WHY&&hasWhy?['<a href="/why-nashoba">Why Nashoba?</a>']:[]),...pages.filter(p=>p.chapter).map(p=>`<a href="#${p.id==='places-and-prices'?'places':esc(p.id)}">${esc(p.chapter)}</a>`)];
+  const mid=Math.ceil(tabs.length/2);
+  $('links').innerHTML=`<div>${tabs.slice(0,mid).join('')}</div><div>${tabs.slice(mid).join('')}</div>`;
   if(WHY){const b=$('nav').querySelector('.btn');b.textContent='Places and prices';b.href='/private-events';b.removeAttribute('data-book');b.removeAttribute('target')}
-  $('nav').hidden=false;wireForm();
+  $('nav').hidden=false;wireForm();setNavHeight();
   if(PREVIEW)document.querySelectorAll('[data-book]').forEach(a=>a.href+='?preview=draft');
   // Menu links scroll this page only. The browser's own jump would also move the staff screen around it and hide the menu bar.
   document.addEventListener('click',e=>{
     const a=e.target.closest('a[href^="#"]'),el=a&&$(decodeURIComponent(a.hash.slice(1)));
     if(!el)return;
-    e.preventDefault();history.replaceState(null,'',a.hash);scrollTo({top:el.getBoundingClientRect().top+scrollY-62});
+    e.preventDefault();history.replaceState(null,'',a.hash);scrollTo({top:el.getBoundingClientRect().top+scrollY-navOffset()});
   });
-  const links=[...$('links').children],seen=new Set();
+  const links=[...$('links').querySelectorAll('a')],seen=new Set();
   let current='';
   const io=new IntersectionObserver(es=>{
     es.forEach(e=>e.isIntersecting?seen.add(e.target):seen.delete(e.target));
@@ -197,15 +206,15 @@ function start({pages:all}){
     const last=pages.findIndex(p=>p.id===ids[ids.length-1]);let c='';
     for(let k=0;k<=last;k++)if(pages[k].chapter)c=pages[k].id;
     if(c===current||last<0)return;current=c;
-    links.forEach(a=>{const on=a.hash==='#'+(c==='places-and-prices'?'places':c);a.setAttribute('aria-current',on);if(on)$('links').scrollTo({left:a.offsetLeft-$('links').offsetLeft-$('links').clientWidth/2+a.offsetWidth/2})});
+    links.forEach(a=>{const on=a.hash==='#'+(c==='places-and-prices'?'places':c);a.setAttribute('aria-current',on)});
   },{rootMargin:'-45% 0px -50% 0px'});
   document.querySelectorAll('[data-p]').forEach(e=>io.observe(e));
   const go=PREVIEW?q.get('page'):decodeURIComponent(location.hash.slice(1));
-  if(go&&go!=='cover'){const el=document.querySelector(`[data-p="${CSS.escape(go)}"],#${CSS.escape(go)}`);if(el)scrollTo({top:el.getBoundingClientRect().top+scrollY-61,behavior:'instant'})} // not scrollIntoView, which would also scroll the staff screen around this page
+  if(go&&go!=='cover'){const el=document.querySelector(`[data-p="${CSS.escape(go)}"],#${CSS.escape(go)}`);if(el)scrollTo({top:el.getBoundingClientRect().top+scrollY-navOffset(),behavior:'instant'})} // not scrollIntoView, which would also scroll the staff screen around this page
 }
 fetch(PREVIEW?'/api/media/event-book':'/api/public/event-book',{credentials:'same-origin'}).then(async r=>{
   if(r.ok)start((await r.json()).content);
-  else $('wait').textContent=PREVIEW?'Please sign in to see the draft.':'Our private events page is on its way. For weddings and private events, write to support@nashobawinery.com.';
+  else $('wait').textContent=PREVIEW?'Please sign in to see the draft.':'Our Private Functions page is on its way. Write to support@nashobawinery.com.';
 }).catch(e=>{console.error(e);$('wait').textContent='This page didn’t load. Please refresh, or write to support@nashobawinery.com.'});
 }
 </script>

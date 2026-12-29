@@ -63,14 +63,14 @@
 
   /* ---------- Shared parts ---------- */
   const NAV = {
-    winery: [["today", "What’s on"], ["taste", "Tastings and tours"], ["eat", "Eat"], ["music", "Music"], ["drinks", "Our drinks"], ["store", "Shop"], ["events", "Events"], ["visit", "Visit"]],
-    js: [["menus", "Menus"], ["today", "Hours"], ["kitchen", "Our kitchen"], ["story", "Our story"], ["know", "Before you come"], ["private", "Private events"]],
+    winery: [["today", "What’s on"], ["taste", "Tastings and tours"], ["eat", "Eat"], ["music", "Music"], ["special", "Public Events & Festivals"], ["drinks", "Our drinks"], ["store", "Shop"], ["events", "Private Functions"], ["visit", "Visit"]],
+    js: [["menus", "Menus"], ["today", "Hours"], ["kitchen", "Our kitchen"], ["story", "Our story"], ["know", "Before you come"], ["private", "Private Functions"]],
   };
   const nav = () => `<a class="skip" href="#main" data-skip>Skip to the page</a><header class="top"><a class="brand" href="${esc(url(site))}" data-in aria-label="${site === "js" ? "J’s Restaurant" : "Nashoba Valley Winery, Distillery, Brewery and home of J’s Restaurant"}, home"><img src="${ROOT}img/${site === "js" ? "jlogo" : "logo"}.png" alt="">${site === "js" ? "<span>at Nashoba Winery</span>" : "<span class=\"who\"><b>Nashoba Valley Winery</b><span>Distillery, Brewery and home of J’s Restaurant</span></span>"}</a>
 <button class="burger" aria-expanded="false" aria-controls="nav">Menu</button><nav id="nav" aria-label="Main">${NAV[site].map(([id, n]) => id === "store" ? `<a href="${esc(url("winery", "store"))}" data-in>${n}</a>` : `<a href="${esc(url(site))}" data-to="${id}">${n}</a>`).join("")}${site === "js" ? inside("winery", "", "The winery", "other") : inside("js", "", "J’s Restaurant", "other")}</nav>
 ${site === "js" ? reserveGo("Reserve", "btn small") : `${inside("winery", "store/cart", cart?.totalQuantity ? `Cart (${cart.totalQuantity})` : "Cart", "btn alt small")}<a class="btn small" href="${esc(url("winery", "tasting"))}" data-in>Book</a>`}</header>`;
   const notices = () => D.notices.map((n) => `<p class="notice">${esc(n)}</p>`).join("");
-  const foot = () => `<footer><div><b>Nashoba Valley Winery</b><p>100 Wattaquadock Hill Road<br>Bolton, MA 01740</p><p>${esc(D.status.winery.text)}</p></div><div><b>J’s Restaurant</b><p>92 Wattaquadock Hill Road<br>Bolton, MA 01740</p><p>${esc(D.status.js.text)}</p></div><div><b>Get in touch</b><p><a href="mailto:support@nashobawinery.com">support@nashobawinery.com</a></p><p>${inside("winery", "store", "Shop online", "")}</p><p>${out("/private-events", "Weddings and private events", "")}</p><p>${out("/why-nashoba", "Why Nashoba?", "")}</p></div><p class="fine">Tastings and alcohol are for guests 21 and over. Please choose a driver before you visit.</p></footer>
+  const foot = () => `<footer><div><b>Nashoba Valley Winery</b><p>100 Wattaquadock Hill Road<br>Bolton, MA 01740</p><p>${esc(D.status.winery.text)}</p></div><div><b>J’s Restaurant</b><p>92 Wattaquadock Hill Road<br>Bolton, MA 01740</p><p>${esc(D.status.js.text)}</p></div><div><b>Get in touch</b><p><a href="mailto:support@nashobawinery.com">support@nashobawinery.com</a></p><p>${inside("winery", "store", "Shop online", "")}</p><p>${out("/private-events", "Private Functions", "")}</p><p>${out("/why-nashoba", "Why Nashoba?", "")}</p></div><p class="fine">Tastings and alcohol are for guests 21 and over. Please choose a driver before you visit.</p></footer>
 <button class="askfab" data-ask>Ask us anything</button>`;
   const head = (h, p, extra = "") => `<div class="head"><div><h2>${t("text." + h)}</h2>${p ? `<p>${t("text." + p)}</p>` : ""}</div>${extra}</div>`;
   const arrows = `<div class="arrows"><button aria-label="Back">←</button><button aria-label="Forward">→</button></div>`;
@@ -150,7 +150,8 @@ ${closed}${notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}${js && p.
   const music = () => {
     const g = D.happenings.filter((h) => h.kind === "music").slice(0, 8), e = D.happenings.filter((h) => h.kind !== "music").slice(0, 6);
     const row = (h) => `<a class="gig" href="${esc(url("winery", h.id, h.date))}" data-in><span class="d">${fmt(h.date, { month: "short" })}<b>${+h.date.slice(8)}</b>${fmt(h.date, { weekday: "short" })}</span><span><strong>${esc(h.title.replace(/^Live music: /, ""))}</strong><small>${esc(from(h))}${h.where ? ", " + esc(h.where) : ""}</small></span></a>`;
-    return (e.length ? `<section id="special"><div class="head"><div><h2>Special events and food trucks</h2></div></div><div class="gigs">${e.map(row).join("")}</div></section>` : "") + (g.length ? `<section id="music">${head("music.title", "music.intro")}<div class="gigs">${g.map(row).join("")}</div></section>` : "");
+    const fest = `<section id="special"><div class="head"><div><h2>Public Events &amp; Festivals</h2><p>Festivals, Sip and Shop, and other days open to everyone.</p></div></div>${e.length ? `<div class="gigs">${e.map(row).join("")}</div>` : `<p class="note">No public events are listed just now. See What’s on for today’s hours and music.</p>`}</section>`;
+    return (g.length ? `<section id="music">${head("music.title", "music.intro")}<div class="gigs">${g.map(row).join("")}</div></section>` : "") + fest;
   };
   const grid = (rows) => `<dl class="facts">${rows.map(([h, k]) => `<div><dt>${h}</dt><dd>${t("text." + k)}</dd></div>`).join("")}</dl>`;
   const HOME = {
@@ -159,13 +160,13 @@ ${closed}${notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}${js && p.
       `<section id="taste">${head("taste.title", "taste.intro", arrows)}<div class="cards">${Object.keys(D.activities).filter((x) => !JSPAGES.includes(x) && x !== "plates" && x !== "knoll").map((x) => card(x)).join("")}</div></section>` +
       (D.activities.knoll ? `<section id="knoll"><div class="head"><div><h2>${t("activities.knoll.title")}</h2><p>${t("activities.knoll.short")}</p></div></div><div class="cards three">${card("knoll")}</div></section>` : "") +
       menus("eat", "eat.title", "eat.intro") + feature("jteaser", "jteaser", "jteaser.title", "jteaser.text", inside("js", "", "Visit J’s", "btn") + reserveGo("Reserve a table", "btn alt")) + music() + drinks() +
-      feature("events", "events", "events.title", "events.text", out("/private-events", "See places and prices") + out("/why-nashoba", "Why Nashoba?", "btn alt"), true) +
+      feature("events", "events", "events.title", "events.text", out("/private-events", "See Private Functions") + out("/why-nashoba", "Why Nashoba?", "btn alt"), true) +
       `<section id="visit" class="tint">${head("visit.title")}${farmHours()}${grid([["Find us", "visit.find"], ["Dogs", "visit.dogs"], ["Apple picking", "visit.apples"], ["Rewards", "visit.rewards"]])}${out("https://www.google.com/maps/search/?api=1&query=Nashoba+Valley+Winery+Bolton+MA", "Get directions", "btn alt")}</section>`,
     js: () => hero() + notices() + menus("menus", "js.menus", "js.menus.intro") + planner() + reserveSection() +
       `<section id="kitchen">${head("js.kitchen", "js.kitchen.intro", arrows)}<div class="cards shots">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<figure>${photo("k." + n)}${change("photo.k." + n)}<figcaption>${esc(D.photo["k." + n]?.alt)}</figcaption></figure>`).join("")}</div></section>` +
       feature("story", "js.story", "js.story", "js.story.text", `<p class="award">${t("text.js.award")}</p>`) +
       `<section id="know">${head("js.know")}${weekTable("js", "J’s hours")}${grid([["Reservations", "js.reserve"], ["Larger groups", "js.large"], ["Allergies", "js.allergies"], ["Bringing a cake", "js.cake"], ["Find us", "js.find"]])}</section>` +
-      feature("private", "js.private", "js.private", "js.private.text", out("/private-events", "See private events"), true),
+      feature("private", "js.private", "js.private", "js.private.text", out("/private-events", "See Private Functions"), true),
   };
 
   /* ---------- Shop: catalog and cart stay on this site, checkout goes to Shopify ---------- */
