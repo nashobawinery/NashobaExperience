@@ -301,7 +301,13 @@ function parseObjectPath(path: string): {
   };
 }
 
-async function signObjectURL({
+function useReplitSidecar(): boolean {
+  return Boolean(process.env.REPL_ID) &&
+    !process.env.GOOGLE_APPLICATION_CREDENTIALS &&
+    !process.env.REPL_DEPLOYMENT_ID;
+}
+
+async function signWithReplitSidecar({
   bucketName,
   objectName,
   method,
@@ -330,11 +336,35 @@ async function signObjectURL({
   );
   if (!response.ok) {
     throw new Error(
-      `Failed to sign object URL, errorcode: ${response.status}, ` +
-        `make sure you're running on Replit`
+      `Failed to sign object URL, errorcode: ${response.status}`
     );
   }
 
   const { signed_url: signedURL } = await response.json();
   return signedURL;
+}
+
+export async function signObjectURL({
+  bucketName,
+  objectName,
+  method,
+  ttlSec,
+}: {
+  bucketName: string;
+  objectName: string;
+  method: "GET" | "PUT" | "DELETE" | "HEAD";
+  ttlSec: number;
+}): Promise<string> {
+  if (useReplitSidecar()) {
+    return signWithReplitSidecar({ bucketName, objectName, method, ttlSec });
+  }
+
+  const action = method === "PUT" ? "write" : method === "DELETE" ? "delete" : "read";
+  const file = objectStorageClient.bucket(bucketName).file(objectName);
+  const [signedUrl] = await file.getSignedUrl({
+    version: "v4",
+    action,
+    expires: Date.now() + ttlSec * 1000,
+  });
+  return signedUrl;
 }

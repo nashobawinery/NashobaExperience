@@ -12,7 +12,7 @@ import {
 import { platformUsers } from "@shared/schema";
 import { setupPlatformAuthSystem, isPlatformAuthenticated, isPlatformAuthMode, requirePlatformRole } from "./platformAuth";
 import { encryptPassword, decryptPassword } from "./crypto";
-import { ObjectStorageService, objectStorageClient } from "./objectStorage";
+import { ObjectStorageService, objectStorageClient, signObjectURL } from "./objectStorage";
 import * as XLSX from "xlsx";
 import * as pdfParseModule from "pdf-parse";
 const pdfParse = (pdfParseModule as any).default || pdfParseModule;
@@ -4364,6 +4364,7 @@ ${JSON.stringify(featureCatalog.map(f => ({ name: f.name, path: f.path, descript
       const uploadUrl = await objectStorageService.getObjectEntityUploadURL();
       res.json({ uploadUrl });
     } catch (error) {
+      console.error("Error generating media library upload URL:", error);
       res.status(500).json({ message: error instanceof Error ? error.message : "Failed to generate upload URL" });
     }
   });
@@ -20999,41 +21000,3 @@ function parseObjectPath(path: string): {
   };
 }
 
-async function signObjectURL({
-  bucketName,
-  objectName,
-  method,
-  ttlSec,
-}: {
-  bucketName: string;
-  objectName: string;
-  method: "GET" | "PUT" | "DELETE" | "HEAD";
-  ttlSec: number;
-}): Promise<string> {
-  const REPLIT_SIDECAR_ENDPOINT = "http://127.0.0.1:1106";
-  const request = {
-    bucket_name: bucketName,
-    object_name: objectName,
-    method,
-    expires_at: new Date(Date.now() + ttlSec * 1000).toISOString(),
-  };
-  const response = await fetch(
-    `${REPLIT_SIDECAR_ENDPOINT}/object-storage/signed-object-url`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    }
-  );
-  if (!response.ok) {
-    throw new Error(
-      `Failed to sign object URL, errorcode: ${response.status}, ` +
-        `make sure you're running on Replit`
-    );
-  }
-
-  const { signed_url: signedURL } = await response.json();
-  return signedURL;
-}

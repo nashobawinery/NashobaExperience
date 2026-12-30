@@ -3,7 +3,7 @@ import { db } from "./db";
 import { contracts, contractDocuments, contractResponsibles, platformUsers } from "@shared/schema";
 import { eq, sql, desc, and, inArray } from "drizzle-orm";
 import { isPlatformAuthenticated, requirePlatformRole } from "./platformAuth";
-import { ObjectStorageService, objectStorageClient } from "./objectStorage";
+import { ObjectStorageService, objectStorageClient, signObjectURL } from "./objectStorage";
 import OpenAI from "openai";
 import { randomUUID } from "crypto";
 
@@ -209,25 +209,12 @@ router.post("/upload-url", isAuthenticated, async (_req, res) => {
     const fullPath = `${privateDir}/contracts/${uuid}`;
 
     const { bucketName, objectName } = parseObjectPath(fullPath);
-
-    const request = {
-      bucket_name: bucketName,
-      object_name: objectName,
+    const signed_url = await signObjectURL({
+      bucketName,
+      objectName,
       method: "PUT",
-      expires_at: new Date(Date.now() + 900 * 1000).toISOString(),
-    };
-    const response = await fetch(
-      "http://127.0.0.1:1106/object-storage/signed-object-url",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-      }
-    );
-    if (!response.ok) {
-      throw new Error(`Failed to sign URL: ${response.status}`);
-    }
-    const { signed_url } = await response.json();
+      ttlSec: 900,
+    });
     res.json({ uploadUrl: signed_url, objectPath: fullPath });
   } catch (error) {
     console.error("Error generating upload URL:", error);
@@ -480,23 +467,12 @@ router.get("/:id/documents/:docId/download-url", isAuthenticated, async (req, re
 
     const objectPath = doc[0].objectPath;
     const { bucketName, objectName } = parseObjectPath(objectPath);
-
-    const request = {
-      bucket_name: bucketName,
-      object_name: objectName,
+    const signed_url = await signObjectURL({
+      bucketName,
+      objectName,
       method: "GET",
-      expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
-    };
-    const response = await fetch(
-      "http://127.0.0.1:1106/object-storage/signed-object-url",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-      }
-    );
-    if (!response.ok) throw new Error("Failed to sign URL");
-    const { signed_url } = await response.json();
+      ttlSec: 3600,
+    });
     res.json({ downloadUrl: signed_url, fileName: doc[0].fileName });
   } catch (error) {
     res.status(500).json({ error: "Failed to generate download URL" });

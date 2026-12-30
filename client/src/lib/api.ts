@@ -580,7 +580,10 @@ export async function getMediaLibraryUploadUrl(): Promise<string> {
   const response = await fetch('/api/media-library/upload-url', {
     method: 'POST',
   });
-  if (!response.ok) throw new Error('Failed to get upload URL');
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { message?: string } | null;
+    throw new Error(body?.message || 'Failed to get upload URL');
+  }
   const data = await response.json();
   return data.uploadUrl;
 }

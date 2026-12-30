@@ -23,6 +23,7 @@ const CATEGORIES = [
   { value: 'backgrounds', label: 'Backgrounds' },
   { value: 'icons', label: 'Icons' },
   { value: 'events', label: 'Event Photos' },
+  { value: 'food pics', label: 'food pics' },
   { value: 'marketing', label: 'Marketing Materials' },
   { value: 'vineyard', label: 'Vineyard Photos' },
   { value: 'staff', label: 'Staff Photos' },

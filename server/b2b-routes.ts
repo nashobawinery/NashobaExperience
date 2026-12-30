@@ -42,6 +42,7 @@ import { generatePasswordResetEmail, generateAccessRequestEmail, generateWholesa
 import { substituteVariables, calculateSavingsVsTier1, calculateCommitmentProgress } from './email-template-variables';
 import { eq, and, gt, inArray, desc, sql } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
+import { signObjectURL } from './objectStorage';
 
 const router = Router();
 
@@ -7892,21 +7893,12 @@ router.post('/api/b2b/admin/purchase-orders/upload-url', requireB2bAdminOrSalesR
     const bucketName = pathParts[1];
     const objectName = pathParts.slice(2).join('/');
 
-    const request = {
-      bucket_name: bucketName,
-      object_name: objectName,
+    const signed_url = await signObjectURL({
+      bucketName,
+      objectName,
       method: 'PUT',
-      expires_at: new Date(Date.now() + 900 * 1000).toISOString(),
-    };
-    const response = await fetch('http://127.0.0.1:1106/object-storage/signed-object-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
+      ttlSec: 900,
     });
-    if (!response.ok) {
-      throw new Error(`Failed to sign URL: ${response.status}`);
-    }
-    const { signed_url } = await response.json();
     res.json({ uploadUrl: signed_url, objectPath: fullPath });
   } catch (error) {
     console.error('Error generating PO upload URL:', error);
@@ -7980,21 +7972,12 @@ router.get('/api/b2b/admin/purchase-orders/:id/download', requireB2bAdminOrSales
     const bucketName = pathParts[1];
     const objectName = pathParts.slice(2).join('/');
 
-    const request = {
-      bucket_name: bucketName,
-      object_name: objectName,
+    const signed_url = await signObjectURL({
+      bucketName,
+      objectName,
       method: 'GET',
-      expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
-    };
-    const response = await fetch('http://127.0.0.1:1106/object-storage/signed-object-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
+      ttlSec: 3600,
     });
-    if (!response.ok) {
-      throw new Error(`Failed to sign URL: ${response.status}`);
-    }
-    const { signed_url } = await response.json();
     res.json({ downloadUrl: signed_url });
   } catch (error) {
     console.error('Error generating PO download URL:', error);
