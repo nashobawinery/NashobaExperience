@@ -56,7 +56,10 @@ button:disabled{opacity:.35;cursor:default}
 .pg th:first-child,.pg td:first-child{text-align:left;padding-left:0}
 .pg .big{font:700 clamp(32px,9.5cqw,50px)/1.05 'Source Sans 3',Arial,sans-serif;color:var(--burg)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px}
-.full{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.full{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}
+.pg{position:relative}.shot{position:relative;display:block}
+.stack{position:relative}
+.stack .replace-photo[data-replace$="|1"]{top:calc(50% + 14px)}
 .cap{position:absolute;inset:auto 0 0;padding:70px 26px 24px;background:linear-gradient(#0000,#1c040ce0);color:#fff;font:600 clamp(25px,7cqw,36px)/1.05 'Cormorant Garamond',Georgia,serif}
 .wine{background:linear-gradient(150deg,#6a1730,#3b0a1a);color:#fff3da}
 .pg.wine h2,.pg.wine .big,.pg.wine h3{color:var(--gold)}.wine .n{color:#ecd3b0}
@@ -100,18 +103,21 @@ nav{position:relative;z-index:10;display:flex;justify-content:center;align-items
 <canvas id="fx" aria-hidden="true"></canvas>
 <audio id="aud" src="/event-book/jazz.mp3" loop preload="auto"></audio>
 <script src="/event-book/blocks.js"></script>
+<script src="/website/photo-replace.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i), still=matchMedia('(prefers-reduced-motion:reduce)');
 
 // Content comes from the server as data. Everything is escaped here, so nothing typed or written by AI can run as code.
-const q=new URLSearchParams(location.search),PREVIEW=q.get('preview')==='draft';
+const q=new URLSearchParams(location.search);let PREVIEW=q.get('preview')==='draft',EDIT=false,draftVersion=0;
 const frame='<div class="frame"></div>';
+const swap=path=>EDIT?`<button type="button" class="replace-photo" data-replace="${path}">Replace</button>`:'';
 function draw(p){
- if(p.kind==='cover')return['cover wine',img(p.photo,'full')+`<div class="t"><p class="script">${esc(p.script)}</p><h1 class="foil">${esc(p.title)}</h1><p>${esc(p.text)}</p></div>${frame}`];
- if(p.kind==='photo')return['',img(p.photo,'full')+(p.caption?`<div class="cap">${esc(p.caption)}</div>`:'')];
- if(p.kind==='two-photos')return['',`<div class="stack">${p.photos.map(x=>img(x)).join('')}</div>`];
- return[p.theme==='wine'?'wine':'',`<div class="in ${p.align==='middle'?'mid':p.align==='centered'?'ctr':''}">${p.blocks.map(b=>B[b.type]?B[b.type](b):'').join('')}</div>${p.align==='centered'?frame:''}`];
+ if(p.kind==='cover')return['cover wine',img(p.photo,'full')+swap(`${p.id}|photo`)+`<div class="t"><p class="script">${esc(p.script)}</p><h1 class="foil">${esc(p.title)}</h1><p>${esc(p.text)}</p></div>${frame}`];
+ if(p.kind==='photo')return['',img(p.photo,'full')+swap(`${p.id}|photo`)+(p.caption?`<div class="cap">${esc(p.caption)}</div>`:'')];
+ if(p.kind==='two-photos')return['',`<div class="stack">${p.photos.map((x,i)=>img(x)+swap(`${p.id}|photos|${i}`)).join('')}</div>`];
+ const blocks=p.blocks.map((b,bi)=>b.type==='photos'?(b.photos.length===1?`<span class="shot">${img(b.photos[0],'wide')}${swap(`${p.id}|block|${bi}|0`)}</span>`:`<div class="${b.photos.length===2?'pair':'strip'}">${b.photos.map((ph,i)=>`<span class="shot">${img(ph)}${swap(`${p.id}|block|${bi}|${i}`)}</span>`).join('')}</div>`):B[b.type]?B[b.type](b):'').join('');
+ return[p.theme==='wine'?'wine':'',`<div class="in ${p.align==='middle'?'mid':p.align==='centered'?'ctr':''}">${blocks}</div>${p.align==='centered'?frame:''}`];
 }
 function start(content){
 document.title=content.title;
@@ -164,7 +170,7 @@ addEventListener('keydown',e=>{if(e.target.id==='vol')return;if(e.key==='ArrowRi
 let sx=null,sy;stage.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY});
 stage.addEventListener('pointerup',e=>{if(sx===null)return;const dx=e.clientX-sx,dy=e.clientY-sy;sx=null;
   if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)){go(cur+(dx<0?1:-1));return}
-  if(Math.hypot(dx,dy)<8&&!e.target.closest('a')&&!getSelection().toString()){const r=book.getBoundingClientRect();if(cur===0)go(1);else if(e.clientX>r.left+r.width*(dbl?.5:.35))go(cur+1);else go(cur-1)}});
+  if(Math.hypot(dx,dy)<8&&!e.target.closest('a,button,[data-replace]')&&!getSelection().toString()){const r=book.getBoundingClientRect();if(cur===0)go(1);else if(e.clientX>r.left+r.width*(dbl?.5:.35))go(cur+1);else go(cur-1)}});
 stage.addEventListener('pointercancel',()=>sx=null);
 
 // Sound
@@ -197,11 +203,32 @@ if(PREVIEW){
 }
 }
 const message=t=>{$('stage').innerHTML=`<p style="max-width:34ch;text-align:center;font-size:20px">${t}</p>`;document.querySelector('nav').hidden=true;$('snd').parentElement.style.display='none'};
-fetch(PREVIEW?'/api/media/event-book':'/api/public/event-book',{credentials:'same-origin'}).then(async r=>{
+async function loadBook(){
+  if(!EDIT){
+    const ed=await fetch('/api/media/event-book/editor',{credentials:'same-origin'});
+    if(ed.ok){EDIT=true;PREVIEW=true;draftVersion=(await ed.json()).draftVersion||0}
+  }
+  const r=await fetch(PREVIEW?'/api/media/event-book':'/api/public/event-book',{credentials:'same-origin'});
   if(r.ok)start((await r.json()).content);
   else if(PREVIEW)message('Please sign in to see the draft.');
   else message(r.status===404?'Our event book is on its way. For Private Functions, write to support@nashobawinery.com.':'The event book didn’t load. Please refresh, or write to support@nashobawinery.com.');
-}).catch(e=>{console.error(e);message('The event book didn’t load. Please refresh, or write to support@nashobawinery.com.')});
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-replace]');
+  if(!b||!EDIT||!window.PhotoReplace)return;
+  e.preventDefault();e.stopPropagation();
+  const path=b.dataset.replace;
+  window.PhotoReplace.open(async item=>{
+    try{
+      const r=await fetch('/api/media/event-book/photo',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({draftVersion,path,image:window.PhotoReplace.srcOf(item),alt:window.PhotoReplace.altOf(item)})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(j.error||j.message||'The photo couldn’t be replaced.');
+      if(parent!==window)parent.postMessage({type:'event-book-saved'},location.origin);
+      location.reload();
+    }catch(err){alert(err.message||'The photo couldn’t be replaced.')}
+  });
+},true);
+loadBook().catch(e=>{console.error(e);message('The event book didn’t load. Please refresh, or write to support@nashobawinery.com.')});
 }
 </script>
 </body>

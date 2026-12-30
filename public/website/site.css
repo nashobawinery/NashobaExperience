@@ -141,7 +141,7 @@ section{padding:var(--gap) var(--pad)}
 .row{display:grid;grid-template-columns:150px 1fr 24px;gap:6px 20px;padding:15px 0;border-top:1px solid var(--linep);text-decoration:none;align-items:baseline}
 .row b{font-size:18px;font-weight:600}.row small{display:block;font-size:15px;color:var(--softp);line-height:1.5}.row em{font-style:normal;font-size:15px;font-weight:600;color:var(--actp);margin-left:10px}
 .row i{font-style:normal;transition:transform .2s}.row:hover b{text-decoration:underline;text-underline-offset:5px}.row:hover i{transform:translateX(5px)}
-.plan .photo{min-height:260px;overflow:hidden}
+.plan .photo{min-height:260px;overflow:hidden;position:relative}
 @media(min-width:900px){
  [data-today=split] .plan{grid-template-columns:5fr 7fr}[data-today=split] .plan img{position:sticky;top:0;max-height:900px}
  [data-today=band] .plan .photo{height:320px}[data-today=band] .plan .photo{border-radius:var(--r) var(--r) 0 0}[data-today=band] .prog{border-radius:0 0 var(--r) var(--r)}
@@ -183,7 +183,7 @@ section{padding:var(--gap) var(--pad)}
 [data-cards=overlay] .card .in{flex:none;padding:26px}[data-cards=overlay] .card .more{color:#fff}
 .shots figure{margin:0;position:relative}.shots img{aspect-ratio:4/5;height:auto;border-radius:var(--r)}.shots figcaption{margin-top:12px}
 .highlights{padding:0 var(--pad) var(--gap)}.highlights .cards{grid-auto-columns:minmax(300px,340px);justify-content:start}.highlights .shots figure{min-width:0}.highlights .shots img{aspect-ratio:4/3;height:auto}
-.photos img,.photo img,.stick img,.shots img{filter:none}
+.photos img,.photo img,.stick img,.shots img{filter:none;object-fit:cover;object-position:center}
 [data-photos=duotone] :is(.card,.feature,.plan,.shots) img{filter:sepia(.35) saturate(.75) contrast(1.04)}
 
 /* Photo with words */

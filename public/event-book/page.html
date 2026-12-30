@@ -19,7 +19,11 @@ h1,h2,h3,p,ul{margin:0}
 h1,h2{font-family:'Cormorant Garamond',Georgia,serif;font-weight:600;line-height:1.05;color:var(--forest);text-wrap:balance}
 h1{font-size:clamp(46px,6.4vw,84px)}h2{font-size:clamp(36px,4.2vw,56px)}
 h3{font-size:19px;line-height:1.3;color:var(--wine)}
-img{display:block;width:100%;object-fit:cover}
+img{display:block;width:100%;object-fit:cover;object-position:center}
+.shot{position:relative;display:block}
+#cards a{position:relative}
+.pic.duo .replace-photo[data-replace$="|1"]{top:calc(50% + 18px)}
+.replace-bar{position:sticky;top:0;z-index:40;background:#1f5fb8;color:#fff;padding:10px 16px;font:600 15px/1.4 system-ui,sans-serif;text-align:center}
 a{color:inherit}
 a:focus-visible{outline:3px solid var(--wine);outline-offset:3px}
 .btn{display:inline-flex;align-items:center;min-height:48px;padding:0 24px;border-radius:4px;font-weight:600;text-decoration:none;background:var(--wine);color:#fff}
@@ -39,6 +43,7 @@ a:focus-visible{outline:3px solid var(--wine);outline-offset:3px}
 #links a:hover,#links a[aria-current=true]{border-color:#fff}
 #nav .btn{flex:none;min-height:44px;padding:0 16px;font-size:16px}
 #hero{position:relative;display:grid;grid-template-columns:1.15fr 1fr;min-height:min(660px,calc(100svh - var(--navh, 108px)));background:var(--forest);color:var(--ground)}
+#hero .replace-photo{left:auto;right:14px}
 #hero>div{align-self:center;padding:56px clamp(20px,5vw,80px);display:grid;gap:18px}
 #hero h1{color:inherit}#hero img{position:absolute;top:0;right:0;width:46.5%;height:100%}
 #hero.why{grid-template-columns:1fr;min-height:min(780px,calc(100svh - var(--navh, 108px)))}#hero.why>div{align-self:end;position:relative;z-index:1;width:100%;padding-top:42vh}#hero.why::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 72% 95% at 0 100%,#0f2018f2 35%,#0f201800)}
@@ -98,23 +103,27 @@ form .trap{position:absolute;left:-9999px}
 @media(max-width:480px){form{grid-template-columns:1fr}}
 </style>
 <script src="/event-book/blocks.js"></script>
+<script src="/website/photo-replace.js"></script>
 <script>
 {
-const q=new URLSearchParams(location.search),PREVIEW=q.get('preview')==='draft',$=i=>document.getElementById(i);
+const q=new URLSearchParams(location.search);let PREVIEW=q.get('preview')==='draft',EDIT=false,draftVersion=0,BOOK=null;const $=i=>document.getElementById(i);
+const swap=path=>EDIT?`<button type="button" class="replace-photo" data-replace="${esc(path)}">Replace</button>`:'';
 // The same file serves the separate promotional page at /why-nashoba, which shows only the pages marked site: "why".
 const WHY=/\/why-nashoba\/?$/.test(location.pathname);
 if(WHY)$('nav').setAttribute('aria-label','Why Nashoba');
 const navOffset=()=>($('nav')?.offsetHeight||108)+8;
 const setNavHeight=()=>{document.documentElement.style.setProperty('--navh',`${$('nav')?.offsetHeight||108}px`)};
 addEventListener('resize',setNavHeight);
-const isPhoto=p=>p&&(p.kind==='photo'||p.kind==='two-photos'),body=p=>p.blocks.map(b=>B[b.type]?B[b.type](b):'').join('');
-const pic=p=>p.kind==='photo'?`<figure class="pic" data-p="${esc(p.id)}">${img(p.photo)}${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`:`<figure class="pic duo" data-p="${esc(p.id)}">${p.photos.map(x=>img(x)).join('')}</figure>`;
+const isPhoto=p=>p&&(p.kind==='photo'||p.kind==='two-photos');
+const photosHtml=(b,id,bi)=>b.photos.length===1?`<span class="shot">${img(b.photos[0],'wide')}${swap(`${id}|block|${bi}|0`)}</span>`:`<div class="${b.photos.length===2?'pair':'strip'}">${b.photos.map((p,i)=>`<span class="shot">${img(p)}${swap(`${id}|block|${bi}|${i}`)}</span>`).join('')}</div>`;
+const body=p=>p.blocks.map((b,bi)=>b.type==='photos'?photosHtml(b,p.id,bi):B[b.type]?B[b.type](b):'').join('');
+const pic=p=>p.kind==='photo'?`<figure class="pic" data-p="${esc(p.id)}">${img(p.photo)}${swap(`${p.id}|photo`)}${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`:`<figure class="pic duo" data-p="${esc(p.id)}">${p.photos.map((x,i)=>img(x)+swap(`${p.id}|photos|${i}`)).join('')}</figure>`;
 const words=(p,c='')=>`<div class="in ${c}" id="${esc(p.id)}" data-p="${esc(p.id)}">${body(p)}</div>`;
 const book='<a class="btn" href="/celebrate" target="_blank" rel="noopener" data-book>View the flip book</a>';
 const PLACES=['pavilion','js-restaurant','winery-patio','distillery','terrace-bar'];
 
 // The contact form. It goes into Customer Support as a ticket, through the same address the app's own contact form uses.
-const TEST=PREVIEW; // from the draft, nothing is sent
+let TEST=PREVIEW; // from the draft, nothing is sent
 const hasForm=p=>p?.blocks?.some(b=>b.type==='contact');
 const opts=a=>a.map(x=>`<option>${x}</option>`).join('');
 const FORM=`<form id="ask" novalidate>
@@ -163,14 +172,14 @@ function wireForm(){
 function start({pages:all}){
   const pages=all.filter(p=>(p.site==='why')===WHY),hasWhy=all.some(p=>p.site==='why');
   if(!pages.length){$('wait').textContent='This page is on its way. For Private Functions, write to support@nashobawinery.com.';return}
-  const at=id=>pages.findIndex(p=>p.id===id),photoOf=i=>isPhoto(pages[i-1])?(pages[i-1].photo||pages[i-1].photos[0]):null;
+  const at=id=>pages.findIndex(p=>p.id===id),photoOf=i=>{const p=pages[i-1];if(!isPhoto(p))return null;return p.kind==='photo'?{photo:p.photo,path:`${p.id}|photo`}:{photo:p.photos[0],path:`${p.id}|photos|0`}};
   const out=[],askPage=pages.find(hasForm);
   for(let i=0;i<pages.length;i++){
     const p=pages[i],n=pages[i+1];
-    if(p.kind==='cover')out.push(`<header id="hero"${WHY?' class="why"':''} data-p="${esc(p.id)}"><div><p class="script">${esc(p.script)}</p><h1>${esc(p.title)}</h1><p class="t">${esc(p.text)}</p><p class="btns">${WHY?`<a class="btn" href="/private-events">See places and prices</a>`:hasWhy?`<a class="btn" href="/why-nashoba">Why Nashoba?</a>`+book.replace('class="btn"','class="btn alt"'):book}${askPage?`<a class="btn alt" href="#${esc(askPage.id)}">Ask about a date</a>`:''}</p></div>${img(p.photo)}</header>`);
+    if(p.kind==='cover')out.push(`<header id="hero"${WHY?' class="why"':''} data-p="${esc(p.id)}"><div><p class="script">${esc(p.script)}</p><h1>${esc(p.title)}</h1><p class="t">${esc(p.text)}</p><p class="btns">${WHY?`<a class="btn" href="/private-events">See places and prices</a>`:hasWhy?`<a class="btn" href="/why-nashoba">Why Nashoba?</a>`+book.replace('class="btn"','class="btn alt"'):book}${askPage?`<a class="btn alt" href="#${esc(askPage.id)}">Ask about a date</a>`:''}</p></div>${img(p.photo)}${swap(`${p.id}|photo`)}</header>`);
     else if(isPhoto(p)&&n?.id==='places-and-prices')continue; // the comparison shows every place instead
     else if(p.id==='places-and-prices'){
-      const cards=PLACES.map(at).filter(k=>k>0&&photoOf(k)).map(k=>`<a href="#${esc(pages[k].id)}">${img(photoOf(k))}<span>${esc(pages[k].chapter||'')}</span></a>`).join('');
+      const cards=PLACES.map(at).filter(k=>k>0&&photoOf(k)).map(k=>{const shot=photoOf(k);return `<a href="#${esc(pages[k].id)}">${img(shot.photo)}${swap(shot.path)}<span>${esc(pages[k].chapter||'')}</span></a>`}).join('');
       out.push(`<section class="pale" id="places"><div class="in" data-p="${esc(p.id)}">${body(p).replace('<table>',`<div id="cards">${cards}</div><table>`)}</div></section>`);
     }
     else if(p===askPage)out.push(`<section class="wine"><div class="ask">${words(p,'top')}${FORM}</div></section>`);
@@ -184,7 +193,7 @@ function start({pages:all}){
   const promo=WHY?'':`<section class="promo"><h2>Turn the pages</h2><p>See it all as a book, with music.</p>${book}${why}</section>`;
   const lastPage=pages[pages.length-1],end=lastPage===askPage||lastPage?.align==='centered'?out.length-1:out.length;
   out.splice(end,0,promo);
-  $('main').innerHTML=out.join('');
+  $('main').innerHTML=(EDIT?`<p class="replace-bar">Replace any picture to choose a new one from the Media Library. The new photo keeps this page’s size and crop. Guests see it after you publish.</p>`:'')+out.join('');
   const tabs=[...(!WHY&&hasWhy?['<a href="/why-nashoba">Why Nashoba?</a>']:[]),...pages.filter(p=>p.chapter).map(p=>`<a href="#${p.id==='places-and-prices'?'places':esc(p.id)}">${esc(p.chapter)}</a>`)];
   const mid=Math.ceil(tabs.length/2);
   $('links').innerHTML=`<div>${tabs.slice(0,mid).join('')}</div><div>${tabs.slice(mid).join('')}</div>`;
@@ -212,10 +221,31 @@ function start({pages:all}){
   const go=PREVIEW?q.get('page'):decodeURIComponent(location.hash.slice(1));
   if(go&&go!=='cover'){const el=document.querySelector(`[data-p="${CSS.escape(go)}"],#${CSS.escape(go)}`);if(el)scrollTo({top:el.getBoundingClientRect().top+scrollY-navOffset(),behavior:'instant'})} // not scrollIntoView, which would also scroll the staff screen around this page
 }
-fetch(PREVIEW?'/api/media/event-book':'/api/public/event-book',{credentials:'same-origin'}).then(async r=>{
-  if(r.ok)start((await r.json()).content);
-  else $('wait').textContent=PREVIEW?'Please sign in to see the draft.':'Our Private Functions page is on its way. Write to support@nashobawinery.com.';
-}).catch(e=>{console.error(e);$('wait').textContent='This page didn’t load. Please refresh, or write to support@nashobawinery.com.'});
+async function loadBook(){
+  if(!EDIT){
+    const ed=await fetch('/api/media/event-book/editor',{credentials:'same-origin'});
+    if(ed.ok){EDIT=true;PREVIEW=true;TEST=true;draftVersion=(await ed.json()).draftVersion||0}
+  }
+  const r=await fetch(PREVIEW?'/api/media/event-book':'/api/public/event-book',{credentials:'same-origin'});
+  if(!r.ok){$('wait').textContent=PREVIEW?'Please sign in to see the draft.':'Our Private Functions page is on its way. Write to support@nashobawinery.com.';return}
+  BOOK=(await r.json()).content;start({pages:BOOK.pages});
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-replace]');
+  if(!b||!EDIT||!window.PhotoReplace)return;
+  e.preventDefault();e.stopPropagation();
+  const path=b.dataset.replace;
+  window.PhotoReplace.open(async item=>{
+    try{
+      const r=await fetch('/api/media/event-book/photo',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({draftVersion,path,image:window.PhotoReplace.srcOf(item),alt:window.PhotoReplace.altOf(item)})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(j.error||j.message||'The photo couldn’t be replaced.');
+      if(parent!==window)parent.postMessage({type:'event-book-saved'},location.origin);
+      location.reload();
+    }catch(err){alert(err.message||'The photo couldn’t be replaced.')}
+  });
+},true);
+loadBook().catch(e=>{console.error(e);$('wait').textContent='This page didn’t load. Please refresh, or write to support@nashobawinery.com.'});
 }
 </script>
 </body>

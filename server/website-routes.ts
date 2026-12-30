@@ -116,6 +116,11 @@ router.get(API, canView, async (_req, res) => {
   try { res.json(toState(await getSite())); } catch (e) { fail(res, e, "Loading the website"); }
 });
 
+/** Lets a signed-in editor replace photos on the website pages themselves. */
+router.get(`${API}/editor`, canEdit, async (_req, res) => {
+  try { res.json({ draftVersion: (await getSite()).draftVersion }); } catch (e) { fail(res, e, "Checking photo editing"); }
+});
+
 router.get(`${API}/history`, canView, async (_req, res) => {
   try {
     const v = mediaWebsiteVersions, site = await getSite();

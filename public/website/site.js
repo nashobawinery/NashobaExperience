@@ -3,9 +3,11 @@
 (function () {
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const q = new URLSearchParams(location.search), draft = q.get("preview") === "draft", edit = draft && q.get("edit") === "1" && window.parent !== window;
+  const q = new URLSearchParams(location.search), draft = q.get("preview") === "draft";
+  let edit = draft && q.get("edit") === "1" && window.parent !== window;
   const mini = q.get("mini") === "1", template = draft ? q.get("template") || "" : "", HASH = !!window.WEBSITE_HASH, ROOT = window.WEBSITE_ROOT ?? "/website/";
-  const API = draft ? "/api/media/website/preview" : "/api/public/website";
+  let API = draft ? "/api/media/website/preview" : "/api/public/website";
+  let draftVersion = 0, staffPage = false;
   const still = matchMedia("(prefers-reduced-motion:reduce)").matches || mini;
   let D, site = "winery", page = "", picked = "", tab = {}, group = "Fruit wine", all = false, timer, talk = [];
   const SHOP = "/api/public/website/shop", CARTKEY = "nashoba-shop-cart";
@@ -45,7 +47,7 @@
   const src = (s) => (s.startsWith("/website/") ? ROOT + s.slice(9) : s);
   const pic = (p, path, x = "") => `<img src="${esc(src(p.src))}" alt="${esc(p.alt)}" ${path && edit ? `data-p="${path}"` : ""} ${x}>`;
   const photo = (k, x = 'loading="lazy"') => (D.photo[k] ? pic(D.photo[k], "photo." + k, x) : "");
-  const change = (path) => (edit ? `<button class="swap" data-swap="${path}">Change photo</button>` : "");
+  const change = (path) => (edit || staffPage ? `<button type="button" class="swap" data-swap="${path}">Replace</button>` : "");
   const out = (link, label, cls = "btn") => (link ? link.startsWith("/") ? `<a class="${cls}" href="${esc(link)}" ${HASH ? 'target="_blank" rel="noopener"' : ""}>${label}</a>` : `<a class="${cls}" href="${esc(link)}" target="_blank" rel="noopener">${label}</a>` : "");
   const book = (id, cls) => { if (id === "shop") return inside("winery", "store", t("activities.shop.button") || "Shop online", cls); if (JSPAGES.includes(id) && tableOnSite(D.activities[id]?.link)) return inside("js", "reserve", t(`activities.${id}.button`) || "Reserve a table", cls); const a = D.activities[id]; return a?.link ? out(a.link, t(`activities.${id}.button`), cls) : ""; };
   const inside = (s, p, label, cls = "more", date = "") => `<a class="${cls}" href="${esc(url(s, p, date))}" data-in>${label}</a>`;
@@ -81,7 +83,7 @@ ${site === "js" ? reserveGo("Reserve", "btn small") : `${inside("winery", "store
 <div class="go">${js ? reserveGo("Reserve a table") + `<a class="btn alt" href="#" data-to="menus">See the menus</a>` : `<a class="btn" href="#" data-to="today">What’s happening today</a><a class="btn alt" href="#" data-to="today" data-pickday>Pick another day</a>`}</div>
 <p class="live ${s.open ? "on" : ""}">${esc(s.text)}</p>
 <form class="askline" data-askform><input aria-label="Ask a question" maxlength="400" placeholder="${js ? "Ask us: What’s vegetarian?" : "Ask us: Can I bring my dog?"}" autocomplete="off"><button>Ask</button></form></div>
-<div class="photos">${keys.map((k, i) => pic(D.photo[k], "photo." + k, `class="slide ${i ? "" : "on"}" ${i ? 'aria-hidden="true" loading="lazy"' : ""}`)).join("")}<button class="pause" aria-label="Pause the photos">❚❚</button>${edit ? `<div class="swaps">${keys.map((k, i) => `<button class="swap" data-swap="photo.${k}">Change photo ${i + 1}</button>`).join("")}</div>` : ""}</div></section>`;
+<div class="photos">${keys.map((k, i) => pic(D.photo[k], "photo." + k, `class="slide ${i ? "" : "on"}" ${i ? 'aria-hidden="true" loading="lazy"' : ""}`)).join("")}<button class="pause" aria-label="Pause the photos">❚❚</button>${edit || staffPage ? `<div class="swaps">${keys.map((k, i) => `<button type="button" class="swap" data-swap="photo.${k}">Replace photo ${i + 1}</button>`).join("")}</div>` : ""}</div></section>`;
   }
 
   /* ---------- What's happening ---------- */
@@ -112,7 +114,7 @@ ${site === "js" ? weekTable("js", "Our usual week") : ""}</section>`;
     const live = (i) => picked === t0 && D.now.min >= i.start && D.now.min < i.end;
     const key = js ? (p.js.open ? "js.room" : "js.3") : `${p.season === "winter" ? "fall" : p.season}.1`;
     const closed = alerts.length ? `<div class="closed"><p class="closed-h">${picked === t0 ? "Not open today" : "Not open on this date"}</p>${alerts.map((a) => `<p>${esc(a.text)}</p>`).join("")}</div>` : "";
-    box.innerHTML = `<div class="photo">${photo(key)}</div><div class="prog"><h3>${picked === t0 ? "Today, " : ""}${esc(p.label)}${picked.slice(0, 4) !== t0.slice(0, 4) ? ", " + picked.slice(0, 4) : ""}</h3>
+    box.innerHTML = `<div class="photo">${photo(key)}${change("photo." + key)}</div><div class="prog"><h3>${picked === t0 ? "Today, " : ""}${esc(p.label)}${picked.slice(0, 4) !== t0.slice(0, 4) ? ", " + picked.slice(0, 4) : ""}</h3>
 ${items.map((i) => `<a class="row" href="${esc(url(i.place === "js" ? "js" : "winery", i.happening ? i.happening.id : i.activity, picked))}" data-in><span class="time">${esc(i.when)}</span><span><b>${esc(i.title)}</b>${live(i) ? "<em>On now</em>" : ""}<small>${esc(i.detail.length > 120 ? i.detail.slice(0, i.detail.lastIndexOf(" ", 117)) + "…" : i.detail)}</small></span><i aria-hidden="true">→</i></a>`).join("")}
 ${closed}${notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}${js && p.nextJs ? `<button class="btn alt" data-day="${p.nextJs}">See ${esc(fmt(p.nextJs, { weekday: "long", month: "long", day: "numeric" }))}</button>` : ""}</div>`;
   }
@@ -266,7 +268,7 @@ ${lines.length ? `<div class="cart">${lines.map((l) => `<div class="cartline"><d
     const back = `<a class="back" href="${esc(url(site))}" data-to="today">← Back to ${esc(fmt(happen ? happen.date : d, { weekday: "long", month: "long", day: "numeric" }))}</a>`;
     if (happen) {
       const h = happen, image = h.image || src((D.photo.music || {}).src || "");
-      return `<article class="act">${back}<div class="acthead"><div class="photo"><img src="${esc(image)}" alt="${h.image ? esc(h.title) : esc(D.photo.music?.alt)}"></div><div class="in"><h1 tabindex="-1">${esc(h.title)}</h1><p class="whenline"><b>${esc(fmt(h.date, { weekday: "long", month: "long", day: "numeric" }))}</b><br>${esc(from(h))}${h.where ? `<br>${esc(h.where)}` : ""}</p>${h.price ? `<strong>${esc(h.price)}</strong>` : ""}
+      return `<article class="act">${back}<div class="acthead"><div class="photo"><img src="${esc(image)}" alt="${h.image ? esc(h.title) : esc(D.photo.music?.alt)}">${!h.image && D.photo.music ? change("photo.music") : ""}</div><div class="in"><h1 tabindex="-1">${esc(h.title)}</h1><p class="whenline"><b>${esc(fmt(h.date, { weekday: "long", month: "long", day: "numeric" }))}</b><br>${esc(from(h))}${h.where ? `<br>${esc(h.where)}` : ""}</p>${h.price ? `<strong>${esc(h.price)}</strong>` : ""}
 <div class="go">${h.link ? out(h.link, "Book this event") : `<p class="note">No booking needed. Just come along.</p>`}<a class="btn alt" href="${esc(url("winery"))}" data-to="today">What else is on that day</a></div></div></div>${h.detail ? `<div class="actbody"><p>${esc(h.detail)}</p></div>` : ""}</article>`;
     }
     const others = Object.keys(D.activities).filter((x) => x !== id && JSPAGES.includes(x) === js).slice(0, 3);
@@ -315,13 +317,13 @@ ${reserveNote()}
     if (url_date) picked = url_date;
     const el = document.documentElement, r = D.recipe, c = D.colors[site];
     for (const k of ["nav", "hero", "today", "cards", "feature", "corners", "capitals", "style", "weight", "align", "photos", "edge"]) el.dataset[k] = r[k];
-    el.dataset.site = site; el.dataset.page = page ? "act" : "home"; el.classList.toggle("editing", edit); el.classList.toggle("mini", mini);
+    el.dataset.site = site; el.dataset.page = page ? "act" : "home"; el.classList.toggle("editing", edit || staffPage); el.classList.toggle("mini", mini);
     for (const [k, v] of Object.entries(c)) el.style.setProperty("--" + k, v);
     el.style.setProperty("--head", `"${r.head}"`); el.style.setProperty("--body", `"${r.body}"`);
     const shopHere = shopKind();
     const reserveHere = site === "js" && page === "reserve";
     document.title = (shopHere ? (shopHere === "cart" ? "Your cart" : shopHere === "item" ? "Shop" : "Shop") + " | " : reserveHere ? "Reserve a table | " : page ? (D.activities[page]?.title || D.happenings.find((h) => h.id === page)?.title || "Page moved") + " | " : "") + (site === "js" ? "J’s Restaurant at Nashoba Winery" : "Nashoba Valley Winery");
-    $("#site").innerHTML = nav() + `<main id="main">${shopHere ? `<section class="lost"><h1 tabindex="-1">Shop</h1><p>Loading the shop…</p></section>` : reserveHere ? reservePage() : page ? activityPage(page) : HOME[site]()}</main>` + foot();
+    $("#site").innerHTML = (staffPage ? `<p class="replace-bar">Replace any picture to choose a new one from the Media Library. The new photo keeps this page’s size and crop. Guests see it after you publish in Media Center.</p>` : "") + nav() + `<main id="main">${shopHere ? `<section class="lost"><h1 tabindex="-1">Shop</h1><p>Loading the shop…</p></section>` : reserveHere ? reservePage() : page ? activityPage(page) : HOME[site]()}</main>` + foot();
     if (shopHere) drawShop();
     else {
       if (page && !reserveHere) drawWhen(page, picked || D.now.date);
@@ -393,6 +395,10 @@ ${reserveNote()}
   /* ---------- Clicks ---------- */
   document.addEventListener("click", (e) => {
     const x = e.target.closest("a,button");
+    if (staffPage) {
+      const sw = e.target.closest("[data-swap]");
+      if (sw) { e.preventDefault(); return replacePhoto(sw.dataset.swap); }
+    }
     if (edit) {
       const sw = e.target.closest("[data-swap]");
       if (sw) { e.preventDefault(); return parent.postMessage({ type: "website-photo", path: sw.dataset.swap }, location.origin); }
@@ -456,9 +462,46 @@ ${reserveNote()}
     if (e.data?.type === "website-go") { D && go(url(e.data.site, e.data.page)); }
     if (e.data?.type === "website-refresh") { const y = scrollY; try { await load(); } catch { return; } draw(); scrollTo(0, y); }
   });
-  load().then(() => { draw(); if (q.get("part")) $("#" + CSS.escape(q.get("part")))?.scrollIntoView(); if (edit) parent.postMessage({ type: "website-ready" }, location.origin); })
+  async function replacePhoto(path) {
+    if (!window.PhotoReplace) return;
+    window.PhotoReplace.open(async (item) => {
+      try {
+        if (!draftVersion) {
+          const state = await fetch("/api/media/website", { credentials: "include" }).then((r) => r.ok ? r.json() : null);
+          draftVersion = state?.draftVersion || 0;
+        }
+        const r = await fetch("/api/media/website/change", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftVersion, change: { type: "photo", path, src: window.PhotoReplace.srcOf(item), alt: window.PhotoReplace.altOf(item) } }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || j.message || "The photo couldn’t be replaced.");
+        draftVersion = j.state?.draftVersion || draftVersion + 1;
+        API = "/api/media/website/preview";
+        const y = scrollY;
+        await load();
+        draw();
+        scrollTo(0, y);
+        if (window.parent !== window) parent.postMessage({ type: "website-saved" }, location.origin);
+      } catch (err) {
+        alert(err.message || "The photo couldn’t be replaced.");
+      }
+    });
+  }
+  async function startStaffReplace() {
+    if (edit || mini) return;
+    try {
+      const r = await fetch("/api/media/website/editor", { credentials: "include" });
+      if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return;
+      const info = await r.json();
+      const preview = await fetch("/api/media/website/preview", { credentials: "include" });
+      if (!preview.ok) return;
+      D = await preview.json();
+      draftVersion = info.draftVersion || 0;
+      staffPage = true;
+      API = "/api/media/website/preview";
+    } catch { /* guests keep the published page */ }
+  }
+  load().then(startStaffReplace).then(() => { draw(); if (q.get("part")) $("#" + CSS.escape(q.get("part")))?.scrollIntoView(); if (edit) parent.postMessage({ type: "website-ready" }, location.origin); })
     .catch(() => { $("#site").innerHTML = `<p class="loading">Our new website is on its way. Until then, please visit <a href="https://nashobawinery.com">nashobawinery.com</a>.</p>`; });
   /* A page left open catches up with menu, hours and music changes when someone comes back to it. */
   let last = Date.now();
-  document.addEventListener("visibilitychange", async () => { if (document.hidden || edit || !D || Date.now() - last < 6e4) return; last = Date.now(); const y = scrollY; try { await load(); draw(); scrollTo(0, y); } catch { /* keep what is shown */ } });
+  document.addEventListener("visibilitychange", async () => { if (document.hidden || edit || staffPage || !D || Date.now() - last < 6e4) return; last = Date.now(); const y = scrollY; try { await load(); draw(); scrollTo(0, y); } catch { /* keep what is shown */ } });
 })();

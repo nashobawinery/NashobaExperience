@@ -56,6 +56,9 @@ function Preview({ view, page, version, size, onTooFull, onViewing }: { view: Vi
         if (e.data.tooFull) onTooFull(e.data.tooFull);
         if (e.data.viewing) onViewing(e.data.viewing);
       }
+      if (e.origin === window.location.origin && e.source === frame.current?.contentWindow && e.data?.type === "event-book-saved") {
+        queryClient.invalidateQueries({ queryKey: [API] });
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);

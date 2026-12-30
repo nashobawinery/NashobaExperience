@@ -200,6 +200,44 @@ router.get(API, canView, async (_req, res) => {
   }
 });
 
+router.get(`${API}/editor`, canEdit, async (_req, res) => {
+  try {
+    res.json({ draftVersion: (await getBook()).draftVersion });
+  } catch (e) {
+    fail(res, e, "Checking photo editing");
+  }
+});
+
+/** Swaps one photo on the draft. The page keeps the same frame, so the new photo uses the same crop. */
+router.post(`${API}/photo`, canEdit, async (req, res) => {
+  try {
+    const body = z.object({
+      draftVersion: z.number().int(),
+      path: z.string().max(80),
+      image: z.string().regex(/^\/api\/media-library\/[\w-]+\/file$/, "Choose a photo from the Media Library"),
+      alt: z.string().trim().min(1).max(200),
+    }).parse(req.body);
+    const book = await getBook();
+    if (book.draftVersion !== body.draftVersion) throw new UserError(CONFLICT, 409);
+    const next = structuredClone(book.draftContent) as EventBookContent;
+    const [pageId, slot, a, b] = body.path.split("|");
+    const page = next.pages.find((p) => p.id === pageId);
+    const photo = { image: body.image, alt: body.alt };
+    if (!page) throw new UserError("That photo can't be changed here.");
+    if (slot === "photo" && (page.kind === "cover" || page.kind === "photo")) page.photo = photo;
+    else if (slot === "photos" && page.kind === "two-photos" && page.photos[Number(a)]) page.photos[Number(a)] = photo;
+    else if (slot === "block" && page.kind === "text") {
+      const block = page.blocks[Number(a)];
+      if (!block || block.type !== "photos" || !block.photos[Number(b)]) throw new UserError("That photo can't be changed here.");
+      block.photos[Number(b)] = photo;
+    } else throw new UserError("That photo can't be changed here.");
+    const saved = await saveDraft(book, body.draftVersion, next, { action: "photo", summary: "Changed a photo", createdBy: userName(req) });
+    res.json({ message: "Changed a photo", state: toState(saved) });
+  } catch (e) {
+    fail(res, e, "Changing the photo");
+  }
+});
+
 router.get(`${API}/history`, canView, async (_req, res) => {
   try {
     const book = await getBook();

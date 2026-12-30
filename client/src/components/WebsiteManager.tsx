@@ -63,8 +63,8 @@ function PhotoDialog({ open, onClose, onPick, busy }: { open: boolean; onClose: 
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-4xl max-h-[88vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Choose a photo</DialogTitle>
-          <DialogDescription>Pick one from the farm, or use one from your Media Library.</DialogDescription>
+          <DialogTitle>Replace photo</DialogTitle>
+          <DialogDescription>Choose a photo from the Media Library. It keeps the same size and crop as the picture on the page.</DialogDescription>
         </DialogHeader>
         <MediaPicker label="From the Media Library" value={src.startsWith("/website/") ? "" : src} onChange={setSrc} mediaType="image" placeholder="Choose from the Media Library" />
         <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
@@ -110,6 +110,7 @@ function PagesTab({ site, busy, save, setSite, onError, onEventsPage, onAskHours
       if (e.origin !== window.location.origin || e.source !== frame.current?.contentWindow) return;
       if (e.data?.type === "website-edit") latest.current({ type: "edit", path: String(e.data.path), value: String(e.data.value) });
       if (e.data?.type === "website-photo") setPhotoPath(String(e.data.path));
+      if (e.data?.type === "website-saved") queryClient.invalidateQueries({ queryKey: [API] });
       if (e.data?.type === "website-events") setEventsView(eventViewOf(String(e.data.page || "")));
       if (e.data?.type === "website-hours") askHours.current?.();
     };
@@ -152,7 +153,7 @@ function PagesTab({ site, busy, save, setSite, onError, onEventsPage, onAskHours
         {!eventsView && <>
         <Button size="sm" variant={phone ? "outline" : "default"} aria-pressed={!phone} onClick={() => setPhone(false)} data-testid="button-website-computer"><Monitor className="w-4 h-4 mr-2" />Computer</Button>
         <Button size="sm" variant={phone ? "default" : "outline"} aria-pressed={phone} onClick={() => setPhone(true)} data-testid="button-website-phone"><Smartphone className="w-4 h-4 mr-2" />Phone</Button>
-        <p className="text-sm text-muted-foreground">Click any words to change them, or press Change photo. Events links open the events pages.</p>
+        <p className="text-sm text-muted-foreground">Click any words to change them, or press Replace on a picture to choose one from the Media Library. The new photo keeps the same size and crop. Events links open the events pages.</p>
         </>}
       </div>
       {eventsView ? <EventBookManager startView={eventsView} onView={setEventsView} /> : <>
