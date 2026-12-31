@@ -9,7 +9,7 @@ import {
   spotInventorySessions,
   spotInventoryCounts,
   products,
-  proceduresStaff,
+  staffReportingStaff,
   insertSpotInventoryLocationSchema,
   insertSpotInventoryAreaSchema,
   insertSpotInventorySessionSchema,
@@ -19,6 +19,11 @@ import {
   type SpotInventorySession,
   type SpotInventoryCount,
 } from "@shared/schema";
+import { ensureRetailTaproomInventory } from "./ensure-retail-taproom-inventory";
+import {
+  resolveCountScan,
+  searchCountProducts,
+} from "./spot-inventory-ledger";
 
 const router = Router();
 
@@ -56,6 +61,7 @@ const updateCountSchema = z.object({
 
 router.get("/locations", async (req: Request, res: Response) => {
   try {
+    await ensureRetailTaproomInventory();
     const locations = await db
       .select()
       .from(spotInventoryLocations)
@@ -444,10 +450,21 @@ router.patch("/sessions/:id", async (req: Request, res: Response) => {
 
 router.post("/counts", async (req: Request, res: Response) => {
   try {
+    await ensureRetailTaproomInventory();
     const parsed = insertSpotInventoryCountSchema.parse(req.body);
+    if (!parsed.productId && !parsed.toastItemGuid) {
+      return res.status(400).json({
+        error:
+          "Missing: scan a UPC that matches a Toast item or a catalog SKU. Do not invent a product.",
+      });
+    }
+    const ledger =
+      parsed.ledger === "retail" || parsed.ledger === "cellartraks"
+        ? parsed.ledger
+        : "cellartraks";
     const [count] = await db
       .insert(spotInventoryCounts)
-      .values(parsed)
+      .values({ ...parsed, ledger })
       .returning();
     res.status(201).json(count);
   } catch (error: any) {
@@ -494,35 +511,191 @@ router.delete("/counts/:id", async (req: Request, res: Response) => {
 
 router.get("/products/lookup", async (req: Request, res: Response) => {
   try {
-    const { sku, search } = req.query;
-    
+    const sku = String(req.query.sku || "").trim();
+    const search = String(req.query.search || "").trim();
+
     if (sku) {
-      const [product] = await db
-        .select()
-        .from(products)
-        .where(eq(products.sku, sku as string));
-      
-      if (!product) {
-        return res.status(404).json({ error: "Product not found" });
+      const hit = await resolveCountScan(sku);
+      if (!hit) {
+        return res.status(404).json({
+          error: `Missing: barcode ${sku} is not in Toast or the alcohol catalog. Count it only after it is mapped, or search by name.`,
+        });
       }
-      return res.json(product);
+      return res.json({
+        id: hit.productId || hit.toastItemGuid || sku,
+        name: hit.name,
+        sku: hit.sku,
+        upc: hit.upc,
+        category: hit.category,
+        ledger: hit.ledger,
+        toastItemGuid: hit.toastItemGuid,
+        productId: hit.productId,
+        reason: hit.reason,
+      });
     }
-    
+
     if (search) {
-      const searchTerm = `%${search}%`;
-      const results = await db
-        .select()
-        .from(products)
-        .where(
-          sql`${products.name} ILIKE ${searchTerm} OR ${products.sku} ILIKE ${searchTerm}`
-        )
-        .limit(20);
-      return res.json(results);
+      const results = await searchCountProducts(search);
+      return res.json(
+        results.map((hit) => ({
+          id: hit.productId || hit.toastItemGuid || hit.name,
+          name: hit.name,
+          sku: hit.sku,
+          upc: hit.upc,
+          category: hit.category,
+          ledger: hit.ledger,
+          toastItemGuid: hit.toastItemGuid,
+          productId: hit.productId,
+          reason: hit.reason,
+        }))
+      );
     }
-    
+
     res.status(400).json({ error: "Must provide sku or search parameter" });
   } catch (error: any) {
     console.error("[Spot Inventory] Error looking up product:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get("/staff", async (_req: Request, res: Response) => {
+  try {
+    const rows = await db
+      .select({
+        id: staffReportingStaff.id,
+        name: staffReportingStaff.displayName,
+      })
+      .from(staffReportingStaff)
+      .where(eq(staffReportingStaff.isActive, true))
+      .orderBy(staffReportingStaff.displayName);
+    res.json({ staff: rows });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post("/staff/verify", async (req: Request, res: Response) => {
+  try {
+    const staffId = String(req.body?.staffId || "").trim();
+    const pin = String(req.body?.pin || "").trim();
+    if (!staffId) {
+      return res.status(400).json({ error: "Missing: choose your name." });
+    }
+    if (!pin) {
+      return res.status(400).json({ error: "Missing: six-digit PIN / staff access code." });
+    }
+    const [row] = await db
+      .select()
+      .from(staffReportingStaff)
+      .where(
+        and(eq(staffReportingStaff.id, staffId), eq(staffReportingStaff.isActive, true))
+      );
+    if (!row || row.accessCode !== pin) {
+      return res.status(401).json({ error: "I didn't recognize that PIN. Try again." });
+    }
+    await db
+      .update(staffReportingStaff)
+      .set({ lastUsedAt: new Date(), updatedAt: new Date() })
+      .where(eq(staffReportingStaff.id, row.id));
+    res.json({ id: row.id, name: row.displayName });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post("/post-to-cellartraks", async (req: Request, res: Response) => {
+  try {
+    const date = String(req.body?.date || "").trim();
+    if (!date) {
+      return res.status(400).json({ error: "Missing: count date (YYYY-MM-DD)." });
+    }
+    const ctUrl = (process.env.CELLARTRAKS_APP_URL || "").replace(/\/$/, "");
+    const ctKey =
+      process.env.CELLARTRAKS_INBOUND_KEY || process.env.CELLARTRAKS_ADMIN_KEY || "";
+    if (!ctUrl || !ctKey) {
+      return res.status(400).json({
+        error:
+          "Missing: CELLARTRAKS_APP_URL and CELLARTRAKS_INBOUND_KEY. Alcoholic counts stay in Nashoba Experience until CellarTraks can receive them.",
+      });
+    }
+
+    const startOfDay = new Date(`${date}T00:00:00`);
+    const endOfDay = new Date(`${date}T23:59:59.999`);
+    const sessions = await db
+      .select({
+        session: spotInventorySessions,
+        area: spotInventoryAreas,
+      })
+      .from(spotInventorySessions)
+      .leftJoin(spotInventoryAreas, eq(spotInventorySessions.areaId, spotInventoryAreas.id))
+      .where(
+        and(
+          eq(spotInventorySessions.status, "completed"),
+          gte(spotInventorySessions.completedAt, startOfDay),
+          lte(spotInventorySessions.completedAt, endOfDay)
+        )
+      );
+    if (sessions.length === 0) {
+      return res.status(400).json({
+        error: `Missing: no completed area counts on ${date}. Finish every taproom area first.`,
+      });
+    }
+
+    const sessionIds = sessions.map((s) => s.session.id);
+    const allCounts = await db
+      .select()
+      .from(spotInventoryCounts)
+      .where(sql`${spotInventoryCounts.sessionId} IN (${sql.join(sessionIds.map((id) => sql`${id}`), sql`, `)})`);
+
+    const alcohol = allCounts.filter((c) => c.ledger !== "retail");
+    const retailKept = allCounts.length - alcohol.length;
+    if (alcohol.length === 0) {
+      return res.status(400).json({
+        error:
+          "No alcoholic / CellarTraks lines on this count. Cheese, merch, and other retail stay in Nashoba Experience.",
+      });
+    }
+
+    const areaBySession = new Map(
+      sessions.map((s) => [s.session.id, s.area?.name || ""])
+    );
+    const payload = {
+      countedAt: date,
+      source: "nashoba_experience",
+      lines: alcohol.map((c) => ({
+        nashobaProductId: c.productId,
+        toastItemGuid: c.toastItemGuid,
+        sku: c.sku,
+        upc: c.upc || c.sku,
+        name: c.productName,
+        quantity: c.quantity,
+        areaName: areaBySession.get(c.sessionId) || "",
+        countedBy: sessions.find((s) => s.session.id === c.sessionId)?.session.staffName || "",
+      })),
+    };
+
+    const resCt = await fetch(`${ctUrl}/api/physical-counts/import`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-admin-key": ctKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    const body = await resCt.json().catch(() => ({}));
+    if (!resCt.ok) {
+      return res.status(resCt.status).json({
+        error: body.error || "CellarTraks rejected the alcoholic count.",
+      });
+    }
+    res.json({
+      ok: true,
+      posted: alcohol.length,
+      retailKeptInNe: retailKept,
+      cellartraks: body,
+    });
+  } catch (error: any) {
+    console.error("[Spot Inventory] post-to-cellartraks", error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -608,6 +781,7 @@ router.get("/report", async (req: Request, res: Response) => {
       product_id: string;
       name: string;
       total: number;
+      ledger: string;
       by_area: Record<string, number>;
     }>();
     
@@ -615,16 +789,18 @@ router.get("/report", async (req: Request, res: Response) => {
       const areaId = sessionToArea.get(count.sessionId);
       if (!areaId) return;
       
-      if (!productMap.has(count.productId)) {
-        productMap.set(count.productId, {
-          product_id: count.productId,
+      const key = count.productId || count.toastItemGuid || count.productName;
+      if (!productMap.has(key)) {
+        productMap.set(key, {
+          product_id: key,
           name: count.productName,
           total: 0,
+          ledger: count.ledger || "cellartraks",
           by_area: {}
         });
       }
       
-      const productEntry = productMap.get(count.productId)!;
+      const productEntry = productMap.get(key)!;
       productEntry.total += count.quantity;
       productEntry.by_area[areaId] = (productEntry.by_area[areaId] || 0) + count.quantity;
     });
