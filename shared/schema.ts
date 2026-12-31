@@ -5758,6 +5758,41 @@ export const marketingPlans = pgTable("marketing_plans", {
 
 export type MarketingPlanRow = typeof marketingPlans.$inferSelect;
 
+export const marketingPromotions = pgTable("marketing_promotions", {
+  id: serial("id").primaryKey(),
+  year: integer("year").notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date").notNull(),
+  offer: text("offer").notNull(),
+  salesChannel: varchar("sales_channel", { length: 20 }).notNull(),
+  audience: text("audience").notNull(),
+  offerType: varchar("offer_type", { length: 20 }).notNull(),
+  status: varchar("status", { length: 20 }).notNull().default("planned"),
+  earlyAccessStart: date("early_access_start"),
+  earlyAccessEnd: date("early_access_end"),
+  shippingCutoff: date("shipping_cutoff"),
+  prepNotes: text("prep_notes"),
+  setupNotes: text("setup_notes"),
+  promoCode: varchar("promo_code", { length: 100 }),
+  checklistEmail: boolean("checklist_email").notNull().default(false),
+  checklistSms: boolean("checklist_sms").notNull().default(false),
+  checklistSocial: boolean("checklist_social").notNull().default(false),
+  checklistOnsite: boolean("checklist_onsite").notNull().default(false),
+  checklistShopifyLive: boolean("checklist_shopify_live").notNull().default(false),
+  checklistToastLive: boolean("checklist_toast_live").notNull().default(false),
+  resultNotes: text("result_notes"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [
+  index("idx_marketing_promotions_year").on(table.year),
+  uniqueIndex("idx_marketing_promotions_year_name").on(table.year, table.name),
+]);
+
+export const insertMarketingPromotionSchema = createInsertSchema(marketingPromotions).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertMarketingPromotion = z.infer<typeof insertMarketingPromotionSchema>;
+export type MarketingPromotionRow = typeof marketingPromotions.$inferSelect;
+
 // ============= Enhancement Requests Module =============
 export const enhancementRequests = pgTable("enhancement_requests", {
   id: serial("id").primaryKey(),
