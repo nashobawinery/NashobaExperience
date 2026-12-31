@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import type { MarketingLever, MarketingPlan, MarketingQuarter } from "@shared/marketing-program";
+import { PromotionsSection } from "./MarketingPromotions";
 
 type MonthTotal = {
   year: number;
@@ -66,7 +67,7 @@ function monthTotal(months: MonthTotal[], year: number, month: number) {
 }
 
 export default function Marketing() {
-  const [section, setSection] = useState<"revenue" | "tracking" | "plan">("revenue");
+  const [section, setSection] = useState<"revenue" | "tracking" | "promotions" | "plan">("revenue");
 
   return (
     <div className="min-h-screen bg-background">
@@ -80,7 +81,7 @@ export default function Marketing() {
           <div>
             <h1 className="text-2xl font-bold">Marketing</h1>
             <p className="text-sm text-muted-foreground">
-              Revenue, tracking, and the 2027 plan to grow revenue by 25%.
+              Revenue, tracking, the 2027 promotional calendar, and the plan to grow revenue by 25%.
             </p>
           </div>
         </div>
@@ -89,6 +90,7 @@ export default function Marketing() {
           {([
             ["revenue", "Revenue"],
             ["tracking", "Tracking"],
+            ["promotions", "Promotions"],
             ["plan", "Plan"],
           ] as const).map(([id, label]) => (
             <Button
@@ -104,6 +106,7 @@ export default function Marketing() {
 
         {section === "revenue" && <RevenueSection />}
         {section === "tracking" && <TrackingSection />}
+        {section === "promotions" && <PromotionsSection onOpenTracking={() => setSection("tracking")} />}
         {section === "plan" && <PlanSection />}
       </div>
     </div>
