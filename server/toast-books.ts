@@ -1164,7 +1164,8 @@ export async function reviewToastDay(businessDate: string) {
   const finding = advice.recommendations.length ? advice.summary : await explainGap(day);
   const reviewed = publicDay(day, finding, advice);
   dayTalk.set(businessDate, { at: Date.now(), day: reviewed });
-  return reviewed;
+  const choices = dayChoices(reviewed, plan).filter((choice) => choice.action !== "ask-manager");
+  return { ...reviewed, choices };
 }
 
 type DayChoice = {
@@ -2889,6 +2890,266 @@ export async function clearDeposits(dates: string[], depositedOn: string) {
   return outstandingDeposits(todayIso());
 }
 
+const CASH_MATCH_CENTS = 5;
+const CASH_MATCH_DAYS = 14;
+
+type ToastCashDay = { date: string; amount: number; doc: string; cleared: boolean; depositedOn: string };
+type BankCashDeposit = { id: string; date: string; amount: number; description: string; source: "statement" | "quickbooks" };
+type CashMatch = {
+  bankId: string;
+  bankDate: string;
+  bankAmount: number;
+  bankDescription: string;
+  source: "statement" | "quickbooks";
+  days: { date: string; amount: number; doc: string }[];
+  toastTotal: number;
+  difference: number;
+  status: "exact" | "cents";
+};
+
+function cashLikeDeposit(description: string) {
+  if (/cash/i.test(description)) return true;
+  return !/quickbooks payments|cellartraks|toast|merchant|bankcard|credit card|visa|mastercard|amex settlement/i.test(description);
+}
+
+function daysApart(later: string, earlier: string) {
+  return Math.round((Date.parse(`${later}T00:00:00Z`) - Date.parse(`${earlier}T00:00:00Z`)) / 86400000);
+}
+
+async function toastCashDays(through: string) {
+  const end = /^\d{4}-\d{2}-\d{2}$/.test(through) ? through : todayIso();
+  const start = shiftIso(end, -44);
+  const journals = await queryRows<{
+    Id: string;
+    DocNumber?: string;
+    PrivateNote?: string;
+    TxnDate?: string;
+    Line?: { Amount?: number; Description?: string; JournalEntryLineDetail?: { PostingType?: string } }[];
+  }>("JournalEntry", `TxnDate >= '${start}' AND TxnDate <= '${shiftIso(end, 2)}'`);
+
+  const oursByDate = new Map<string, { cash: number; doc: string }>();
+  const shogoByDate = new Map<string, { cash: number; doc: string }>();
+  const seen = new Set<string>();
+  for (const journal of journals) {
+    if (seen.has(journal.Id)) continue;
+    seen.add(journal.Id);
+    const doc = journal.DocNumber || "";
+    if (doc.startsWith("TDLY-") || doc.startsWith("TDLC-")) continue;
+    const isOurs = doc.startsWith("TOAST-") || doc.startsWith("TFIX-");
+    const note = journal.PrivateNote || "";
+    const noteDate = note.match(/(\d{4}-\d{2}-\d{2})/)?.[1] || "";
+    const docMatch = doc.match(/^(\d{2})(\d{2})(\d{2})toast/i);
+    const docDate = docMatch ? `20${docMatch[1]}-${docMatch[2]}-${docMatch[3]}` : "";
+    const businessDate = isOurs ? businessDateFromDoc(doc, note, journal.TxnDate || "") : (noteDate || docDate);
+    if (!businessDate || businessDate < start || businessDate > end) continue;
+    let cash = 0;
+    for (const line of journal.Line || []) {
+      if (line.JournalEntryLineDetail?.PostingType !== "Debit") continue;
+      if (/cash deposit/i.test(line.Description || "")) cash += centsOf(line.Amount);
+    }
+    if (!cash) continue;
+    const target = isOurs ? oursByDate : shogoByDate;
+    const current = target.get(businessDate) || { cash: 0, doc };
+    current.cash += cash;
+    target.set(businessDate, current);
+  }
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS accounting_toast_deposit_clears (
+      id varchar PRIMARY KEY,
+      business_date varchar NOT NULL,
+      kind varchar NOT NULL,
+      amount numeric NOT NULL,
+      deposited_on varchar NOT NULL,
+      created_at timestamp DEFAULT now()
+    )
+  `);
+  const cleared = await db.execute(sql`SELECT business_date, deposited_on FROM accounting_toast_deposit_clears WHERE kind = 'cash'`);
+  const clearedOn = new Map((cleared.rows as { business_date: string; deposited_on: string }[]).map((row) => [row.business_date, row.deposited_on]));
+  const days: ToastCashDay[] = [];
+  const dates = new Set<string>();
+  oursByDate.forEach((_value, date) => dates.add(date));
+  shogoByDate.forEach((_value, date) => dates.add(date));
+  dates.forEach((date) => {
+    const chosen = oursByDate.get(date) || shogoByDate.get(date);
+    if (!chosen?.cash) return;
+    days.push({
+      date,
+      amount: money(chosen.cash),
+      doc: chosen.doc,
+      cleared: clearedOn.has(date),
+      depositedOn: clearedOn.get(date) || "",
+    });
+  });
+  days.sort((left, right) => left.date.localeCompare(right.date));
+  return { start, end, days };
+}
+
+async function bankCashDeposits(start: string, end: string) {
+  const deposits: BankCashDeposit[] = [];
+  try {
+    const lines = await db.execute(sql`
+      SELECT l.id, l.txn_date, l.description, l.memo, l.amount
+      FROM accounting_reconcile_lines l
+      JOIN accounting_reconcile_statements s ON s.id = l.statement_id
+      WHERE l.txn_date >= ${start}
+        AND l.txn_date <= ${shiftIso(end, CASH_MATCH_DAYS)}
+        AND l.amount::numeric > 0
+        AND s.account_name ILIKE '%clinton%'
+    `);
+    for (const row of lines.rows as { id: string; txn_date: string; description: string; memo: string; amount: string }[]) {
+      const description = [row.description, row.memo].filter(Boolean).join(" ");
+      if (!cashLikeDeposit(description)) continue;
+      deposits.push({
+        id: `statement:${row.id}`,
+        date: row.txn_date,
+        amount: money(centsOf(row.amount)),
+        description: description || "Bank deposit",
+        source: "statement",
+      });
+    }
+  } catch {
+    // The reconcile tables are created when a statement is uploaded.
+  }
+  if (deposits.length) return { source: "statement" as const, deposits };
+
+  const accounts = await queryRows<{ Id: string; Name: string; FullyQualifiedName?: string; AcctNum?: string }>("Account", "Active IN (true, false)");
+  const bank = accounts.find((account) => (account.AcctNum || "").replace(/\s/g, "") === "100000")
+    || accounts.find((account) => /clinton savings/i.test(account.FullyQualifiedName || account.Name));
+  const qbDeposits = await queryRows<{
+    Id: string;
+    TxnDate?: string;
+    TotalAmt?: number;
+    PrivateNote?: string;
+    DepositToAccountRef?: { value?: string };
+    Line?: { Description?: string }[];
+  }>("Deposit", `TxnDate >= '${start}' AND TxnDate <= '${shiftIso(end, CASH_MATCH_DAYS)}'`);
+  for (const deposit of qbDeposits) {
+    if (bank && deposit.DepositToAccountRef?.value !== bank.Id) continue;
+    const description = [deposit.PrivateNote, ...(deposit.Line || []).map((line) => line.Description || "")].filter(Boolean).join(" ");
+    if (!cashLikeDeposit(description || "Deposit")) continue;
+      deposits.push({
+        id: `quickbooks:${deposit.Id}`,
+        date: deposit.TxnDate || "",
+        amount: money(centsOf(deposit.TotalAmt)),
+        description: description || "QuickBooks deposit",
+        source: "quickbooks",
+      });
+  }
+  deposits.sort((left, right) => left.date.localeCompare(right.date) || left.amount - right.amount);
+  return { source: deposits.length ? "quickbooks" as const : "none" as const, deposits };
+}
+
+function matchCashDeposits(days: ToastCashDay[], banks: BankCashDeposit[]) {
+  const open = days.filter((day) => !day.cleared);
+  const usedDays = new Set<string>();
+  const usedBanks = new Set<string>();
+  const matches: CashMatch[] = [];
+
+  const record = (bank: BankCashDeposit, group: ToastCashDay[]) => {
+    const toastTotal = money(group.reduce((sum, day) => sum + centsOf(day.amount), 0));
+    const difference = money(centsOf(bank.amount) - centsOf(toastTotal));
+    matches.push({
+      bankId: bank.id,
+      bankDate: bank.date,
+      bankAmount: bank.amount,
+      bankDescription: bank.description,
+      source: bank.source,
+      days: group.map((day) => ({ date: day.date, amount: day.amount, doc: day.doc })),
+      toastTotal,
+      difference,
+      status: Math.abs(centsOf(difference)) === 0 ? "exact" : "cents",
+    });
+    usedBanks.add(bank.id);
+    group.forEach((day) => usedDays.add(day.date));
+  };
+
+  for (const bank of banks) {
+    const candidates = open.filter((day) => {
+      if (usedDays.has(day.date)) return false;
+      const lag = daysApart(bank.date, day.date);
+      return lag >= 0 && lag <= CASH_MATCH_DAYS && Math.abs(centsOf(day.amount) - centsOf(bank.amount)) <= CASH_MATCH_CENTS;
+    });
+    candidates.sort((left, right) => {
+      const amountGap = Math.abs(centsOf(left.amount) - centsOf(bank.amount)) - Math.abs(centsOf(right.amount) - centsOf(bank.amount));
+      if (amountGap) return amountGap;
+      return daysApart(bank.date, left.date) - daysApart(bank.date, right.date);
+    });
+    if (candidates[0]) record(bank, [candidates[0]]);
+  }
+
+  for (const bank of banks) {
+    if (usedBanks.has(bank.id)) continue;
+    let best: ToastCashDay[] | null = null;
+    for (let start = 0; start < open.length; start += 1) {
+      if (usedDays.has(open[start].date)) continue;
+      let total = 0;
+      const group: ToastCashDay[] = [];
+      for (let end = start; end < open.length && group.length < 10; end += 1) {
+        if (usedDays.has(open[end].date)) break;
+        if (open[end].date > bank.date) break;
+        group.push(open[end]);
+        total += centsOf(open[end].amount);
+        if (group.length < 2) continue;
+        const lag = daysApart(bank.date, open[end].date);
+        if (lag < 0 || lag > CASH_MATCH_DAYS) continue;
+        if (Math.abs(total - centsOf(bank.amount)) > CASH_MATCH_CENTS) continue;
+        if (!best || group.length < best.length || (group.length === best.length && open[end].date > best[best.length - 1].date)) {
+          best = [...group];
+        }
+      }
+    }
+    if (best) record(bank, best);
+  }
+
+  matches.sort((left, right) => left.bankDate.localeCompare(right.bankDate));
+  return {
+    matches,
+    unmatchedCash: open.filter((day) => !usedDays.has(day.date)),
+    unmatchedBank: banks.filter((bank) => !usedBanks.has(bank.id)),
+  };
+}
+
+export async function cashDepositReport(through: string) {
+  const cash = await toastCashDays(through);
+  const bank = await bankCashDeposits(cash.start, cash.end);
+  const matched = matchCashDeposits(cash.days, bank.deposits);
+  const bankNote = bank.source === "statement"
+    ? "Bank deposits are the Clinton Savings statement lines uploaded in Reconciliation."
+    : bank.source === "quickbooks"
+      ? "No Clinton Savings statement is uploaded, so this uses deposits already posted in QuickBooks. QuickBooks bank-feed lines still waiting for review cannot be read. Upload the bank statement in Reconciliation to match those deposits."
+      : "No cash deposit was found on a Clinton Savings statement or in posted QuickBooks deposits. Upload the bank statement in Reconciliation. Toast cash is already booked to Clinton Savings on the sales journal, so that journal is not proof the cash reached the bank.";
+  return {
+    through: cash.end,
+    from: cash.start,
+    bankSource: bank.source,
+    bankNote,
+    matchRule: "A match is exact, or off by 5 cents or less. One bank deposit can cover several consecutive cash days. The bank date is on or after the last sales date, and within 14 days.",
+    days: cash.days,
+    bankDeposits: bank.deposits,
+    matches: matched.matches,
+    unmatchedCash: matched.unmatchedCash,
+    unmatchedBank: matched.unmatchedBank,
+    matchedTotal: money(matched.matches.reduce((sum, row) => sum + centsOf(row.toastTotal), 0)),
+    unmatchedCashTotal: money(matched.unmatchedCash.reduce((sum, row) => sum + centsOf(row.amount), 0)),
+  };
+}
+
+export async function acceptCashDepositMatches(through: string) {
+  const report = await cashDepositReport(through);
+  for (const match of report.matches) {
+    for (const day of match.days) {
+      const existing = await db.execute(sql`SELECT id FROM accounting_toast_deposit_clears WHERE business_date = ${day.date} AND kind = 'cash' LIMIT 1`);
+      if ((existing.rows as { id: string }[]).length) continue;
+      await db.execute(sql`
+        INSERT INTO accounting_toast_deposit_clears (id, business_date, kind, amount, deposited_on)
+        VALUES (${randomUUID()}, ${day.date}, 'cash', ${day.amount}, ${match.bankDate})
+      `);
+    }
+  }
+  return cashDepositReport(through);
+}
+
 export function toastSalesMapping() {
   return {
     memoRule: mapping.memoRule || "",
@@ -3794,6 +4055,22 @@ export function registerToastSalesRoutes(router: Router) {
     try {
       const dates = Array.isArray(req.body?.dates) ? req.body.dates.map((date: unknown) => String(date)) : [];
       res.json(await clearDeposits(dates, String(req.body?.depositedOn || "")));
+    } catch (error) {
+      res.status(400).json({ message: qbFault(error) });
+    }
+  });
+
+  router.get("/toast-sales/cash-deposits", isAdmin, async (req, res) => {
+    try {
+      res.json(await cashDepositReport(String(req.query.through || "")));
+    } catch (error) {
+      res.status(500).json({ message: qbFault(error) });
+    }
+  });
+
+  router.post("/toast-sales/cash-deposits/accept", isAdmin, async (req, res) => {
+    try {
+      res.json(await acceptCashDepositMatches(String(req.body?.through || "")));
     } catch (error) {
       res.status(400).json({ message: qbFault(error) });
     }

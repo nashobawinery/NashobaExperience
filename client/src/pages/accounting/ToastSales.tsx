@@ -30,6 +30,7 @@ type DayReview = {
   finding: string;
   bankExpected: number;
   advice?: DayAdvice;
+  choices?: DayProposal[];
 };
 type DayRecommendation = { title: string; detail: string; amount: number | null; account: string; kind: string; toastKind: string; name: string };
 type CheckBreak = { check: string; guest: string; amount: number; status: string; tenders: string; paidOn: string; deposit: number; tastings: number | null; depositNote?: string };
@@ -43,6 +44,28 @@ type OutstandingReport = {
   card: { date: string; amount: number; doc: string }[];
   cashTotal: number;
   cardTotal: number;
+};
+type CashDepositReport = {
+  through: string;
+  from: string;
+  bankSource: "statement" | "quickbooks" | "none";
+  bankNote: string;
+  matchRule: string;
+  matches: {
+    bankId: string;
+    bankDate: string;
+    bankAmount: number;
+    bankDescription: string;
+    source: string;
+    days: { date: string; amount: number; doc: string }[];
+    toastTotal: number;
+    difference: number;
+    status: "exact" | "cents";
+  }[];
+  unmatchedCash: { date: string; amount: number; doc: string }[];
+  unmatchedBank: { id: string; date: string; amount: number; description: string; source: string }[];
+  matchedTotal: number;
+  unmatchedCashTotal: number;
 };
 type DepositRow = {
   date: string;
@@ -315,7 +338,7 @@ function LastFifteenDays() {
   );
 }
 
-function DsrFrame({ dsr, outstanding, guests }: { dsr: ReactNode; outstanding: ReactNode; guests: ReactNode }) {
+function DsrFrame({ dsr, cash, outstanding, guests }: { dsr: ReactNode; cash: ReactNode; outstanding: ReactNode; guests: ReactNode }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const mappingQuery = useQuery<MappingPayload>({
@@ -349,6 +372,7 @@ function DsrFrame({ dsr, outstanding, guests }: { dsr: ReactNode; outstanding: R
     <Tabs defaultValue="dsr">
       <TabsList className="flex h-auto flex-wrap justify-start">
         <TabsTrigger value="dsr">DSR</TabsTrigger>
+        <TabsTrigger value="cash">Cash deposits</TabsTrigger>
         <TabsTrigger value="outstanding">Outstanding deposits</TabsTrigger>
         <TabsTrigger value="guests">Guest deposits</TabsTrigger>
         <TabsTrigger value="sync-log">Sync log</TabsTrigger>
@@ -359,6 +383,9 @@ function DsrFrame({ dsr, outstanding, guests }: { dsr: ReactNode; outstanding: R
       </TabsList>
       <TabsContent value="dsr">
         <div className="space-y-6">{dsr}</div>
+      </TabsContent>
+      <TabsContent value="cash">
+        <div className="space-y-6">{cash}</div>
       </TabsContent>
       <TabsContent value="outstanding">
         <div className="space-y-6">{outstanding}</div>
@@ -443,6 +470,7 @@ export default function ToastSales() {
   const [deposits, setDeposits] = useState<DepositRow[]>([]);
   const [depositAdvice, setDepositAdvice] = useState("");
   const [outstanding, setOutstanding] = useState<OutstandingReport | null>(null);
+  const [cashDeposits, setCashDeposits] = useState<CashDepositReport | null>(null);
   const [pickedCash, setPickedCash] = useState<string[]>([]);
   const [depositedOn, setDepositedOn] = useState(today);
   const [noticeDraft, setNoticeDraft] = useState<Record<string, string>>({});
@@ -486,6 +514,21 @@ export default function ToastSales() {
     setTalkDraft("");
     setProposal(null);
   }, [review?.date]);
+
+  useEffect(() => {
+    if (!review || talk.length) return;
+    const tastingAdvice = review.advice?.recommendations.find((item) => item.kind === "tasting");
+    const tasting = review.choices
+      ? review.choices.find((choice) => choice.action === "credit-tastings") ?? null
+      : tastingAdvice ? {
+        action: "credit-tastings",
+        label: "Credit tours and tastings and reduce these guest deposits",
+        detail: tastingAdvice.detail,
+        name: "",
+        account: tastingAdvice.account,
+      } : null;
+    if (tasting) setProposal(tasting);
+  }, [review, talk.length]);
 
   useEffect(() => () => {
     if (agentTimer.current) window.clearTimeout(agentTimer.current);
@@ -594,6 +637,53 @@ export default function ToastSales() {
     onError: (error: Error) => toast({ title: "The reconciling journal was not posted", description: error.message, variant: "destructive" }),
   });
 
+  const bankAccounts = useQuery<{ accounts: { id: string; name: string; full: string; number: string; type: string }[] }>({
+    queryKey: ["/api/accounting/reconcile/accounts"],
+    queryFn: async () => {
+      const response = await apiRequest("GET", "/api/accounting/reconcile/accounts");
+      return response.json();
+    },
+  });
+  const clinton = (bankAccounts.data?.accounts ?? []).find((account) => account.number.replace(/\s/g, "") === "100000" || /clinton savings/i.test(account.full || account.name));
+  const cashCheck = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("GET", `/api/accounting/toast-sales/cash-deposits?through=${today()}`);
+      return response.json() as Promise<CashDepositReport>;
+    },
+    onSuccess: (result) => setCashDeposits(result),
+    onError: (error: Error) => toast({ title: "Could not match cash deposits", description: error.message, variant: "destructive" }),
+  });
+  const uploadCashStatement = useMutation({
+    mutationFn: async (file: File) => {
+      if (!clinton) throw new Error("Clinton Savings Bank was not found in QuickBooks.");
+      const body = new FormData();
+      body.append("file", file);
+      body.append("accountId", clinton.id);
+      const response = await fetch("/api/accounting/reconcile/statements", { method: "POST", body, credentials: "include" });
+      const payload = await response.json().catch(() => ({ message: "The statement was not read." }));
+      if (!response.ok) throw new Error(payload.message || "The statement was not read.");
+      return payload as { count: number; from: string; through: string };
+    },
+    onSuccess: async (result) => {
+      toast({ title: "Bank statement saved", description: `${result.count} lines from ${result.from} through ${result.through}.` });
+      const matched = await cashCheck.mutateAsync();
+      setCashDeposits(matched);
+    },
+    onError: (error: Error) => toast({ title: "The bank statement was not saved", description: error.message, variant: "destructive" }),
+  });
+  const acceptCash = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/accounting/toast-sales/cash-deposits/accept", { through: cashDeposits?.through || today() });
+      return response.json() as Promise<CashDepositReport>;
+    },
+    onSuccess: (result) => {
+      setCashDeposits(result);
+      toast({ title: "Matched cash marked deposited" });
+      if (outstanding) outstandingCheck.mutate();
+    },
+    onError: (error: Error) => toast({ title: "The cash matches were not saved", description: error.message, variant: "destructive" }),
+  });
+
   const outstandingCheck = useMutation({
     mutationFn: async () => {
       const response = await apiRequest("GET", `/api/accounting/toast-sales/outstanding?through=${today()}`);
@@ -657,16 +747,27 @@ export default function ToastSales() {
     onError: (error: Error) => toast({ title: "The day was not discussed", description: error.message, variant: "destructive" }),
   });
 
+  const tastingAdvice = review?.advice?.recommendations.find((item) => item.kind === "tasting");
+  const tastingChoice = review?.choices
+    ? review.choices.find((choice) => choice.action === "credit-tastings") ?? null
+    : tastingAdvice ? {
+      action: "credit-tastings",
+      label: "Credit tours and tastings and reduce these guest deposits",
+      detail: tastingAdvice.detail,
+      name: "",
+      account: tastingAdvice.account,
+    } : null;
   const applyChoice = useMutation({
     mutationFn: async (choice: DayProposal) => {
-      const response = await apiRequest("POST", "/api/accounting/toast-sales/apply", { date, action: choice.action, name: choice.name, messages: talk });
+      const response = await apiRequest("POST", "/api/accounting/toast-sales/apply", { date: review?.date || date, action: choice.action, name: choice.name, messages: talk });
       return response.json() as Promise<{ reply: string }>;
     },
     onSuccess: async (result) => {
       setTalk((current) => [...current, { role: "assistant", content: result.reply }]);
       setProposal(null);
       toast({ title: result.reply });
-      const refreshed = await check.mutateAsync(date);
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/toast-sales/agent"] });
+      const refreshed = await check.mutateAsync(review?.date || date);
       setReview(refreshed);
     },
     onError: (error: Error) => toast({ title: "The correction was not applied", description: error.message, variant: "destructive" }),
@@ -679,7 +780,8 @@ export default function ToastSales() {
     },
     onSuccess: async (result) => {
       toast({ title: result.mode === "post-day" ? `Posted ${result.doc}` : `Posted the difference ${result.doc}` });
-      const refreshed = await check.mutateAsync(date);
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/toast-sales/agent"] });
+      const refreshed = await check.mutateAsync(review?.date || date);
       setReview(refreshed);
     },
     onError: (error: Error) => toast({ title: "QuickBooks was not changed", description: error.message, variant: "destructive" }),
@@ -713,10 +815,156 @@ export default function ToastSales() {
       <div>
         <h2 className="text-2xl font-semibold">DSR</h2>
         <p className="text-muted-foreground mt-1 max-w-3xl">
-          The agent lists the closed days that still need a person before every daily sales report is in QuickBooks and every deposit matches. The DSR tab then checks one Toast business date. Outstanding deposits and guest deposits each have their own tab. Account and class on each mapping tab are chosen from the current QuickBooks lists. Save the mapping, and the next daily sales journal uses it.
+          The agent lists the closed days that still need a person before every daily sales report is in QuickBooks and every deposit matches. The DSR tab then checks one Toast business date. Cash deposits, outstanding deposits, and guest deposits each have their own tab. Account and class on each mapping tab are chosen from the current QuickBooks lists. Save the mapping, and the next daily sales journal uses it.
         </p>
       </div>
       <DsrFrame
+        cash={(
+        <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Cash deposits</CardTitle>
+          <CardDescription>
+            Toast cash is listed by sales date. A match is the deposit on the Clinton Savings statement, or a cash deposit already posted in QuickBooks. One bank deposit can cover several consecutive cash days. A difference of 5 cents or less still matches, and the cents are shown.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="cash-statement">Clinton Savings statement</Label>
+              <Input
+                id="cash-statement"
+                type="file"
+                accept=".csv,.xlsx,.xls,text/csv"
+                disabled={uploadCashStatement.isPending || cashCheck.isPending}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) uploadCashStatement.mutate(file);
+                  event.target.value = "";
+                }}
+              />
+            </div>
+            <Button onClick={() => cashCheck.mutate()} disabled={cashCheck.isPending || uploadCashStatement.isPending} data-testid="button-cash-deposits">
+              {cashCheck.isPending ? "Matching cash" : "Match cash deposits"}
+            </Button>
+          </div>
+          {cashDeposits ? <p className="text-sm text-muted-foreground">{cashDeposits.bankNote} {cashDeposits.matchRule}</p> : null}
+        </CardContent>
+      </Card>
+      {cashDeposits && (
+        <>
+          <div className="grid gap-4 md:grid-cols-3">
+            <Card>
+              <CardHeader className="pb-2"><CardDescription>Matched Toast cash</CardDescription><CardTitle>{money(cashDeposits.matchedTotal)}</CardTitle></CardHeader>
+            </Card>
+            <Card>
+              <CardHeader className="pb-2"><CardDescription>Toast cash still unmatched</CardDescription><CardTitle>{money(cashDeposits.unmatchedCashTotal)}</CardTitle></CardHeader>
+            </Card>
+            <Card>
+              <CardHeader className="pb-2"><CardDescription>Bank deposits unmatched</CardDescription><CardTitle>{cashDeposits.unmatchedBank.length}</CardTitle></CardHeader>
+            </Card>
+          </div>
+          <Card>
+            <CardHeader className="flex flex-row items-start justify-between gap-4">
+              <div>
+                <CardTitle>Matches</CardTitle>
+                <CardDescription>Accepting a match marks those Toast cash days as deposited, so they leave Outstanding deposits.</CardDescription>
+              </div>
+              <Button onClick={() => acceptCash.mutate()} disabled={!cashDeposits.matches.length || acceptCash.isPending}>
+                {acceptCash.isPending ? "Saving" : "Accept matches"}
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {cashDeposits.matches.length === 0 ? <p className="text-sm text-muted-foreground">No Toast cash day matches a bank deposit yet.</p> : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Bank date</TableHead>
+                      <TableHead>Bank deposit</TableHead>
+                      <TableHead className="text-right">Bank</TableHead>
+                      <TableHead>Toast cash days</TableHead>
+                      <TableHead className="text-right">Toast</TableHead>
+                      <TableHead className="text-right">Difference</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {cashDeposits.matches.map((row) => (
+                      <TableRow key={row.bankId}>
+                        <TableCell>{row.bankDate}</TableCell>
+                        <TableCell className="max-w-xs whitespace-normal">{row.bankDescription}</TableCell>
+                        <TableCell className="text-right">{money(row.bankAmount)}</TableCell>
+                        <TableCell>{row.days.map((day) => `${day.date} ${money(day.amount)}`).join(", ")}</TableCell>
+                        <TableCell className="text-right">{money(row.toastTotal)}</TableCell>
+                        <TableCell className="text-right">{row.status === "exact" ? "Exact" : money(row.difference)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Toast cash with no bank match</CardTitle>
+                <CardDescription>These days stay outstanding until a bank deposit matches them, or they are marked deposited.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {cashDeposits.unmatchedCash.length === 0 ? <p className="text-sm text-muted-foreground">Every Toast cash day in this period has a match or is already marked deposited.</p> : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Sales date</TableHead>
+                        <TableHead>Journal</TableHead>
+                        <TableHead className="text-right">Cash</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {cashDeposits.unmatchedCash.map((row) => (
+                        <TableRow key={row.date}>
+                          <TableCell>{row.date}</TableCell>
+                          <TableCell>{row.doc}</TableCell>
+                          <TableCell className="text-right">{money(row.amount)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>Bank deposits with no Toast match</CardTitle>
+                <CardDescription>These deposits reached Clinton Savings and do not match the unmatched Toast cash.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {cashDeposits.unmatchedBank.length === 0 ? <p className="text-sm text-muted-foreground">No unmatched bank deposit is in this period.</p> : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Deposit</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {cashDeposits.unmatchedBank.map((row) => (
+                        <TableRow key={row.id}>
+                          <TableCell>{row.date}</TableCell>
+                          <TableCell className="max-w-xs whitespace-normal">{row.description}</TableCell>
+                          <TableCell className="text-right">{money(row.amount)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
+        </>
+        )}
         dsr={(
         <>
       <Card>
@@ -790,16 +1038,23 @@ export default function ToastSales() {
               <p className="text-sm text-muted-foreground">The journal would deposit {money(review.bankExpected)} to Clinton Savings Bank. That deposit is compared after it arrives, not on the sales date.</p>
               {review.plugNote && <p className="text-sm text-muted-foreground">{review.plugNote}</p>}
               {review.postBlock && !review.matched && <p className="text-sm text-muted-foreground">{review.postBlock}</p>}
-              <Button onClick={() => post.mutate()} disabled={!review.canPost || post.isPending} data-testid="button-toast-post">
-                {review.mode === "post-day" ? "Post this day" : "Post the difference"}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {tastingChoice ? (
+                  <Button onClick={() => applyChoice.mutate(tastingChoice)} disabled={applyChoice.isPending || post.isPending} data-testid="button-toast-agree-tastings">
+                    {applyChoice.isPending ? "Working" : `Agree and ${tastingChoice.label.charAt(0).toLowerCase()}${tastingChoice.label.slice(1)}`}
+                  </Button>
+                ) : null}
+                <Button onClick={() => post.mutate()} disabled={!review.canPost || post.isPending || applyChoice.isPending} data-testid="button-toast-post">
+                  {review.mode === "post-day" ? "Post this day" : "Post the difference"}
+                </Button>
+              </div>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
               <CardTitle>Correct this day</CardTitle>
-              <CardDescription>The lines are not typed in by hand. Say what happened in ordinary words. A correction or a post happens only when you press the button. If the day cannot be corrected here, ask the accounting manager.</CardDescription>
+              <CardDescription>The lines are not typed in by hand. When the day already names the correction, agree and the agent makes that change. Otherwise say what happened in ordinary words. A correction or a post happens only when you press the button. If the day cannot be corrected here, ask the accounting manager.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               {talk.length === 0 ? <p className="text-sm text-muted-foreground">For example: the second card was not charged, or the large party was a tour.</p> : talk.map((item, index) => (
@@ -840,7 +1095,7 @@ export default function ToastSales() {
             <Card>
               <CardHeader>
                 <CardTitle>How to fix this day</CardTitle>
-                <CardDescription>The recommendation uses the Toast checks and the mapping. A deposit with no item on the check, in multiples of $20, is a tasting or a tour and is credited to Tours & Tastings. Open guest deposits of those same amounts are reduced so the guest list stays in balance.</CardDescription>
+                <CardDescription>The recommendation uses the Toast checks and the mapping. A deposit with no item on the check, in multiples of $20, is a tasting or a tour and is credited to Tours & Tastings. Open guest deposits of those same amounts are reduced so the guest list stays in balance. Agree with the recommendation and the agent makes that change.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {review.advice?.summary && <p>{review.advice.summary}</p>}
@@ -851,6 +1106,11 @@ export default function ToastSales() {
                     {item.kind === "map" && item.account && item.name ? (
                       <Button variant="outline" onClick={() => useMapping.mutate({ kind: item.toastKind || "OTHERTENDER", name: item.name, account: item.account })} disabled={useMapping.isPending}>
                         {useMapping.isPending ? "Saving" : `Use ${item.account}`}
+                      </Button>
+                    ) : null}
+                    {item.kind === "tasting" && tastingChoice ? (
+                      <Button onClick={() => applyChoice.mutate(tastingChoice)} disabled={applyChoice.isPending} data-testid="button-toast-agree-tasting-advice">
+                        {applyChoice.isPending ? "Working" : `Agree and ${tastingChoice.label.charAt(0).toLowerCase()}${tastingChoice.label.slice(1)}`}
                       </Button>
                     ) : null}
                   </div>
@@ -1257,7 +1517,7 @@ export default function ToastSales() {
           <Card>
             <CardHeader>
               <CardTitle>Outstanding cash deposits</CardTitle>
-              <CardDescription>Cash on each Toast journal. It stays here until you mark it taken to the bank. Several days can be deposited together. Total still here: {money(outstanding.cashTotal)}.</CardDescription>
+              <CardDescription>Cash on each Toast journal. It stays here until it is matched on Cash deposits or marked taken to the bank. Several days can be deposited together. Total still here: {money(outstanding.cashTotal)}.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               {outstanding.cash.length === 0 ? <p className="text-sm text-muted-foreground">No cash is waiting to go to the bank.</p> : (
