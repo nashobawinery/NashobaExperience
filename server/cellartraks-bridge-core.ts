@@ -3,8 +3,14 @@ import crypto from "crypto";
 /** CellarTraks inbound path Nashoba Experience calls when it sends an invoice. */
 export const CELLARTRAKS_INVOICE_INBOUND_PATH = "/api/inbound/nashoba-invoices";
 
+/** CellarTraks inbound path Nashoba Experience calls to read or set production vendors. */
+export const CELLARTRAKS_PRODUCTION_VENDORS_PATH = "/api/inbound/production-vendors";
+
 /** Nashoba Experience inbound path CellarTraks calls after a bill is posted or linked. */
 export const NASHOBA_POSTED_INBOUND_PATH = "/api/cellartraks-bridge/payables/posted";
+
+/** QuickBooks vendor id used by Nashoba Experience for US Foods. */
+export const US_FOODS_QB_VENDOR_ID = "614";
 
 export type BridgePayable = {
   id: string;
@@ -166,4 +172,111 @@ export function sendBlockedReason(payable: BridgePayable | null) {
   if (payable.documentKind === "statement") return "Statements stay in Nashoba Experience.";
   if (payable.qbBillId) return "This invoice is already in QuickBooks.";
   return null;
+}
+
+export type ProductionVendorFlag = {
+  qbVendorId: string;
+  name: string | null;
+  status: string | null;
+  production: boolean;
+};
+
+export type ProductionVendorWrite = {
+  qbVendorId: string;
+  production: boolean;
+  vendorName: string | null;
+};
+
+export function isUsFoodsVendor(qbVendorId?: string | null, vendorName?: string | null) {
+  if (String(qbVendorId || "").trim() === US_FOODS_QB_VENDOR_ID) return true;
+  return /us\s*foods/i.test(String(vendorName || ""));
+}
+
+export function usFoodsProductionBlocked(
+  qbVendorId?: string | null,
+  vendorName?: string | null,
+  production?: boolean,
+) {
+  if (production && isUsFoodsVendor(qbVendorId, vendorName)) {
+    return "US Foods stays on Bill Pay and is not sent to CellarTraks.";
+  }
+  return null;
+}
+
+export function productionFromFields(production: unknown, status: unknown) {
+  if (typeof production === "boolean") return production;
+  if (production === 1 || production === "1" || production === "true") return true;
+  if (production === 0 || production === "0" || production === "false") return false;
+  return String(status ?? "").trim().toLowerCase() === "production";
+}
+
+function vendorRowsFromResponse(body: unknown): unknown[] {
+  if (Array.isArray(body)) return body;
+  if (!body || typeof body !== "object") return [];
+  const row = body as Record<string, unknown>;
+  const list = row.vendors ?? row.productionVendors ?? row.items;
+  return Array.isArray(list) ? list : [];
+}
+
+export function parseProductionVendor(row: unknown): ProductionVendorFlag | null {
+  if (!row || typeof row !== "object") return null;
+  const input = row as Record<string, unknown>;
+  const qbVendorId = String(
+    input.qbVendorId ?? input.quickbooksVendorId ?? input.qb_vendor_id ?? input.vendorId ?? "",
+  ).trim();
+  if (!qbVendorId) return null;
+  const status = input.status == null || input.status === "" ? null : String(input.status);
+  const name = String(
+    input.name ?? input.vendorName ?? input.quickbooksDisplayName ?? input.displayName ?? "",
+  ).trim() || null;
+  const production = productionFromFields(input.production, status);
+  return {
+    qbVendorId,
+    name,
+    status,
+    production: production && !isUsFoodsVendor(qbVendorId, name),
+  };
+}
+
+export function parseProductionVendorsResponse(body: unknown): ProductionVendorFlag[] {
+  const seen = new Set<string>();
+  const vendors: ProductionVendorFlag[] = [];
+  for (const row of vendorRowsFromResponse(body)) {
+    const vendor = parseProductionVendor(row);
+    if (!vendor || seen.has(vendor.qbVendorId) || !vendor.production) continue;
+    seen.add(vendor.qbVendorId);
+    vendors.push(vendor);
+  }
+  return vendors;
+}
+
+export function parseProductionVendorWrite(body: unknown):
+  | { ok: true; value: ProductionVendorWrite }
+  | { ok: false; status: number; error: string } {
+  const input = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const qbVendorId = String(input.qbVendorId ?? input.quickbooksVendorId ?? "").trim();
+  if (!qbVendorId) {
+    return { ok: false, status: 400, error: "Missing: QuickBooks vendor id." };
+  }
+  if (typeof input.production !== "boolean") {
+    return { ok: false, status: 400, error: "Missing: production flag." };
+  }
+  const vendorName = String(input.vendorName ?? input.name ?? "").trim() || null;
+  return { ok: true, value: { qbVendorId, production: input.production, vendorName } };
+}
+
+export function parseProductionVendorWriteResponse(body: unknown): ProductionVendorFlag | null {
+  if (!body || typeof body !== "object") return null;
+  const row = body as Record<string, unknown>;
+  return parseProductionVendor(row.vendor ?? row);
+}
+
+export function productionVendorMap(vendors: ProductionVendorFlag[]) {
+  return new Map(vendors.map((vendor) => [vendor.qbVendorId, vendor]));
+}
+
+export function isProductionVendor(vendors: ProductionVendorFlag[], qbVendorId?: string | null) {
+  const id = String(qbVendorId || "").trim();
+  if (!id) return false;
+  return vendors.some((vendor) => vendor.qbVendorId === id && vendor.production);
 }

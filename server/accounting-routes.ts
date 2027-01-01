@@ -25,6 +25,7 @@ import { registerFallIncentiveRoutes } from "./fall-incentive";
 import { registerLaborRoutes } from "./labor-sync";
 import { registerLaborReportRoutes } from "./labor-reports";
 import { registerLaborFlagRoutes } from "./labor-flags";
+import { listCellarTraksProductionVendors, setCellarTraksProductionVendor } from "./cellartraks-bridge";
 
 const router = Router();
 const isAdmin = requirePlatformRole(["super_admin"]);
@@ -2784,6 +2785,44 @@ export async function receivePayableEmail(input: {
 
   return { id: saved[0]?.id || "", duplicate: saved.length > 0 && saved.every((item) => item.duplicate), count: saved.length };
 }
+
+router.get("/payables/production-vendors", isAdmin, async (_req, res) => {
+  try {
+    const result = await listCellarTraksProductionVendors();
+    if (!result.ok) return res.status(result.status).json({ message: result.error });
+    res.json({
+      vendors: result.vendors.map((vendor) => ({
+        qbVendorId: vendor.qbVendorId,
+        name: vendor.name,
+        status: vendor.status,
+        production: vendor.production,
+      })),
+    });
+  } catch (error) {
+    console.error("Error reading CellarTraks production vendors:", error);
+    res.status(500).json({ message: "Failed to read CellarTraks production vendors" });
+  }
+});
+
+router.put("/payables/production-vendors", isAdmin, async (req, res) => {
+  try {
+    await ensureAccountingTables();
+    const vendorName = String(req.body?.vendorName ?? "").trim() || null;
+    const result = await setCellarTraksProductionVendor(req.body, vendorName);
+    if (!result.ok) return res.status(result.status).json({ message: result.error });
+    res.json({
+      vendor: {
+        qbVendorId: result.vendor.qbVendorId,
+        name: result.vendor.name,
+        status: result.vendor.status,
+        production: result.vendor.production,
+      },
+    });
+  } catch (error) {
+    console.error("Error updating CellarTraks production vendor:", error);
+    res.status(500).json({ message: "Failed to update the CellarTraks production vendor" });
+  }
+});
 
 router.get("/payables/reference", isAdmin, async (_req, res) => {
   try {

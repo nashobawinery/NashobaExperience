@@ -6,6 +6,7 @@ import { db } from "./db";
 import { objectStorageClient } from "./objectStorage";
 import {
   CELLARTRAKS_INVOICE_INBOUND_PATH,
+  CELLARTRAKS_PRODUCTION_VENDORS_PATH,
   buildNashobaInvoicePayload,
   cellartraksAppUrl,
   cellartraksInboundKey,
@@ -14,9 +15,14 @@ import {
   keysMatch,
   nashobaExperienceInboundKey,
   parsePostedWrite,
+  parseProductionVendorWrite,
+  parseProductionVendorWriteResponse,
+  parseProductionVendorsResponse,
   readInboundKey,
   sendBlockedReason,
+  usFoodsProductionBlocked,
   type BridgePayable,
+  type ProductionVendorFlag,
 } from "./cellartraks-bridge-core";
 
 const payableDir = path.join(process.cwd(), "uploads", "accounting-payables");
@@ -157,6 +163,110 @@ export async function sendPayableToCellarTraks(payableId: string) {
     cellartraksInvoiceId,
     cellartraks: body,
   };
+}
+
+function cellartraksConfig() {
+  const ctUrl = cellartraksAppUrl();
+  const ctKey = cellartraksInboundKey();
+  if (!ctUrl || !ctKey) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: "Missing: CELLARTRAKS_APP_URL and CELLARTRAKS_INBOUND_KEY.",
+    };
+  }
+  return { ok: true as const, ctUrl, ctKey };
+}
+
+function cellartraksError(body: unknown, fallback: string) {
+  if (body && typeof body === "object") {
+    const row = body as { error?: unknown; message?: unknown };
+    if (typeof row.error === "string" && row.error.trim()) return row.error;
+    if (typeof row.message === "string" && row.message.trim()) return row.message;
+  }
+  return fallback;
+}
+
+async function lookupQbVendorName(qbVendorId: string) {
+  try {
+    const result = await db.execute(sql`
+      SELECT display_name as "displayName"
+      FROM accounting_qb_vendors
+      WHERE qb_id = ${qbVendorId}
+      LIMIT 1
+    `);
+    const name = (result.rows[0] as { displayName?: string } | undefined)?.displayName;
+    return name ? String(name) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listCellarTraksProductionVendors() {
+  const config = cellartraksConfig();
+  if (!config.ok) return config;
+
+  const response = await fetch(`${config.ctUrl}${CELLARTRAKS_PRODUCTION_VENDORS_PATH}`, {
+    method: "GET",
+    headers: { "x-admin-key": config.ctKey },
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return {
+      ok: false as const,
+      status: response.status,
+      error: cellartraksError(body, "CellarTraks could not list production vendors."),
+    };
+  }
+  return { ok: true as const, vendors: parseProductionVendorsResponse(body) };
+}
+
+export async function setCellarTraksProductionVendor(body: unknown, vendorName?: string | null) {
+  const parsed = parseProductionVendorWrite(body);
+  if (!parsed.ok) return parsed;
+
+  const storedName = vendorName || parsed.value.vendorName || (await lookupQbVendorName(parsed.value.qbVendorId));
+  const blocked = usFoodsProductionBlocked(parsed.value.qbVendorId, storedName, parsed.value.production);
+  if (blocked) {
+    return { ok: false as const, status: 400, error: blocked };
+  }
+
+  const config = cellartraksConfig();
+  if (!config.ok) return config;
+
+  const payload: { qbVendorId: string; production: boolean; vendorName?: string } = {
+    qbVendorId: parsed.value.qbVendorId,
+    production: parsed.value.production,
+  };
+  if (storedName) payload.vendorName = storedName;
+
+  const response = await fetch(`${config.ctUrl}${CELLARTRAKS_PRODUCTION_VENDORS_PATH}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-admin-key": config.ctKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  const responseBody = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return {
+      ok: false as const,
+      status: response.status,
+      error: cellartraksError(responseBody, "CellarTraks could not update the production vendor."),
+    };
+  }
+
+  const vendor =
+    parseProductionVendorWriteResponse(responseBody) ||
+    ({
+      qbVendorId: parsed.value.qbVendorId,
+      name: storedName,
+      status: parsed.value.production ? "production" : "ignored",
+      production: parsed.value.production,
+    } satisfies ProductionVendorFlag);
+
+  return { ok: true as const, vendor };
 }
 
 export async function applyPostedWrite(body: unknown, pathPayableId?: string) {
