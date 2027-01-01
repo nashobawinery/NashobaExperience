@@ -28,6 +28,21 @@ function productionByVendorId(vendors: ProductionVendor[] | undefined) {
   return new Map((vendors ?? []).map((vendor) => [vendor.qbVendorId, vendor]));
 }
 
+function payableIsRoutedToCellarTraks(document: {
+  cellartraksRouted?: boolean | null;
+  cellartraksStatus?: string | null;
+  cellartraksInvoiceId?: string | null;
+}) {
+  if (document.cellartraksRouted) return true;
+  const status = String(document.cellartraksStatus || "").trim().toLowerCase();
+  if (status === "sent" || status === "posted") return true;
+  return Boolean(String(document.cellartraksInvoiceId || "").trim());
+}
+
+function payableHeldByCellarTraks(document: Payable) {
+  return document.documentKind !== "statement" && !document.qbBillId && payableIsRoutedToCellarTraks(document);
+}
+
 type QbAccount = { qbId: string; name: string; fullyQualifiedName: string; accountType: string | null; accountNumber: string | null; active: boolean };
 
 type Payable = {
@@ -54,6 +69,9 @@ type Payable = {
   readAt: string | null;
   codingNote: string | null;
   postNote: string | null;
+  cellartraksInvoiceId: string | null;
+  cellartraksStatus: string | null;
+  cellartraksRouted: boolean;
   createdAt: string;
 };
 
@@ -202,6 +220,17 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     },
     onError: (err: Error) => toast({ title: "Could not sync QuickBooks", description: err.message, variant: "destructive" }),
   });
+  const sendToCellarTraks = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await apiRequest("POST", `/api/accounting/payables/${id}/cellartraks`, {});
+      return response.json() as Promise<{ cellartraksInvoiceId?: string | null }>;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables"] });
+      toast({ title: "Invoice sent to CellarTraks" });
+    },
+    onError: (err: Error) => toast({ title: "Could not send the invoice to CellarTraks", description: err.message, variant: "destructive" }),
+  });
   const postBill = useMutation({
     mutationFn: async (document: Payable & { draft: Partial<Payable> & { qbVendorId?: string; qbAccountId?: string } }) => {
       const response = await apiRequest("POST", `/api/accounting/payables/${document.id}/quickbooks`, {
@@ -285,7 +314,8 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     if (!reference.isFetched || !data || prepare.isPending || passes.current >= 6) return;
     const needsReading = documents.some((document) => !document.qbBillId && (!document.readAt || (document.documentKind === "statement" && !document.analysis)));
     const listsMissing = vendors.length === 0 || accounts.length === 0;
-    if (!needsReading && !listsMissing) return;
+    const needsRouting = documents.some((document) => document.documentKind !== "statement" && !document.qbBillId && document.qbVendorId && !payableHeldByCellarTraks(document));
+    if (!needsReading && !listsMissing && !needsRouting) return;
     passes.current += 1;
     prepare.mutate();
   }, [reference.isFetched, data, documents, vendors.length, accounts.length, prepare.isPending]);
@@ -311,10 +341,16 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     },
     onError: (err: Error) => toast({ title: "The statement was not updated", description: err.message, variant: "destructive" }),
   });
-  const approval = documents.filter((document) => document.documentKind !== "statement" && !document.qbBillId);
+  const inCellarTraks = documents.filter((document) => payableHeldByCellarTraks(document));
+  const approval = documents.filter((document) => document.documentKind !== "statement" && !document.qbBillId && !payableHeldByCellarTraks(document));
   const posted = documents.filter((document) => document.documentKind !== "statement" && document.qbBillId);
   const statements = documents.filter((document) => document.documentKind === "statement");
-  const selected = approval.find((document) => document.id === selectedId) ?? approval[0] ?? null;
+  const selected =
+    approval.find((document) => document.id === selectedId)
+    ?? inCellarTraks.find((document) => document.id === selectedId)
+    ?? approval[0]
+    ?? inCellarTraks[0]
+    ?? null;
 
   return (
     <div className="space-y-6">
@@ -325,11 +361,17 @@ export default function BillPay({ companies }: { companies: Company[] }) {
         </p>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-2"><Inbox className="h-4 w-4" /> Waiting for approval</CardDescription>
             <CardTitle>{approval.length}</CardTitle>
+          </CardHeader>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-2"><FileText className="h-4 w-4" /> In CellarTraks</CardDescription>
+            <CardTitle>{inCellarTraks.length}</CardTitle>
           </CardHeader>
         </Card>
         <Card>
@@ -389,12 +431,14 @@ export default function BillPay({ companies }: { companies: Company[] }) {
             <Skeleton className="h-24 w-full" />
           ) : error ? (
             <p className="text-sm text-destructive">Could not load the inbox.</p>
-          ) : approval.length === 0 ? (
+          ) : approval.length === 0 && inCellarTraks.length === 0 ? (
             <p className="text-sm text-muted-foreground">No invoices are waiting for approval.</p>
           ) : (
             <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
               <div className="border rounded-lg overflow-auto max-h-[40rem]">
-                {approval.map((document) => (
+                {approval.length === 0 ? (
+                  <p className="px-3 py-2 text-sm text-muted-foreground">No invoices are waiting for approval.</p>
+                ) : approval.map((document) => (
                   <button
                     key={document.id}
                     type="button"
@@ -405,9 +449,26 @@ export default function BillPay({ companies }: { companies: Company[] }) {
                     <span className="text-muted-foreground">{document.invoiceNumber || "No number"} · {money(document.amount)}</span>
                   </button>
                 ))}
+                {inCellarTraks.length > 0 && (
+                  <div>
+                    <p className="px-3 py-2 text-sm font-medium border-b bg-muted/40">In CellarTraks</p>
+                    {inCellarTraks.map((document) => (
+                      <button
+                        key={document.id}
+                        type="button"
+                        onClick={() => setSelectedId(document.id)}
+                        className={`block w-full text-left px-3 py-2 border-b last:border-0 text-sm ${selected?.id === document.id ? "bg-muted" : ""}`}
+                        data-testid={`cellartraks-held-${document.id}`}
+                      >
+                        <span className="block font-medium">{document.vendorName || document.subject || document.originalFilename}</span>
+                        <span className="text-muted-foreground">{document.invoiceNumber || "No number"} · {money(document.amount)} · In CellarTraks</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               {selected && (
-                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} productionFlags={productionFlags} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} onPushHealthcare={() => pushHealthcare.mutate(selected.id)} pushingHealthcare={pushHealthcare.isPending} />
+                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} productionFlags={productionFlags} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onSendToCellarTraks={() => sendToCellarTraks.mutate(selected.id)} sendingToCellarTraks={sendToCellarTraks.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} onPushHealthcare={() => pushHealthcare.mutate(selected.id)} pushingHealthcare={pushHealthcare.isPending} />
               )}
             </div>
           )}
@@ -689,6 +750,8 @@ function PayableRow({
   saving,
   onPost,
   posting,
+  onSendToCellarTraks,
+  sendingToCellarTraks,
   onRead,
   reading,
   onReplace,
@@ -705,6 +768,8 @@ function PayableRow({
   saving: boolean;
   onPost: (draft: Partial<Payable> & { qbVendorId?: string; qbAccountId?: string }) => void;
   posting: boolean;
+  onSendToCellarTraks: () => void;
+  sendingToCellarTraks: boolean;
   onRead: (purpose: string) => void;
   reading: boolean;
   onReplace: (file: File) => void;
@@ -742,6 +807,9 @@ function PayableRow({
   const selectedVendor = vendors.find((vendor) => vendor.qbId === qbVendorId);
   const vendorIsUsFoods = isUsFoodsVendor({ qbId: qbVendorId, displayName: selectedVendor?.displayName ?? vendorName, companyName: selectedVendor?.companyName });
   const vendorGoesToCellarTraks = Boolean(qbVendorId) && Boolean(productionFlags.get(qbVendorId)?.production) && !vendorIsUsFoods;
+  const heldByCellarTraks = payableHeldByCellarTraks(document);
+  const canSendThisInvoice = !heldByCellarTraks && !document.qbBillId && document.documentKind !== "statement";
+  const hideQuickBooksApproval = heldByCellarTraks || vendorGoesToCellarTraks;
 
   return (
     <div className="border rounded-lg p-3 space-y-3" data-testid={`payable-${document.id}`}>
@@ -755,6 +823,7 @@ function PayableRow({
         </div>
         <div className="flex items-center gap-2">
           {document.qbBillId && <Badge>Posted · QuickBooks {document.qbBillId}</Badge>}
+          {heldByCellarTraks && <Badge data-testid={`in-cellartraks-${document.id}`}>In CellarTraks</Badge>}
           <Badge variant={document.documentKind === "unreviewed" ? "outline" : "secondary"}>{kindLabel[document.documentKind]}</Badge>
           <Button variant="outline" size="sm" disabled={reading || Boolean(document.qbBillId)} onClick={() => onRead(purpose)}>
             {reading ? "Reading" : "Read again"}
@@ -842,11 +911,13 @@ function PayableRow({
         />
         {qbVendorId && (
           <p className="text-sm text-muted-foreground md:col-span-3" data-testid={`vendor-cellartraks-${document.id}`}>
-            {vendorIsUsFoods
-              ? "US Foods stays on Bill Pay."
-              : vendorGoesToCellarTraks
-                ? "This vendor is a CellarTraks production vendor."
-                : "This vendor is not a CellarTraks production vendor."}
+            {heldByCellarTraks
+              ? "In CellarTraks. Nashoba Experience does not post this invoice to QuickBooks."
+              : vendorIsUsFoods
+                ? "US Foods stays on Bill Pay. Send this invoice to CellarTraks only when this bill belongs there."
+                : vendorGoesToCellarTraks
+                  ? "This vendor is a CellarTraks production vendor."
+                  : "This vendor is not a CellarTraks production vendor."}
           </p>
         )}
         <div className="space-y-1">
@@ -900,18 +971,34 @@ function PayableRow({
         />
         <Button
           variant="outline"
-          disabled={saving}
+          disabled={saving || heldByCellarTraks}
           onClick={() => onSave(draft)}
         >
           Save
         </Button>
-        <Button
-          disabled={posting || Boolean(document.qbBillId) || documentKind !== "invoice"}
-          title={documentKind === "invoice" ? "Create this bill in QuickBooks" : "Mark this document as an invoice first"}
-          onClick={() => onPost(draft)}
-        >
-          {document.qbBillId ? "In QuickBooks" : "Approve and send to QuickBooks"}
-        </Button>
+        {canSendThisInvoice && (
+          <Button
+            variant="outline"
+            disabled={sendingToCellarTraks}
+            onClick={onSendToCellarTraks}
+            data-testid={`button-send-invoice-cellartraks-${document.id}`}
+          >
+            {sendingToCellarTraks ? "Sending" : "Send this invoice to CellarTraks"}
+          </Button>
+        )}
+        {heldByCellarTraks ? (
+          <Button disabled data-testid={`button-held-cellartraks-${document.id}`}>
+            In CellarTraks
+          </Button>
+        ) : hideQuickBooksApproval ? null : (
+          <Button
+            disabled={posting || Boolean(document.qbBillId) || documentKind !== "invoice"}
+            title={documentKind === "invoice" ? "Create this bill in QuickBooks" : "Mark this document as an invoice first"}
+            onClick={() => onPost(draft)}
+          >
+            {document.qbBillId ? "In QuickBooks" : "Approve and send to QuickBooks"}
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -28,6 +28,7 @@ export type BridgePayable = {
   mimeType: string | null;
   cellartraksInvoiceId: string | null;
   cellartraksStatus: string | null;
+  cellartraksRouted: boolean;
 };
 
 export type PostedWrite = {
@@ -171,6 +172,73 @@ export function sendBlockedReason(payable: BridgePayable | null) {
   if (!payable) return "Document not found.";
   if (payable.documentKind === "statement") return "Statements stay in Nashoba Experience.";
   if (payable.qbBillId) return "This invoice is already in QuickBooks.";
+  return null;
+}
+
+export function payableIsRoutedToCellarTraks(payable: {
+  cellartraksRouted?: boolean | null;
+  cellartraksStatus?: string | null;
+  cellartraksInvoiceId?: string | null;
+  qbBillId?: string | null;
+}) {
+  if (payable.cellartraksRouted) return true;
+  const status = String(payable.cellartraksStatus || "").trim().toLowerCase();
+  if (status === "sent" || status === "posted") return true;
+  return Boolean(String(payable.cellartraksInvoiceId || "").trim());
+}
+
+export function payableHeldByCellarTraks(payable: {
+  documentKind?: string | null;
+  qbBillId?: string | null;
+  cellartraksRouted?: boolean | null;
+  cellartraksStatus?: string | null;
+  cellartraksInvoiceId?: string | null;
+}) {
+  if (payable.documentKind === "statement") return false;
+  if (payable.qbBillId) return false;
+  return payableIsRoutedToCellarTraks(payable);
+}
+
+export function shouldAutoRoutePayable(
+  payable: {
+    documentKind?: string | null;
+    vendorName?: string | null;
+    qbVendorId?: string | null;
+    qbBillId?: string | null;
+    cellartraksRouted?: boolean | null;
+    cellartraksStatus?: string | null;
+    cellartraksInvoiceId?: string | null;
+  },
+  productionVendors: ProductionVendorFlag[],
+) {
+  if (payable.documentKind === "statement") return false;
+  if (payable.qbBillId) return false;
+  if (payableIsRoutedToCellarTraks(payable)) return false;
+  const qbVendorId = String(payable.qbVendorId || "").trim();
+  if (!qbVendorId) return false;
+  if (isUsFoodsVendor(qbVendorId, payable.vendorName)) return false;
+  return isProductionVendor(productionVendors, qbVendorId);
+}
+
+export function quickBooksPostBlockedReason(
+  payable: {
+    documentKind?: string | null;
+    vendorName?: string | null;
+    qbVendorId?: string | null;
+    qbBillId?: string | null;
+    cellartraksRouted?: boolean | null;
+    cellartraksStatus?: string | null;
+    cellartraksInvoiceId?: string | null;
+  },
+  productionVendors: ProductionVendorFlag[] = [],
+) {
+  if (payable.documentKind === "statement") return null;
+  if (payableIsRoutedToCellarTraks(payable)) {
+    return "This invoice is in CellarTraks. Nashoba Experience does not post a routed invoice to QuickBooks.";
+  }
+  if (shouldAutoRoutePayable(payable, productionVendors)) {
+    return "This vendor is sent to CellarTraks. Nashoba Experience does not post that invoice to QuickBooks.";
+  }
   return null;
 }
 

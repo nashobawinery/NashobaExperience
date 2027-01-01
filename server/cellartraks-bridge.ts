@@ -18,8 +18,11 @@ import {
   parseProductionVendorWrite,
   parseProductionVendorWriteResponse,
   parseProductionVendorsResponse,
+  payableIsRoutedToCellarTraks,
+  quickBooksPostBlockedReason,
   readInboundKey,
   sendBlockedReason,
+  shouldAutoRoutePayable,
   usFoodsProductionBlocked,
   type BridgePayable,
   type ProductionVendorFlag,
@@ -35,6 +38,7 @@ export async function ensureCellartraksBridgeColumns() {
   await db.execute(sql`
     ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS cellartraks_invoice_id varchar;
     ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS cellartraks_status varchar;
+    ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS cellartraks_routed boolean NOT NULL DEFAULT false;
   `);
   prepared = true;
 }
@@ -84,6 +88,7 @@ function mapPayable(row: Record<string, unknown> | undefined): BridgePayable | n
     cellartraksStatus: row.cellartraksStatus == null || row.cellartraksStatus === ""
       ? null
       : String(row.cellartraksStatus),
+    cellartraksRouted: row.cellartraksRouted === true || row.cellartraksRouted === "t" || row.cellartraksRouted === "true",
   };
 }
 
@@ -95,7 +100,8 @@ async function loadPayable(id: string) {
            amount, qb_vendor_id as "qbVendorId", qb_bill_id as "qbBillId",
            original_filename as "originalFilename", stored_filename as "storedFilename",
            storage_key as "storageKey", mime_type as "mimeType",
-           cellartraks_invoice_id as "cellartraksInvoiceId", cellartraks_status as "cellartraksStatus"
+           cellartraks_invoice_id as "cellartraksInvoiceId", cellartraks_status as "cellartraksStatus",
+           cellartraks_routed as "cellartraksRouted"
     FROM accounting_payables
     WHERE id = ${id}
     LIMIT 1
@@ -150,6 +156,7 @@ export async function sendPayableToCellarTraks(payableId: string) {
   await db.execute(sql`
     UPDATE accounting_payables
     SET cellartraks_invoice_id = COALESCE(${cellartraksInvoiceId}, cellartraks_invoice_id),
+        cellartraks_routed = true,
         cellartraks_status = CASE
           WHEN cellartraks_status = 'posted' THEN cellartraks_status
           ELSE 'sent'
@@ -163,6 +170,46 @@ export async function sendPayableToCellarTraks(payableId: string) {
     cellartraksInvoiceId,
     cellartraks: body,
   };
+}
+
+export async function maybeRoutePayableToCellarTraks(payableId: string) {
+  const id = String(payableId || "").trim();
+  if (!id) return { ok: false as const, skipped: true as const, error: "Missing: Nashoba Experience payable id." };
+
+  const payable = await loadPayable(id);
+  if (!payable) return { ok: false as const, skipped: true as const, error: "Document not found." };
+  if (payable.documentKind === "statement") {
+    return { ok: true as const, skipped: true as const, reason: "Statements stay in Nashoba Experience." };
+  }
+  if (payable.qbBillId || payableIsRoutedToCellarTraks(payable) || !payable.qbVendorId) {
+    return { ok: true as const, skipped: true as const };
+  }
+
+  const listed = await listCellarTraksProductionVendors();
+  if (!listed.ok) {
+    console.error("[CellarTraks bridge] Could not read production vendors before routing:", listed.error);
+    return { ok: false as const, skipped: true as const, error: listed.error };
+  }
+  if (!shouldAutoRoutePayable(payable, listed.vendors)) {
+    return { ok: true as const, skipped: true as const };
+  }
+
+  const sent = await sendPayableToCellarTraks(id);
+  if (!sent.ok) {
+    console.error("[CellarTraks bridge] Flagged vendor invoice stayed on Bill Pay:", sent.error);
+  }
+  return sent;
+}
+
+export async function cellarTraksQuickBooksBlock(payableId: string) {
+  const payable = await loadPayable(payableId);
+  if (!payable) return null;
+  let vendors: ProductionVendorFlag[] = [];
+  if (!payableIsRoutedToCellarTraks(payable) && payable.qbVendorId) {
+    const listed = await listCellarTraksProductionVendors();
+    if (listed.ok) vendors = listed.vendors;
+  }
+  return quickBooksPostBlockedReason(payable, vendors);
 }
 
 function cellartraksConfig() {
@@ -286,6 +333,7 @@ export async function applyPostedWrite(body: unknown, pathPayableId?: string) {
     UPDATE accounting_payables
     SET qb_bill_id = ${decision.qbBillId},
         cellartraks_invoice_id = COALESCE(${decision.cellartraksInvoiceId}, cellartraks_invoice_id),
+        cellartraks_routed = true,
         cellartraks_status = 'posted',
         document_kind = CASE WHEN document_kind = 'unreviewed' THEN 'invoice' ELSE document_kind END,
         post_note = ${decision.postNote}

@@ -25,7 +25,14 @@ import { registerFallIncentiveRoutes } from "./fall-incentive";
 import { registerLaborRoutes } from "./labor-sync";
 import { registerLaborReportRoutes } from "./labor-reports";
 import { registerLaborFlagRoutes } from "./labor-flags";
-import { listCellarTraksProductionVendors, setCellarTraksProductionVendor } from "./cellartraks-bridge";
+import {
+  cellarTraksQuickBooksBlock,
+  ensureCellartraksBridgeColumns,
+  listCellarTraksProductionVendors,
+  maybeRoutePayableToCellarTraks,
+  sendPayableToCellarTraks,
+  setCellarTraksProductionVendor,
+} from "./cellartraks-bridge";
 
 const router = Router();
 const isAdmin = requirePlatformRole(["super_admin"]);
@@ -2751,6 +2758,7 @@ export async function receivePayableEmail(input: {
         }
       } else {
         await markPayableIfAlreadyPosted(id);
+        await maybeRoutePayableToCellarTraks(id);
         const { isUnitedHealthcareBill, bookUnitedHealthcareBill } = await import("./uhc-healthcare-post");
         if (isUnitedHealthcareBill({ text: readable, vendorName: reading.vendorName, filename: file.filename })) {
           const posted = await db.execute(sql`SELECT qb_bill_id as "qbBillId" FROM accounting_payables WHERE id = ${id}`);
@@ -2925,7 +2933,10 @@ async function applyBillReading(id: string, purpose?: string) {
     WHERE id = ${id}
   `);
   if (kind === "statement") await analyzePayableStatement(id);
-  else await markPayableIfAlreadyPosted(id);
+  else {
+    await markPayableIfAlreadyPosted(id);
+    await maybeRoutePayableToCellarTraks(id);
+  }
   return reading.reason;
 }
 
@@ -2952,6 +2963,24 @@ router.post("/payables/prepare", isAdmin, async (_req, res) => {
       } catch (error) {
         console.error("[Payables] Could not read bill", row.id, error);
         await db.execute(sql`UPDATE accounting_payables SET read_at = now() WHERE id = ${row.id}`);
+      }
+    }
+    await ensureCellartraksBridgeColumns();
+    const readyToRoute = await db.execute(sql`
+      SELECT id FROM accounting_payables
+      WHERE qb_bill_id IS NULL
+        AND document_kind <> 'statement'
+        AND qb_vendor_id IS NOT NULL
+        AND COALESCE(cellartraks_routed, false) = false
+        AND COALESCE(cellartraks_status, '') NOT IN ('sent', 'posted')
+      ORDER BY created_at DESC
+      LIMIT 8
+    `);
+    for (const row of readyToRoute.rows as { id: string }[]) {
+      try {
+        await maybeRoutePayableToCellarTraks(row.id);
+      } catch (error) {
+        console.error("[Payables] Could not route bill to CellarTraks", row.id, error);
       }
     }
     res.json({ vendors: catalog?.vendors ?? null, accounts: catalog?.accounts ?? null, read });
@@ -3931,6 +3960,7 @@ router.get("/payables/expenses", isAdmin, async (req, res) => {
 router.get("/payables", isAdmin, async (_req, res) => {
   try {
     await ensureAccountingTables();
+    await ensureCellartraksBridgeColumns();
     const rows = await db.execute(sql`
       SELECT p.id, p.company_id as "companyId", c.name as "companyName",
              p.vendor_name as "vendorName", p.document_kind as "documentKind",
@@ -3940,7 +3970,10 @@ router.get("/payables", isAdmin, async (_req, res) => {
              p.original_filename as "originalFilename", p.stored_filename as "storedFilename",
              p.storage_key as "storageKey", p.source, p.from_email as "fromEmail",
              p.subject, p.analysis, p.read_at as "readAt", p.coding_note as "codingNote",
-             p.post_note as "postNote", p.created_at as "createdAt"
+             p.post_note as "postNote", p.created_at as "createdAt",
+             p.cellartraks_invoice_id as "cellartraksInvoiceId",
+             p.cellartraks_status as "cellartraksStatus",
+             p.cellartraks_routed as "cellartraksRouted"
       FROM accounting_payables p
       LEFT JOIN accounting_companies c ON c.id = p.company_id
       ORDER BY p.created_at DESC
@@ -3972,6 +4005,9 @@ router.get("/payables", isAdmin, async (_req, res) => {
         codingNote: row.codingNote,
         postNote: row.postNote,
         createdAt: row.createdAt,
+        cellartraksInvoiceId: row.cellartraksInvoiceId ?? null,
+        cellartraksStatus: row.cellartraksStatus ?? null,
+        cellartraksRouted: row.cellartraksRouted === true || row.cellartraksRouted === "t" || row.cellartraksRouted === "true",
         hasFile,
       });
     }
@@ -4019,6 +4055,7 @@ router.post("/payables", isAdmin, (req, res) => {
         }
       } else {
         await markPayableIfAlreadyPosted(id);
+        await maybeRoutePayableToCellarTraks(id);
       }
       res.status(201).json({ id });
     } catch (error) {
@@ -4130,6 +4167,8 @@ router.put("/payables/:id", isAdmin, async (req, res) => {
       } catch (error) {
         console.error("[Payables] Statement saved and the comparison failed:", error);
       }
+    } else {
+      await maybeRoutePayableToCellarTraks(req.params.id);
     }
     res.json({ ok: true });
   } catch (error) {
@@ -4205,6 +4244,25 @@ router.post("/payables/:id/read", isAdmin, async (req, res) => {
   }
 });
 
+router.post("/payables/:id/cellartraks", isAdmin, async (req, res) => {
+  try {
+    await ensureAccountingTables();
+    await ensureCellartraksBridgeColumns();
+    const result = await sendPayableToCellarTraks(req.params.id);
+    if (!result.ok) return res.status(result.status).json({ message: result.error });
+    res.json({
+      ok: true,
+      payableId: result.payableId,
+      cellartraksInvoiceId: result.cellartraksInvoiceId,
+      cellartraksRouted: true,
+      cellartraksStatus: "sent",
+    });
+  } catch (error) {
+    console.error("Error sending payable to CellarTraks:", error);
+    res.status(500).json({ message: error instanceof Error ? error.message : "Failed to send the invoice to CellarTraks" });
+  }
+});
+
 router.post("/payables/:id/quickbooks", isAdmin, async (req, res) => {
   try {
     await ensureAccountingTables();
@@ -4217,6 +4275,8 @@ router.post("/payables/:id/quickbooks", isAdmin, async (req, res) => {
     const existing = current.rows[0] as { qbBillId?: string | null; storedFilename?: string | null; storageKey?: string | null; originalFilename?: string; mimeType?: string | null; accountReason?: string | null } | undefined;
     if (!existing) return res.status(404).json({ message: "Document not found" });
     if (existing.qbBillId) return res.status(400).json({ message: "This invoice is already in QuickBooks." });
+    const cellarTraksBlock = await cellarTraksQuickBooksBlock(req.params.id);
+    if (cellarTraksBlock) return res.status(400).json({ message: cellarTraksBlock });
 
     const vendorId = String(req.body?.qbVendorId ?? "").trim();
     const accountId = String(req.body?.qbAccountId ?? "").trim();
