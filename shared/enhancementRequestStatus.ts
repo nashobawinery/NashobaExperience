@@ -10,7 +10,7 @@ export const ENHANCEMENT_MODULES = [
   "LMS / Training",
   "Maintenance",
   "Reservations",
-  "Spot Inventory",
+  "Retail/Taproom Inventory",
   "Staff Portal",
   "Support",
   "Tasting Experience",
