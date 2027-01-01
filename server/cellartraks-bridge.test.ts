@@ -7,10 +7,15 @@ import {
   buildNashobaInvoicePayload,
   cellartraksInvoiceIdFromResponse,
   decidePostedUpdate,
+  isProductionVendor,
+  isUsFoodsVendor,
   keysMatch,
   parsePostedWrite,
+  parseProductionVendorWrite,
+  parseProductionVendorsResponse,
   readInboundKey,
   sendBlockedReason,
+  usFoodsProductionBlocked,
   type BridgePayable,
 } from "./cellartraks-bridge-core";
 
@@ -172,6 +177,121 @@ test("the inbound posted route requires the Nashoba Experience payable id", asyn
     const body = await response.json() as { error?: string };
     assert.equal(response.status, 400);
     assert.match(body.error || "", /payable id/);
+  });
+});
+
+test("production vendors are read by QuickBooks vendor id", () => {
+  const vendors = parseProductionVendorsResponse({
+    vendors: [
+      { qbVendorId: "88", name: "Packaging Co", status: "production", production: true },
+      { qbVendorId: "614", name: "US Foods", status: "ignored", production: false },
+    ],
+  });
+  assert.equal(vendors.length, 1);
+  assert.equal(vendors[0]?.name, "Packaging Co");
+  assert.equal(isProductionVendor(vendors, "88"), true);
+  assert.equal(isProductionVendor(vendors, "614"), false);
+  assert.equal(isUsFoodsVendor("614", "US Foods"), true);
+});
+
+test("US Foods cannot be marked as a CellarTraks production vendor", () => {
+  assert.equal(usFoodsProductionBlocked("614", "US Foods", true), "US Foods stays on Bill Pay and is not sent to CellarTraks.");
+  assert.equal(usFoodsProductionBlocked("88", "Packaging Co", true), null);
+  const parsed = parseProductionVendorWrite({ qbVendorId: "88", production: true });
+  assert.equal(parsed.ok, true);
+});
+
+async function withMockCellarTraks(
+  handler: (req: { method: string; url: string; headers: Record<string, string | string[] | undefined>; body: unknown }) => { status: number; body: unknown },
+  run: (baseUrl: string) => Promise<void>,
+) {
+  const server: Server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const result = handler({
+      method: req.method || "GET",
+      url: req.url || "/",
+      headers: req.headers,
+      body: raw ? JSON.parse(raw) : null,
+    });
+    res.statusCode = result.status;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(result.body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const previousUrl = process.env.CELLARTRAKS_APP_URL;
+  const previousKey = process.env.CELLARTRAKS_INBOUND_KEY;
+  process.env.CELLARTRAKS_APP_URL = `http://127.0.0.1:${port}`;
+  process.env.CELLARTRAKS_INBOUND_KEY = "ct-inbound-test-key";
+  try {
+    await run(`http://127.0.0.1:${port}`);
+  } finally {
+    process.env.CELLARTRAKS_APP_URL = previousUrl;
+    process.env.CELLARTRAKS_INBOUND_KEY = previousKey;
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+}
+
+test("Bill Pay reads production vendors from CellarTraks with the inbound key", async () => {
+  await withMockCellarTraks((req) => {
+    assert.equal(req.method, "GET");
+    assert.equal(req.url, "/api/inbound/production-vendors");
+    assert.equal(req.headers["x-admin-key"], "ct-inbound-test-key");
+    return {
+      status: 200,
+      body: {
+        vendors: [
+          { qbVendorId: "88", name: "Packaging Co", status: "production", production: true },
+        ],
+      },
+    };
+  }, async () => {
+    const { listCellarTraksProductionVendors } = await import("./cellartraks-bridge");
+    const result = await listCellarTraksProductionVendors();
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.vendors[0]?.name, "Packaging Co");
+      assert.equal(isProductionVendor(result.vendors, "88"), true);
+      assert.equal(isProductionVendor(result.vendors, "614"), false);
+    }
+  });
+});
+
+test("marking a vendor updates CellarTraks and US Foods stays unmarked", async () => {
+  const writes: unknown[] = [];
+  await withMockCellarTraks((req) => {
+    assert.equal(req.headers["x-admin-key"], "ct-inbound-test-key");
+    if (req.method === "POST") {
+      writes.push(req.body);
+      const body = req.body as { qbVendorId: string; production: boolean; vendorName?: string };
+      return {
+        status: 200,
+        body: {
+          vendor: {
+            qbVendorId: body.qbVendorId,
+            name: body.vendorName || body.qbVendorId,
+            status: body.production ? "production" : "ignored",
+            production: body.production,
+          },
+        },
+      };
+    }
+    return { status: 405, body: { error: "unexpected" } };
+  }, async () => {
+    const { setCellarTraksProductionVendor } = await import("./cellartraks-bridge");
+    const marked = await setCellarTraksProductionVendor({ qbVendorId: "88", production: true }, "Packaging Co");
+    assert.equal(marked.ok, true);
+    if (marked.ok) {
+      assert.equal(marked.vendor.production, true);
+      assert.equal(marked.vendor.name, "Packaging Co");
+    }
+
+    const blocked = await setCellarTraksProductionVendor({ qbVendorId: "614", production: true }, "US Foods");
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.match(blocked.error, /US Foods/);
+    assert.deepEqual(writes, [{ qbVendorId: "88", production: true, vendorName: "Packaging Co" }]);
   });
 });
 

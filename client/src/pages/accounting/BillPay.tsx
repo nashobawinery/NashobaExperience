@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FileText, Inbox, Receipt, Upload } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type Company = { id: string; name: string };
 type QbVendor = { qbId: string; displayName: string; companyName: string | null; active: boolean };
+type ProductionVendor = { qbVendorId: string; name: string | null; status: string | null; production: boolean };
+
+const US_FOODS_QB_VENDOR_ID = "614";
+
+function isUsFoodsVendor(vendor: { qbId?: string | null; displayName?: string | null; companyName?: string | null }) {
+  if (String(vendor.qbId || "").trim() === US_FOODS_QB_VENDOR_ID) return true;
+  return /us\s*foods/i.test(`${vendor.displayName ?? ""} ${vendor.companyName ?? ""}`);
+}
+
+function productionByVendorId(vendors: ProductionVendor[] | undefined) {
+  return new Map((vendors ?? []).map((vendor) => [vendor.qbVendorId, vendor]));
+}
+
 type QbAccount = { qbId: string; name: string; fullyQualifiedName: string; accountType: string | null; accountNumber: string | null; active: boolean };
 
 type Payable = {
@@ -154,6 +168,28 @@ export default function BillPay({ companies }: { companies: Company[] }) {
 
   const reference = useQuery<{ vendors: QbVendor[]; accounts: QbAccount[]; syncedAt: string | null }>({
     queryKey: ["/api/accounting/payables/reference"],
+  });
+  const productionVendors = useQuery<{ vendors: ProductionVendor[] }>({
+    queryKey: ["/api/accounting/payables/production-vendors"],
+  });
+  const productionFlags = productionByVendorId(productionVendors.data?.vendors);
+  const setProductionVendor = useMutation({
+    mutationFn: async ({ qbVendorId, production, vendorName }: { qbVendorId: string; production: boolean; vendorName: string }) => {
+      const response = await apiRequest("PUT", "/api/accounting/payables/production-vendors", {
+        qbVendorId,
+        production,
+        vendorName,
+      });
+      return response.json() as Promise<{ vendor: ProductionVendor }>;
+    },
+    onSuccess: async (_result, variables) => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables/production-vendors"] });
+      toast({
+        title: variables.production ? "Vendor will go to CellarTraks" : "Vendor stays on Bill Pay",
+        description: variables.vendorName,
+      });
+    },
+    onError: (err: Error) => toast({ title: "Could not update the CellarTraks vendor", description: err.message, variant: "destructive" }),
   });
   const syncQuickBooks = useMutation({
     mutationFn: async () => {
@@ -371,7 +407,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
                 ))}
               </div>
               {selected && (
-                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} onPushHealthcare={() => pushHealthcare.mutate(selected.id)} pushingHealthcare={pushHealthcare.isPending} />
+                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} productionFlags={productionFlags} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} onPushHealthcare={() => pushHealthcare.mutate(selected.id)} pushingHealthcare={pushHealthcare.isPending} />
               )}
             </div>
           )}
@@ -481,8 +517,17 @@ export default function BillPay({ companies }: { companies: Company[] }) {
         <TabsContent value="vendors" className="mt-4">
           <VendorDirectory
             vendors={reference.data?.vendors ?? []}
+            productionFlags={productionFlags}
+            productionError={productionVendors.error instanceof Error ? productionVendors.error.message : null}
+            productionLoading={productionVendors.isLoading}
+            updatingVendorId={setProductionVendor.isPending ? setProductionVendor.variables?.qbVendorId ?? null : null}
             syncing={syncQuickBooks.isPending}
             onSync={() => syncQuickBooks.mutate()}
+            onSetProduction={(vendor, production) => setProductionVendor.mutate({
+              qbVendorId: vendor.qbId,
+              production,
+              vendorName: vendor.displayName,
+            })}
           />
         </TabsContent>
         <TabsContent value="admin" className="mt-4">
@@ -501,12 +546,22 @@ export default function BillPay({ companies }: { companies: Company[] }) {
 
 function VendorDirectory({
   vendors,
+  productionFlags,
+  productionError,
+  productionLoading,
+  updatingVendorId,
   syncing,
   onSync,
+  onSetProduction,
 }: {
   vendors: QbVendor[];
+  productionFlags: Map<string, ProductionVendor>;
+  productionError: string | null;
+  productionLoading: boolean;
+  updatingVendorId: string | null;
   syncing: boolean;
   onSync: () => void;
+  onSetProduction: (vendor: QbVendor, production: boolean) => void;
 }) {
   const [search, setSearch] = useState("");
   const term = search.trim().toLowerCase();
@@ -516,22 +571,43 @@ function VendorDirectory({
       <CardHeader className="flex flex-row items-start justify-between gap-4">
         <div>
           <CardTitle>Vendors</CardTitle>
-          <CardDescription>{vendors.length} vendors stored from QuickBooks. Choose one of these on a bill.</CardDescription>
+          <CardDescription>{vendors.length} vendors stored from QuickBooks. Choose one of these on a bill. Mark a production vendor to send that vendor to CellarTraks. US Foods stays on Bill Pay.</CardDescription>
         </div>
         <Button onClick={onSync} disabled={syncing} data-testid="button-store-vendors-tab">{syncing ? "Storing" : "Store from QuickBooks"}</Button>
       </CardHeader>
       <CardContent className="space-y-3">
         <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a vendor" />
+        {productionLoading && <p className="text-sm text-muted-foreground">Reading CellarTraks production vendors.</p>}
+        {productionError && <p className="text-sm text-destructive">{productionError}</p>}
         {shown.length === 0 ? (
           <p className="text-sm text-muted-foreground">No vendors stored yet. Store them from QuickBooks, then choose one on the bill.</p>
         ) : (
           <div className="max-h-[32rem] overflow-auto border rounded-lg">
-            {shown.map((vendor) => (
-              <div key={vendor.qbId} className="px-3 py-2 border-b last:border-0 text-sm flex justify-between gap-3">
-                <span>{vendor.displayName}</span>
-                <span className="text-muted-foreground">{!vendor.active ? "Inactive" : vendor.companyName && vendor.companyName !== vendor.displayName ? vendor.companyName : ""}</span>
-              </div>
-            ))}
+            {shown.map((vendor) => {
+              const usFoods = isUsFoodsVendor(vendor);
+              const flagged = Boolean(productionFlags.get(vendor.qbId)?.production) && !usFoods;
+              return (
+                <div key={vendor.qbId} className="px-3 py-2 border-b last:border-0 text-sm flex items-center justify-between gap-3">
+                  <div>
+                    <span>{vendor.displayName}</span>
+                    <span className="block text-muted-foreground">{!vendor.active ? "Inactive" : vendor.companyName && vendor.companyName !== vendor.displayName ? vendor.companyName : ""}</span>
+                    {usFoods && <span className="block text-muted-foreground">US Foods stays on Bill Pay.</span>}
+                    {flagged && <span className="block text-muted-foreground">This vendor is sent to CellarTraks.</span>}
+                  </div>
+                  {!usFoods && (
+                    <label className="flex items-center gap-2 shrink-0">
+                      <span className="text-muted-foreground">Send this vendor to CellarTraks</span>
+                      <Switch
+                        checked={flagged}
+                        disabled={Boolean(productionError) || updatingVendorId === vendor.qbId}
+                        onCheckedChange={(checked) => onSetProduction(vendor, checked)}
+                        data-testid={`switch-send-vendor-${vendor.qbId}`}
+                      />
+                    </label>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </CardContent>
@@ -608,6 +684,7 @@ function PayableRow({
   companies,
   vendors,
   accounts,
+  productionFlags,
   onSave,
   saving,
   onPost,
@@ -623,6 +700,7 @@ function PayableRow({
   companies: Company[];
   vendors: QbVendor[];
   accounts: QbAccount[];
+  productionFlags: Map<string, ProductionVendor>;
   onSave: (draft: Partial<Payable> & { companyId?: string; qbVendorId?: string; qbAccountId?: string }) => void;
   saving: boolean;
   onPost: (draft: Partial<Payable> & { qbVendorId?: string; qbAccountId?: string }) => void;
@@ -661,6 +739,9 @@ function PayableRow({
   const draft = { vendorName, documentKind, invoiceNumber, billDate, dueDate, amount, glAccount, companyId: rowCompanyId, qbVendorId, qbAccountId };
   const expenseAccounts = accounts.filter((account) => /expense|cost of goods sold/i.test(account.accountType ?? ""));
   const accountChoices = expenseAccounts.length > 0 ? expenseAccounts : accounts;
+  const selectedVendor = vendors.find((vendor) => vendor.qbId === qbVendorId);
+  const vendorIsUsFoods = isUsFoodsVendor({ qbId: qbVendorId, displayName: selectedVendor?.displayName ?? vendorName, companyName: selectedVendor?.companyName });
+  const vendorGoesToCellarTraks = Boolean(qbVendorId) && Boolean(productionFlags.get(qbVendorId)?.production) && !vendorIsUsFoods;
 
   return (
     <div className="border rounded-lg p-3 space-y-3" data-testid={`payable-${document.id}`}>
@@ -759,6 +840,15 @@ function PayableRow({
             setVendorName(vendor?.displayName ?? "");
           }}
         />
+        {qbVendorId && (
+          <p className="text-sm text-muted-foreground md:col-span-3" data-testid={`vendor-cellartraks-${document.id}`}>
+            {vendorIsUsFoods
+              ? "US Foods stays on Bill Pay."
+              : vendorGoesToCellarTraks
+                ? "This vendor is a CellarTraks production vendor."
+                : "This vendor is not a CellarTraks production vendor."}
+          </p>
+        )}
         <div className="space-y-1">
           <Label>Document</Label>
           <Select value={documentKind} onValueChange={(value) => setDocumentKind(value as Payable["documentKind"])}>
