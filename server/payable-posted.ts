@@ -24,6 +24,7 @@ function faultMessage(error: unknown) {
 
 async function ensurePostNote() {
   await db.execute(sql`ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS post_note text`);
+  await db.execute(sql`ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS cellartraks_status varchar`);
 }
 
 async function billsForInvoice(invoiceNumber: string, vendorId: string | null) {
@@ -97,6 +98,7 @@ export async function markPayableIfAlreadyPosted(id: string) {
         AND document_kind <> 'statement'
         AND invoice_number IS NOT NULL
         AND invoice_number <> ''
+        AND (cellartraks_status IS NULL OR cellartraks_status <> 'waiting')
     `);
     const row = result.rows[0] as { id: string; invoiceNumber: string; vendorName: string | null; vendorId: string | null; amount: string | null } | undefined;
     if (!row) return null;
@@ -123,6 +125,7 @@ export async function markUnpostedPayables() {
       AND document_kind <> 'statement'
       AND invoice_number IS NOT NULL
       AND invoice_number <> ''
+      AND (cellartraks_status IS NULL OR cellartraks_status <> 'waiting')
     ORDER BY created_at DESC
   `);
   const notes: string[] = [];

@@ -40,6 +40,9 @@ type Payable = {
   readAt: string | null;
   codingNote: string | null;
   postNote: string | null;
+  cellartraksStatus: string | null;
+  cellartraksInvoiceId: string | null;
+  cellartraksNote: string | null;
   createdAt: string;
 };
 
@@ -275,25 +278,62 @@ export default function BillPay({ companies }: { companies: Company[] }) {
     },
     onError: (err: Error) => toast({ title: "The statement was not updated", description: err.message, variant: "destructive" }),
   });
-  const approval = documents.filter((document) => document.documentKind !== "statement" && !document.qbBillId);
+  const cellartraksVendors = useQuery<{ ready: boolean; vendors: { quickbooksVendorId: string; displayName: string; sendToCellarTraks: boolean }[] }>({
+    queryKey: ["/api/accounting/cellartraks/vendors"],
+  });
+  const flagVendor = useMutation({
+    mutationFn: async (vendor: { qbId: string; displayName: string; sendToCellarTraks: boolean }) => {
+      const response = await apiRequest("PUT", "/api/accounting/cellartraks/vendors", {
+        quickbooksVendorId: vendor.qbId,
+        displayName: vendor.displayName,
+        sendToCellarTraks: vendor.sendToCellarTraks,
+      });
+      return response.json();
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/cellartraks/vendors"] });
+      toast({ title: "Vendor routing saved" });
+    },
+    onError: (err: Error) => toast({ title: "Could not save the vendor flag", description: err.message, variant: "destructive" }),
+  });
+  const sendCellarTraks = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await apiRequest("POST", `/api/accounting/payables/${id}/cellartraks`, {});
+      return response.json();
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/accounting/payables"] });
+      toast({ title: "Invoice sent to CellarTraks", description: "Waiting for QuickBooks confirmation." });
+    },
+    onError: (err: Error) => toast({ title: "Could not send the invoice to CellarTraks", description: err.message, variant: "destructive" }),
+  });
+  const approval = documents.filter((document) => document.documentKind !== "statement" && !document.qbBillId && document.cellartraksStatus !== "waiting");
+  const waitingCellarTraks = documents.filter((document) => document.documentKind !== "statement" && !document.qbBillId && document.cellartraksStatus === "waiting");
   const posted = documents.filter((document) => document.documentKind !== "statement" && document.qbBillId);
   const statements = documents.filter((document) => document.documentKind === "statement");
   const selected = approval.find((document) => document.id === selectedId) ?? approval[0] ?? null;
+  const selectedWaiting = waitingCellarTraks.find((document) => document.id === selectedId) ?? waitingCellarTraks[0] ?? null;
 
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-semibold">Bill Pay</h2>
         <p className="text-muted-foreground mt-1 max-w-3xl">
-          Invoices emailed to bills@nashobawinery.com wait here for approval. Each day, an invoice that is already in QuickBooks is marked Posted and is not sent again. A statement is filed on the Statements tab, compared with QuickBooks, and the designated recipient is emailed whether it is in balance or out of balance.
+          Invoices emailed to bills@nashobawinery.com wait here for approval. A vendor flagged for CellarTraks is sent there as soon as the invoice is read. Those invoices wait on the CellarTraks tab until CellarTraks confirms the QuickBooks sync. Each day, an invoice that is already in QuickBooks is marked Posted and is not sent again. A statement is filed on the Statements tab, compared with QuickBooks, and the designated recipient is emailed whether it is in balance or out of balance.
         </p>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-2"><Inbox className="h-4 w-4" /> Waiting for approval</CardDescription>
             <CardTitle>{approval.length}</CardTitle>
+          </CardHeader>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-2"><Receipt className="h-4 w-4" /> CellarTraks</CardDescription>
+            <CardTitle>{waitingCellarTraks.length}</CardTitle>
           </CardHeader>
         </Card>
         <Card>
@@ -313,6 +353,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
       <Tabs defaultValue="inbox">
         <TabsList>
           <TabsTrigger value="inbox" data-testid="tab-payables-inbox">For approval</TabsTrigger>
+          <TabsTrigger value="cellartraks" data-testid="tab-payables-cellartraks">CellarTraks</TabsTrigger>
           <TabsTrigger value="statements" data-testid="tab-payables-statements">Statements</TabsTrigger>
           <TabsTrigger value="vendors" data-testid="tab-payables-vendors">Vendors</TabsTrigger>
           <TabsTrigger value="admin" data-testid="tab-payables-admin">QuickBooks</TabsTrigger>
@@ -371,7 +412,7 @@ export default function BillPay({ companies }: { companies: Company[] }) {
                 ))}
               </div>
               {selected && (
-                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} onPushHealthcare={() => pushHealthcare.mutate(selected.id)} pushingHealthcare={pushHealthcare.isPending} />
+                <PayableRow key={selected.id} document={selected} companies={companies} vendors={vendors} accounts={accounts} onSave={(draft) => save.mutate({ ...selected, draft })} saving={save.isPending} onPost={(draft) => postBill.mutate({ ...selected, draft })} posting={postBill.isPending} onRead={(purpose) => reread.mutate({ id: selected.id, purpose })} reading={reread.isPending} onReplace={(next) => replaceFile.mutate({ id: selected.id, next })} replacing={replaceFile.isPending} onPushHealthcare={() => pushHealthcare.mutate(selected.id)} pushingHealthcare={pushHealthcare.isPending} onSendCellarTraks={() => sendCellarTraks.mutate(selected.id)} sendingCellarTraks={sendCellarTraks.isPending} />
               )}
             </div>
           )}
@@ -391,6 +432,51 @@ export default function BillPay({ companies }: { companies: Company[] }) {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+        <TabsContent value="cellartraks" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>CellarTraks</CardTitle>
+              <CardDescription>
+                These invoices were sent to CellarTraks for classification and approval. They stay here until CellarTraks confirms the QuickBooks sync. Nashoba Experience does not send them to QuickBooks.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {waitingCellarTraks.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No invoices are waiting for QuickBooks confirmation.</p>
+              ) : (
+                <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
+                  <div className="border rounded-lg overflow-auto max-h-[40rem]">
+                    {waitingCellarTraks.map((document) => (
+                      <button
+                        key={document.id}
+                        type="button"
+                        onClick={() => setSelectedId(document.id)}
+                        className={`block w-full text-left px-3 py-2 border-b last:border-0 text-sm ${selectedWaiting?.id === document.id ? "bg-muted" : ""}`}
+                      >
+                        <span className="block font-medium">{document.vendorName || document.subject || document.originalFilename}</span>
+                        <span className="text-muted-foreground">{document.invoiceNumber || "No number"} · {money(document.amount)}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {selectedWaiting && (
+                    <div className="border rounded-lg p-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-medium">{selectedWaiting.vendorName || selectedWaiting.originalFilename}</p>
+                          <p className="text-sm text-muted-foreground">{selectedWaiting.invoiceNumber || "No number"} · {money(selectedWaiting.amount)}</p>
+                        </div>
+                        <Badge>Waiting for QuickBooks confirmation</Badge>
+                      </div>
+                      {selectedWaiting.hasFile !== false && /pdf/i.test(selectedWaiting.originalFilename) ? (
+                        <iframe title={selectedWaiting.originalFilename} src={`/api/accounting/payables/${selectedWaiting.id}/file`} className="w-full h-[32rem] rounded-lg border" />
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
         <TabsContent value="statements" className="mt-4 space-y-4">
           <Card>
@@ -483,6 +569,10 @@ export default function BillPay({ companies }: { companies: Company[] }) {
             vendors={reference.data?.vendors ?? []}
             syncing={syncQuickBooks.isPending}
             onSync={() => syncQuickBooks.mutate()}
+            cellartraksReady={Boolean(cellartraksVendors.data?.ready)}
+            flaggedIds={new Set((cellartraksVendors.data?.vendors ?? []).filter((vendor) => vendor.sendToCellarTraks).map((vendor) => vendor.quickbooksVendorId))}
+            flagging={flagVendor.isPending}
+            onFlag={(vendor, sendToCellarTraks) => flagVendor.mutate({ qbId: vendor.qbId, displayName: vendor.displayName, sendToCellarTraks })}
           />
         </TabsContent>
         <TabsContent value="admin" className="mt-4">
@@ -503,10 +593,18 @@ function VendorDirectory({
   vendors,
   syncing,
   onSync,
+  cellartraksReady,
+  flaggedIds,
+  flagging,
+  onFlag,
 }: {
   vendors: QbVendor[];
   syncing: boolean;
   onSync: () => void;
+  cellartraksReady: boolean;
+  flaggedIds: Set<string>;
+  flagging: boolean;
+  onFlag: (vendor: QbVendor, sendToCellarTraks: boolean) => void;
 }) {
   const [search, setSearch] = useState("");
   const term = search.trim().toLowerCase();
@@ -516,7 +614,7 @@ function VendorDirectory({
       <CardHeader className="flex flex-row items-start justify-between gap-4">
         <div>
           <CardTitle>Vendors</CardTitle>
-          <CardDescription>{vendors.length} vendors stored from QuickBooks. Choose one of these on a bill.</CardDescription>
+          <CardDescription>{vendors.length} vendors stored from QuickBooks. Choose one of these on a bill. A vendor marked Send this vendor to CellarTraks has its invoices sent there after they are read. US Foods stays on Nashoba Experience.</CardDescription>
         </div>
         <Button onClick={onSync} disabled={syncing} data-testid="button-store-vendors-tab">{syncing ? "Storing" : "Store from QuickBooks"}</Button>
       </CardHeader>
@@ -526,12 +624,23 @@ function VendorDirectory({
           <p className="text-sm text-muted-foreground">No vendors stored yet. Store them from QuickBooks, then choose one on the bill.</p>
         ) : (
           <div className="max-h-[32rem] overflow-auto border rounded-lg">
-            {shown.map((vendor) => (
+            {shown.map((vendor) => {
+              const usFoods = /\bus\s*foods\b/i.test(vendor.displayName);
+              const flagged = flaggedIds.has(vendor.qbId);
+              return (
               <div key={vendor.qbId} className="px-3 py-2 border-b last:border-0 text-sm flex justify-between gap-3">
                 <span>{vendor.displayName}</span>
-                <span className="text-muted-foreground">{!vendor.active ? "Inactive" : vendor.companyName && vendor.companyName !== vendor.displayName ? vendor.companyName : ""}</span>
+                <span className="flex items-center gap-3">
+                  <span className="text-muted-foreground">{!vendor.active ? "Inactive" : vendor.companyName && vendor.companyName !== vendor.displayName ? vendor.companyName : ""}</span>
+                  {cellartraksReady && !usFoods && (
+                    <Button variant={flagged ? "default" : "outline"} size="sm" disabled={flagging} onClick={() => onFlag(vendor, !flagged)}>
+                      {flagged ? "Sending to CellarTraks" : "Send this vendor to CellarTraks"}
+                    </Button>
+                  )}
+                </span>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </CardContent>
@@ -618,6 +727,8 @@ function PayableRow({
   replacing,
   onPushHealthcare,
   pushingHealthcare,
+  onSendCellarTraks,
+  sendingCellarTraks,
 }: {
   document: Payable;
   companies: Company[];
@@ -633,6 +744,8 @@ function PayableRow({
   replacing: boolean;
   onPushHealthcare: () => void;
   pushingHealthcare: boolean;
+  onSendCellarTraks: () => void;
+  sendingCellarTraks: boolean;
 }) {
   const [vendorName, setVendorName] = useState(document.vendorName ?? "");
   const [qbVendorId, setQbVendorId] = useState(document.qbVendorId ?? "");
@@ -717,6 +830,9 @@ function PayableRow({
             </Button>
           )}
         </div>
+      )}
+      {document.cellartraksNote && !document.qbBillId && (
+        <div className="rounded-lg border bg-muted/40 p-3 text-sm">{document.cellartraksNote}</div>
       )}
       {document.accountReason && (
         <div className="rounded-lg border bg-muted/40 p-3 text-sm">
@@ -822,6 +938,11 @@ function PayableRow({
         >
           {document.qbBillId ? "In QuickBooks" : "Approve and send to QuickBooks"}
         </Button>
+        {!document.qbBillId && documentKind !== "statement" && (
+          <Button variant="outline" disabled={sendingCellarTraks || !qbVendorId} onClick={onSendCellarTraks}>
+            {sendingCellarTraks ? "Sending" : "Send this invoice to CellarTraks"}
+          </Button>
+        )}
       </div>
     </div>
   );

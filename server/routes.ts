@@ -32,6 +32,7 @@ import resyRouter, { ensureResyMasterPageFlags } from "./resy-routes";
 import proceduresRouter from "./procedures-routes";
 import staffReportingRouter, { getApprovedStaffPrintMenus, getSharedStaffPortalAccess, syncStaffReportingAssignmentOptions } from "./staff-reporting-routes";
 import accountingRouter, { ensureAccountingTables, initHealthcareBillUploadReminders, receivePayableEmail } from "./accounting-routes";
+import { cellarTraksInboundRouter } from "./cellartraks-payables";
 import { initCardStatementReminder } from "./card-spend";
 import spotInventoryRouter from "./spot-inventory-routes";
 import reactivationRouter from "./reactivation/routes";
@@ -301,6 +302,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Mount unified Staff Reporting routes
   app.use("/api/staff-reporting", staffReportingRouter);
   app.use("/api/accounting", accountingRouter);
+  app.use("/api/inbound/cellartraks", cellarTraksInboundRouter());
   app.use("/api/farming", farmingRouter);
   
   // Mount Spot Inventory routes

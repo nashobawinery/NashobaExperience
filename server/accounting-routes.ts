@@ -12,6 +12,7 @@ import { postAndPayGablesHealthcare } from "./gables-healthcare";
 import { requirePlatformRole } from "./platformAuth";
 import { registerUsFoodsRoutes } from "./us-foods-sync";
 import { markPayableIfAlreadyPosted } from "./payable-posted";
+import { maybeSendPayableToCellarTraks, registerCellarTraksPayableRoutes } from "./cellartraks-payables";
 import { sendStatementResult } from "./accounting-notice";
 import { registerReconcileRoutes } from "./bank-reconcile";
 import { registerCardSpendRoutes } from "./card-spend";
@@ -575,6 +576,9 @@ export async function ensureAccountingTables() {
     ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS read_at timestamp;
     ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS coding_note text;
     ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS post_note text;
+    ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS cellartraks_status varchar;
+    ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS cellartraks_invoice_id varchar;
+    ALTER TABLE accounting_payables ADD COLUMN IF NOT EXISTS cellartraks_note text;
     CREATE TABLE IF NOT EXISTS accounting_vendor_analyses (
       id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
       qb_vendor_id varchar NOT NULL,
@@ -2750,6 +2754,7 @@ export async function receivePayableEmail(input: {
         }
       } else {
         await markPayableIfAlreadyPosted(id);
+        await maybeSendPayableToCellarTraks(id, loadPayableBytes);
         const { isUnitedHealthcareBill, bookUnitedHealthcareBill } = await import("./uhc-healthcare-post");
         if (isUnitedHealthcareBill({ text: readable, vendorName: reading.vendorName, filename: file.filename })) {
           const posted = await db.execute(sql`SELECT qb_bill_id as "qbBillId" FROM accounting_payables WHERE id = ${id}`);
@@ -2886,7 +2891,10 @@ async function applyBillReading(id: string, purpose?: string) {
     WHERE id = ${id}
   `);
   if (kind === "statement") await analyzePayableStatement(id);
-  else await markPayableIfAlreadyPosted(id);
+  else {
+    await markPayableIfAlreadyPosted(id);
+    await maybeSendPayableToCellarTraks(id, loadPayableBytes);
+  }
   return reading.reason;
 }
 
@@ -3901,7 +3909,9 @@ router.get("/payables", isAdmin, async (_req, res) => {
              p.original_filename as "originalFilename", p.stored_filename as "storedFilename",
              p.storage_key as "storageKey", p.source, p.from_email as "fromEmail",
              p.subject, p.analysis, p.read_at as "readAt", p.coding_note as "codingNote",
-             p.post_note as "postNote", p.created_at as "createdAt"
+             p.post_note as "postNote", p.created_at as "createdAt",
+             p.cellartraks_status as "cellartraksStatus", p.cellartraks_invoice_id as "cellartraksInvoiceId",
+             p.cellartraks_note as "cellartraksNote"
       FROM accounting_payables p
       LEFT JOIN accounting_companies c ON c.id = p.company_id
       ORDER BY p.created_at DESC
@@ -3932,6 +3942,9 @@ router.get("/payables", isAdmin, async (_req, res) => {
         readAt: row.readAt,
         codingNote: row.codingNote,
         postNote: row.postNote,
+        cellartraksStatus: row.cellartraksStatus,
+        cellartraksInvoiceId: row.cellartraksInvoiceId,
+        cellartraksNote: row.cellartraksNote,
         createdAt: row.createdAt,
         hasFile,
       });
@@ -3980,6 +3993,7 @@ router.post("/payables", isAdmin, (req, res) => {
         }
       } else {
         await markPayableIfAlreadyPosted(id);
+        await maybeSendPayableToCellarTraks(id, loadPayableBytes);
       }
       res.status(201).json({ id });
     } catch (error) {
@@ -4000,6 +4014,10 @@ router.post("/payables/:id/file", isAdmin, (req, res) => {
       const existing = current.rows[0] as { id?: string; qbBillId?: string | null } | undefined;
       if (!existing?.id) return res.status(404).json({ message: "Document not found" });
       if (existing.qbBillId) return res.status(400).json({ message: "This invoice is already in QuickBooks." });
+      const waiting = await db.execute(sql`SELECT cellartraks_status as "cellartraksStatus" FROM accounting_payables WHERE id = ${existing.id}`);
+      if ((waiting.rows[0] as { cellartraksStatus?: string | null } | undefined)?.cellartraksStatus === "waiting") {
+        return res.status(400).json({ message: "This invoice is waiting on CellarTraks." });
+      }
       const stored = await storePayableCopy(file.originalname, file.mimetype, file.buffer);
       await db.execute(sql`
         UPDATE accounting_payables
@@ -4069,6 +4087,10 @@ router.put("/payables/:id", isAdmin, async (req, res) => {
     const amount = amountRaw ? Number(amountRaw) : null;
     if (amountRaw && Number.isNaN(amount)) return res.status(400).json({ message: "Amount must be a number" });
     const companyId = String(req.body?.companyId ?? "").trim() || null;
+    const waiting = await db.execute(sql`SELECT cellartraks_status as "cellartraksStatus" FROM accounting_payables WHERE id = ${req.params.id}`);
+    if ((waiting.rows[0] as { cellartraksStatus?: string | null } | undefined)?.cellartraksStatus === "waiting") {
+      return res.status(400).json({ message: "This invoice is waiting on CellarTraks." });
+    }
     const result = await db.execute(sql`
       UPDATE accounting_payables
       SET company_id = ${companyId},
@@ -4091,6 +4113,8 @@ router.put("/payables/:id", isAdmin, async (req, res) => {
       } catch (error) {
         console.error("[Payables] Statement saved and the comparison failed:", error);
       }
+    } else {
+      await maybeSendPayableToCellarTraks(req.params.id, loadPayableBytes);
     }
     res.json({ ok: true });
   } catch (error) {
@@ -4118,6 +4142,10 @@ router.post("/payables/:id/united-healthcare", isAdmin, async (req, res) => {
     } | undefined;
     if (!document) return res.status(404).json({ message: "Document not found" });
     if (document.qbBillId) return res.status(400).json({ message: "This invoice is already in QuickBooks." });
+    const waiting = await db.execute(sql`SELECT cellartraks_status as "cellartraksStatus" FROM accounting_payables WHERE id = ${req.params.id}`);
+    if ((waiting.rows[0] as { cellartraksStatus?: string | null } | undefined)?.cellartraksStatus === "waiting") {
+      return res.status(400).json({ message: "This invoice is waiting on CellarTraks." });
+    }
     const content = await loadPayableBytes(document.storedFilename, document.storageKey);
     if (!content) return res.status(400).json({ message: "The invoice file is missing." });
     const mime = document.mimeType || "";
@@ -4157,6 +4185,10 @@ router.post("/payables/:id/read", isAdmin, async (req, res) => {
     const document = result.rows[0] as { qbBillId?: string | null } | undefined;
     if (!document) return res.status(404).json({ message: "Document not found" });
     if (document.qbBillId) return res.status(400).json({ message: "This invoice is already in QuickBooks." });
+    const waiting = await db.execute(sql`SELECT cellartraks_status as "cellartraksStatus" FROM accounting_payables WHERE id = ${req.params.id}`);
+    if ((waiting.rows[0] as { cellartraksStatus?: string | null } | undefined)?.cellartraksStatus === "waiting") {
+      return res.status(400).json({ message: "This invoice is waiting on CellarTraks." });
+    }
     const purpose = req.body?.purpose === undefined ? undefined : String(req.body.purpose);
     const reason = await applyBillReading(req.params.id, purpose);
     res.json({ ok: true, reason });
@@ -4178,6 +4210,10 @@ router.post("/payables/:id/quickbooks", isAdmin, async (req, res) => {
     const existing = current.rows[0] as { qbBillId?: string | null; storedFilename?: string | null; storageKey?: string | null; originalFilename?: string; mimeType?: string | null; accountReason?: string | null } | undefined;
     if (!existing) return res.status(404).json({ message: "Document not found" });
     if (existing.qbBillId) return res.status(400).json({ message: "This invoice is already in QuickBooks." });
+    const waiting = await db.execute(sql`SELECT cellartraks_status as "cellartraksStatus" FROM accounting_payables WHERE id = ${req.params.id}`);
+    if ((waiting.rows[0] as { cellartraksStatus?: string | null } | undefined)?.cellartraksStatus === "waiting") {
+      return res.status(400).json({ message: "This invoice is waiting on CellarTraks and cannot be sent to QuickBooks from Nashoba Experience." });
+    }
 
     const vendorId = String(req.body?.qbVendorId ?? "").trim();
     const accountId = String(req.body?.qbAccountId ?? "").trim();
@@ -4255,6 +4291,7 @@ export function initHealthcareBillUploadReminders() {
   setInterval(run, 24 * 60 * 60 * 1000);
 }
 
+registerCellarTraksPayableRoutes(router, isAdmin, loadPayableBytes);
 registerUsFoodsRoutes(router);
 registerToastSalesRoutes(router);
 registerFallIncentiveRoutes(router);
