@@ -33,6 +33,7 @@ import proceduresRouter from "./procedures-routes";
 import staffReportingRouter, { getApprovedStaffPrintMenus, getSharedStaffPortalAccess, syncStaffReportingAssignmentOptions } from "./staff-reporting-routes";
 import accountingRouter, { ensureAccountingTables, initHealthcareBillUploadReminders, receivePayableEmail } from "./accounting-routes";
 import { initCardStatementReminder } from "./card-spend";
+import cellartraksBridgeRouter, { ensureCellartraksBridgeColumns } from "./cellartraks-bridge";
 import spotInventoryRouter from "./spot-inventory-routes";
 import reactivationRouter from "./reactivation/routes";
 import loyaltyRouter from "./reactivation/loyalty-routes";
@@ -192,6 +193,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   try {
+    await ensureCellartraksBridgeColumns();
+  } catch (err) {
+    console.error("[CellarTraks bridge] setup failed:", err);
+  }
+
+  try {
     await ensureResyMasterPageFlags();
   } catch (err) {
     console.error("[Reservations] master page flags setup failed:", err);
@@ -301,6 +308,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Mount unified Staff Reporting routes
   app.use("/api/staff-reporting", staffReportingRouter);
   app.use("/api/accounting", accountingRouter);
+  app.use("/api/cellartraks-bridge", cellartraksBridgeRouter);
   app.use("/api/farming", farmingRouter);
   
   // Mount Spot Inventory routes
