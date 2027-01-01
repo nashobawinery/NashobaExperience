@@ -40,6 +40,16 @@ const boston = (iso: string) => {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, start: `${parts.hour}:${parts.minute}` };
 };
 
+export function bostonToday(now = new Date()): string {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now).map((x) => [x.type, x.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/** Event dates before today in Boston are past and must not be emailed as new. */
+export function isPastToastEventDate(eventDate: string, today = bostonToday()): boolean {
+  return !!eventDate && eventDate < today;
+}
+
 const money = (value: unknown) => {
   const n = Number(value);
   return Number.isFinite(n) ? n.toLocaleString("en-US", { style: "currency", currency: "USD" }) : "";
@@ -245,8 +255,17 @@ const defaultMailer: Mailer = (to, subject, html, text) => sendEmail(to, subject
   replyTo: SUPPORT_FROM,
 });
 
-/** Email staff the first time a Toast private function is seen. Existing bookings are recorded once and not emailed. */
-export async function notifyNewToastEvents(orders: any[], maps: ToastNoticeMaps, mailer: Mailer = defaultMailer): Promise<{ seeded: number; sent: number }> {
+async function recordPastNotice(notice: ToastEventNotice) {
+  await pool.query(
+    `INSERT INTO media_toast_event_notices (order_guid, event_date, seeded) VALUES ($1, $2, TRUE)
+     ON CONFLICT (order_guid) DO UPDATE SET seeded = TRUE, event_date = EXCLUDED.event_date
+     WHERE media_toast_event_notices.notified_at IS NULL`,
+    [notice.guid, notice.date],
+  );
+}
+
+/** Email staff the first time a Toast private function is seen. Existing and past bookings are recorded once and not emailed. */
+export async function notifyNewToastEvents(orders: any[], maps: ToastNoticeMaps, mailer: Mailer = defaultMailer, today = bostonToday()): Promise<{ seeded: number; sent: number }> {
   await ensureToastEventNotices();
   const notices = orders.map((order) => readToastEventNotice(order, maps)).filter((notice): notice is ToastEventNotice => !!notice);
   const { rows: meta } = await pool.query(`SELECT id FROM media_toast_event_notice_meta WHERE id = 1`);
@@ -264,10 +283,16 @@ export async function notifyNewToastEvents(orders: any[], maps: ToastNoticeMaps,
 
   const { rows: known } = await pool.query(`SELECT order_guid, notified_at, seeded FROM media_toast_event_notices`);
   const seen = new Map(known.map((row: any) => [row.order_guid, row]));
+  let seeded = 0;
   let sent = 0;
   for (const notice of notices) {
     const row = seen.get(notice.guid);
     if (row?.seeded || row?.notified_at) continue;
+    if (isPastToastEventDate(notice.date, today)) {
+      await recordPastNotice(notice);
+      seeded++;
+      continue;
+    }
     await pool.query(
       `INSERT INTO media_toast_event_notices (order_guid, event_date, seeded) VALUES ($1, $2, FALSE) ON CONFLICT (order_guid) DO NOTHING`,
       [notice.guid, notice.date],
@@ -281,5 +306,6 @@ export async function notifyNewToastEvents(orders: any[], maps: ToastNoticeMaps,
       console.error(`[Website] Private function notice not sent for ${notice.guid}:`, error);
     }
   }
-  return { seeded: 0, sent };
+  if (seeded) console.log(`[Website] ${seeded} past private functions recorded without notice`);
+  return { seeded, sent };
 }

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  bostonToday,
   EVENT_NOTICE_RECIPIENTS,
   formatToastEventNotice,
+  isPastToastEventDate,
   isToastPrivateFunction,
   OPENTABLE_SIGN_IN,
   openTableWarning,
@@ -101,6 +103,14 @@ test("the notice includes every Toast detail staff need", () => {
   }
   assert.match(mail.subject, /Close OpenTable/);
   assert.match(mail.html, /Sign in to OpenTable/);
+});
+
+test("past event dates are not treated as new notices", () => {
+  assert.equal(bostonToday(new Date("2027-01-01T12:00:00.000Z")), "2027-01-01");
+  assert.equal(isPastToastEventDate("2026-05-28", "2027-01-01"), true);
+  assert.equal(isPastToastEventDate("2026-08-22", "2026-12-31"), true);
+  assert.equal(isPastToastEventDate("2027-01-01", "2027-01-01"), false);
+  assert.equal(isPastToastEventDate("2027-01-02", "2027-01-01"), false);
 });
 
 test("a Pavilion booking does not ask staff to close OpenTable", () => {
