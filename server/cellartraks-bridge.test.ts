@@ -13,10 +13,15 @@ import {
   parsePostedWrite,
   parseProductionVendorWrite,
   parseProductionVendorsResponse,
+  payableHeldByCellarTraks,
+  payableIsRoutedToCellarTraks,
+  quickBooksPostBlockedReason,
   readInboundKey,
   sendBlockedReason,
+  shouldAutoRoutePayable,
   usFoodsProductionBlocked,
   type BridgePayable,
+  type ProductionVendorFlag,
 } from "./cellartraks-bridge-core";
 
 process.env.DATABASE_URL ||= "postgres://bridge-test:bridge-test@127.0.0.1:5432/bridge_test";
@@ -38,7 +43,12 @@ const payable: BridgePayable = {
   mimeType: "application/pdf",
   cellartraksInvoiceId: null,
   cellartraksStatus: null,
+  cellartraksRouted: false,
 };
+
+const productionVendors: ProductionVendorFlag[] = [
+  { qbVendorId: "88", name: "Packaging Co", status: "production", production: true },
+];
 
 test("inbound keys match only the configured secret", () => {
   assert.equal(keysMatch("secret-key", "secret-key"), true);
@@ -132,6 +142,28 @@ test("statements and already posted invoices stay off the CellarTraks send", () 
   assert.equal(sendBlockedReason({ ...payable, documentKind: "statement" }), "Statements stay in Nashoba Experience.");
   assert.equal(sendBlockedReason({ ...payable, qbBillId: "46496" }), "This invoice is already in QuickBooks.");
   assert.equal(sendBlockedReason(payable), null);
+});
+
+test("a flagged vendor invoice is sent after the vendor is known", () => {
+  assert.equal(shouldAutoRoutePayable(payable, productionVendors), true);
+  assert.equal(shouldAutoRoutePayable({ ...payable, documentKind: "statement" }, productionVendors), false);
+  assert.equal(shouldAutoRoutePayable({ ...payable, qbVendorId: null }, productionVendors), false);
+  assert.equal(shouldAutoRoutePayable({ ...payable, cellartraksRouted: true }, productionVendors), false);
+});
+
+test("US Foods stays off automatic routing and can still be sent one invoice at a time", () => {
+  const usFoods = { ...payable, vendorName: "US Foods", qbVendorId: "614" };
+  assert.equal(shouldAutoRoutePayable(usFoods, productionVendors), false);
+  assert.equal(sendBlockedReason(usFoods), null);
+});
+
+test("a routed invoice is held by CellarTraks and is not posted from Nashoba Experience", () => {
+  const routed = { ...payable, cellartraksRouted: true, cellartraksStatus: "sent", cellartraksInvoiceId: "ct-9" };
+  assert.equal(payableIsRoutedToCellarTraks(routed), true);
+  assert.equal(payableHeldByCellarTraks(routed), true);
+  assert.match(quickBooksPostBlockedReason(routed) || "", /CellarTraks/);
+  assert.match(quickBooksPostBlockedReason(payable, productionVendors) || "", /CellarTraks/);
+  assert.equal(quickBooksPostBlockedReason({ ...payable, vendorName: "US Foods", qbVendorId: "614" }, productionVendors), null);
 });
 
 async function withBridgeServer(run: (baseUrl: string) => Promise<void>) {
